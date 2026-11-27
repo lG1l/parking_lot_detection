@@ -533,3 +533,86 @@ def _status_error(error_class, status_code):
 def test_failure_kind_for(error, receive_count, expected):
     # None은 "다시 돌린다"다. 다시 해도 같은 오류는 첫 차례에 바로 failed다
     assert main.failure_kind_for(error, receive_count) == expected
+
+
+# ---- AWS 모드의 고리 (D-363 라-4·라-5·라-6) ----
+def _sqs_queue_with(body, received_before=0):
+    """가시성 제한 시간 0초인 가짜 대기열에 메시지 하나를 넣는다. 미리 받아 받은 횟수를 올려 둘 수 있다."""
+    client = boto3.client("sqs", region_name=REGION)
+    queue_url = client.create_queue(QueueName="q", Attributes={"VisibilityTimeout": "0"})[
+        "QueueUrl"
+    ]
+    client.send_message(QueueUrl=queue_url, MessageBody=body)
+    for _ in range(received_before):
+        sqs_queue.receive_one(client, queue_url, 0)
+    return client, queue_url
+
+
+def _poll_aws(client, queue_url, tmp_path, mode):
+    return main.poll_aws_once(None, tmp_path, client, queue_url, "w.pt", "models", mode, 0)
+
+
+@mock_aws
+@pytest.mark.parametrize(("handled", "left"), [(True, False), (False, True)])
+def test_poll_aws_once_deletes_only_when_handled(tmp_path, monkeypatch, handled, left):
+    client, queue_url = _sqs_queue_with('{"job_id": 42, "kind": "stage2"}')
+    monkeypatch.setattr(main, "handle_message", lambda *args: handled)
+
+    assert _poll_aws(client, queue_url, tmp_path, s3_store.Mode(resume=True)) is True
+
+    # 처리가 거짓이면 지우지 않아 다시 온다 (라-5)
+    assert (sqs_queue.receive_one(client, queue_url, 0) is not None) is left
+
+
+@mock_aws
+def test_poll_aws_once_fails_job_over_limit(tmp_path, monkeypatch):
+    # 상한만큼 받고도 지워지지 않은 메시지다. 이번이 상한 다음 차례다
+    client, queue_url = _sqs_queue_with('{"job_id": 42, "kind": "stage1"}', main.RESUME_LIMIT)
+    failed = []
+    monkeypatch.setattr(
+        main.db, "read_job", lambda engine, job_id: SimpleNamespace(status="stills_running")
+    )
+    monkeypatch.setattr(main.db, "fail_job", lambda engine, *args: failed.append(args[:3]) or True)
+    monkeypatch.setattr(main, "handle_message", lambda *args: pytest.fail("처리를 불렀다"))
+
+    assert _poll_aws(client, queue_url, tmp_path, s3_store.Mode(resume=True)) is True
+
+    assert failed == [(42, "stills_running", "worker_died")]
+    assert sqs_queue.receive_one(client, queue_url, 0) is None
+
+
+@mock_aws
+def test_poll_aws_once_keeps_message_on_upload_error(tmp_path, monkeypatch):
+    # 가린 결과 버킷이 없어 올리기가 실패한다. 첫 차례라 다시 돌린다: DB를 쓰지 않고 메시지를 남긴다
+    client, queue_url = _sqs_queue_with('{"job_id": 42, "kind": "stage1"}')
+    s3_client = boto3.client("s3", region_name=REGION)
+    s3_client.create_bucket(
+        Bucket="p-raw", CreateBucketConfiguration={"LocationConstraint": REGION}
+    )
+    s3_client.put_object(Bucket="p-raw", Key=RAW_KEY, Body=b"video")
+    writes = []
+
+    def fake_still_job(video_path, weights_path, model_dir, out_dir):
+        still_dir = Path(out_dir) / main.DIR_STILL
+        still_dir.mkdir(parents=True)
+        (still_dir / main.DETECTIONS_NAME).write_text("[]")
+        (still_dir / main.MASKED_STILL_NAME).write_bytes(b"jpg")
+
+    monkeypatch.setattr(
+        main.db,
+        "read_job",
+        lambda engine, job_id: SimpleNamespace(status="queued", video_id=7, s3_key=RAW_KEY),
+    )
+    monkeypatch.setattr(main.db, "start_stage1", lambda engine, job_id: True)
+    monkeypatch.setattr(main.db, "write_stage1_result", lambda *args: writes.append(args))
+    monkeypatch.setattr(main.db, "fail_job", lambda *args: pytest.fail("failed로 바꿨다"))
+    monkeypatch.setattr(main, "run_still_job", fake_still_job)
+    monkeypatch.setattr(main, "read_video_info", lambda video_path: {})
+    mode = s3_store.Mode(s3_store.S3Store(s3_client, "p"), resume=True)
+
+    assert _poll_aws(client, queue_url, tmp_path, mode) is True
+
+    assert writes == []
+    # 원본은 내려받았고, 메시지는 남아 받은 횟수 2로 다시 온다
+    assert paths.raw_video_path(tmp_path, RAW_KEY).read_bytes() == b"video"
+    assert sqs_queue.receive_one(client, queue_url, 0)[3] == 2

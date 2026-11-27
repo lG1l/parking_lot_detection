@@ -1,6 +1,11 @@
-"""pipeline 워커의 진입점 (10-나·10-다, D-361·D-362). 로컬 모드의 폴더 큐에서 메시지를 받아 처리한다.
+"""pipeline 워커의 진입점 (10-나·10-다·10-라, D-361·D-362·D-363).
 
+APP_MODE=local이면 폴더 큐에서, aws이면 SQS에서 메시지를 받아 처리한다 (라-1).
 stage1 메시지는 이 파일이, stage2·next_batch 메시지는 stage2.py가 처리한다.
+
+AWS 모드는 원본을 S3에서 내려받고 가린 파일을 S3로 올리며, 오류로 멈춘 메시지를 지우지 않아
+SQS가 다시 전달하게 한다. 오류 종류와 받은 횟수로 failed로 바꿀지 정한다 (라-5·라-6).
+AWS 클라이언트는 이 파일의 main()에서만 만든다. 자격 증명은 boto3가 찾는 EC2 역할만 쓴다 (라-2).
 
 실행 (pipeline/ 폴더에서. APP_MODE·DATABASE_URL은 backend/.env와 같은 값이다. Ctrl+C로 끝낸다.
 stage2는 VLM을 부르므로 --env-file로 .env의 LLM_API_KEY를 넣어 준다):
@@ -17,12 +22,14 @@ import sys
 import time
 from pathlib import Path
 
+import boto3
 import cv2
 import openai
 from sqlalchemy import Engine
 
 from pipeline.chain import CHAIN_ERRORS, DIR_STILL, run_still_job
-from pipeline.worker import db, folder_queue, stage2
+from pipeline.vlm.call import KEY_ENV
+from pipeline.worker import db, folder_queue, s3_store, sqs_queue, stage2
 from pipeline.worker.paths import (
     job_dir,
     masked_path,
@@ -31,7 +38,7 @@ from pipeline.worker.paths import (
     raw_video_path,
     storage_root,
 )
-from pipeline.worker.s3_store import RawObjectMissing
+from pipeline.worker.s3_store import LOCAL_MODE, S3_ERRORS, Mode, RawObjectMissing, S3Store
 
 # 큐에 메시지가 없을 때 다시 보기까지 쉬는 시간 (초). 가짜 워커와 같다
 POLL_SECONDS = 1
@@ -45,8 +52,25 @@ class VideoInfoError(Exception):
     """영상의 폭·높이·fps·프레임 수를 읽지 못했을 때."""
 
 
-# 알려진 오류. 이 밖의 예외는 버그라 잡지 않는다 (나-7)
-WORKER_ERRORS = (*CHAIN_ERRORS, VideoInfoError)
+# 알려진 오류. 이 밖의 예외는 버그라 잡지 않는다 (나-7). S3 오류는 AWS 모드에서만 난다
+WORKER_ERRORS = (*CHAIN_ERRORS, VideoInfoError, *S3_ERRORS)
+
+# AWS 모드에 있어야 하는 환경변수 이름 (라-1). backend와 같은 이름이다
+AWS_ENV_NAMES = (
+    "DATABASE_URL",
+    "AWS_REGION",
+    "S3_BUCKET_PREFIX",
+    "SQS_QUEUE_URL",
+    "LOCAL_STORAGE_DIR",
+    KEY_ENV,
+)
+
+# 메시지 종류마다 워커가 맡은 상태 (04장 4.4). failed로 바꿀 때 이 상태일 때만 바꾼다
+HELD_STATUS = {
+    "stage1": "stills_running",
+    "stage2": "stage2_running",
+    "next_batch": "batch_running",
+}
 
 # 죽은 작업 이어서 하기 상한 (01장 1.6, D-94). 처음 돌린 것까지 이만큼 돌리고, 그다음에 받으면 failed다
 RESUME_LIMIT = 3
@@ -93,12 +117,20 @@ def read_video_info(video_path: str) -> dict:
 
 
 def run_stage1(
-    engine: Engine, storage: Path, job_id: int, job, weights_path: str, model_dir: str
+    engine: Engine,
+    storage: Path,
+    job_id: int,
+    job,
+    weights_path: str,
+    model_dir: str,
+    mode: Mode = LOCAL_MODE,
 ) -> None:
     """정지 장면을 만들고, 가린 화면을 masked/에 둔 뒤에 DB에 결과를 쓴다 (나-5).
 
     파일이 먼저여야 상태가 stage1_done일 때 화면이 볼 파일이 있다.
+    AWS 모드에서는 먼저 원본을 내려받고, 가린 화면을 버킷에 올린 뒤에 DB를 쓴다 (라-8).
     """
+    s3_store.prepare_raw(mode.store, storage, job.s3_key)
     video_path = str(raw_video_path(storage, job.s3_key))
     out_dir = job_dir(storage, job_id)
     run_still_job(video_path, weights_path, model_dir, str(out_dir))
@@ -109,6 +141,7 @@ def run_stage1(
     target = masked_path(storage, key)
     target.parent.mkdir(parents=True, exist_ok=True)
     shutil.copyfile(out_dir / DIR_STILL / MASKED_STILL_NAME, target)
+    s3_store.upload_masked(mode.store, storage, key)
 
     if db.write_stage1_result(engine, job_id, job.video_id, video_info, key, detections):
         print(f"job {job_id}: 1단계 끝 (차량 {len(detections)}대)", flush=True)
@@ -117,7 +150,12 @@ def run_stage1(
 
 
 def handle_stage1(
-    engine: Engine, storage: Path, job_id: int, weights_path: str, model_dir: str
+    engine: Engine,
+    storage: Path,
+    job_id: int,
+    weights_path: str,
+    model_dir: str,
+    mode: Mode = LOCAL_MODE,
 ) -> bool:
     """stage1 메시지 하나를 처리한다. True면 메시지를 지우고, False면 taken/에 남긴다."""
     job = db.read_job(engine, job_id)
@@ -132,9 +170,11 @@ def handle_stage1(
 
     print(f"job {job_id}: 1단계 시작", flush=True)
     try:
-        run_stage1(engine, storage, job_id, job, weights_path, model_dir)
+        run_stage1(engine, storage, job_id, job, weights_path, model_dir, mode)
     except WORKER_ERRORS as e:
-        # 실패를 가르지 않는다 (임시, 나-7). 상태는 stills_running 그대로 두고 메시지를 남긴다
+        if mode.resume:
+            raise  # AWS 모드에서는 고리가 오류 종류를 갈라 다시 돌리거나 failed로 바꾼다 (라-6)
+        # 로컬 모드는 실패를 가르지 않는다 (나-7). 상태는 stills_running 그대로 두고 메시지를 남긴다
         print(f"오류: job {job_id}: {e}", flush=True)
         return False
     return True
@@ -142,18 +182,24 @@ def handle_stage1(
 
 # ---- 고리 ----
 def handle_message(
-    engine: Engine, storage: Path, job_id: int, kind: str, weights_path: str, model_dir: str
+    engine: Engine,
+    storage: Path,
+    job_id: int,
+    kind: str,
+    weights_path: str,
+    model_dir: str,
+    mode: Mode = LOCAL_MODE,
 ) -> bool:
-    """메시지 하나를 종류에 맞는 처리로 보낸다. True면 메시지를 지우고, False면 taken/에 남긴다."""
+    """메시지 하나를 종류에 맞는 처리로 보낸다. True면 메시지를 지우고, False면 남긴다."""
     if kind == "stage1":
-        return handle_stage1(engine, storage, job_id, weights_path, model_dir)
+        return handle_stage1(engine, storage, job_id, weights_path, model_dir, mode)
     if kind == "stage2":
-        return stage2.handle_stage2(engine, storage, job_id, weights_path, model_dir)
-    return stage2.handle_next_batch(engine, storage, job_id, model_dir)
+        return stage2.handle_stage2(engine, storage, job_id, weights_path, model_dir, mode)
+    return stage2.handle_next_batch(engine, storage, job_id, model_dir, mode)
 
 
 def poll_once(engine: Engine, storage: Path, weights_path: str, model_dir: str) -> bool:
-    """가장 오래된 메시지 하나를 처리한다 (다-1). 메시지가 없으면 False다."""
+    """로컬 모드: 가장 오래된 메시지 하나를 처리한다 (다-1). 메시지가 없으면 False다."""
     taken = folder_queue.take_oldest(queue_dir(storage))
     if taken is None:
         return False
@@ -163,20 +209,93 @@ def poll_once(engine: Engine, storage: Path, weights_path: str, model_dir: str) 
     return True
 
 
-def main(args: list[str]) -> int:
-    """명령 인자 2개를 받아 큐를 계속 본다. 종료 코드를 준다."""
-    if len(args) != 2:
-        print("사용법: python -m pipeline.worker.main <YOLO 가중치> <비식별화 모델 폴더>")
-        return 2
-    if os.environ.get("APP_MODE") != "local":
-        # aws 모드(SQS·S3)는 10-라에서 만든다 (나-3)
-        print("APP_MODE=local일 때만 돕니다")
-        return 1
+# ---- AWS 모드의 고리 (D-363 라-4·라-5·라-6) ----
+def fail_job(engine: Engine, job_id: int, kind: str, failure_kind: str, message: str) -> None:
+    """맡은 상태일 때만 failed로 바꾸고 한 줄 찍는다. error_message는 찍는 글과 같다 (임시)."""
+    if db.fail_job(engine, job_id, HELD_STATUS[kind], failure_kind, message):
+        print(f"job {job_id}: failed ({failure_kind}): {message}", flush=True)
+    else:
+        print(f"job {job_id}: 맡은 상태가 아니라 failed로 바꾸지 않았다: {message}", flush=True)
+
+
+def fail_if_over_limit(engine: Engine, job_id: int, kind: str, receive_count: int) -> bool:
+    """받은 횟수가 상한을 넘었고 맡은 상태이면 failed로 바꾸고 True를 준다 (전이 13 ④).
+
+    상한을 넘겨 다시 왔다는 것은 워커가 상한만큼 죽었다는 뜻이다.
+    맡은 상태가 아니면(이미 끝났거나 아직 맡기 전) 평소대로 처리하게 False를 준다.
+    """
+    if receive_count <= RESUME_LIMIT:
+        return False
+    job = db.read_job(engine, job_id)
+    if job is None or job.status != HELD_STATUS[kind]:
+        return False
+    message = f"{kind}: 받은 횟수 {receive_count}가 상한 {RESUME_LIMIT}을 넘었다"
+    fail_job(engine, job_id, kind, FAILURE_DIED, message)
+    return True
+
+
+def handle_aws_message(
+    engine: Engine,
+    storage: Path,
+    job_id: int,
+    kind: str,
+    receive_count: int,
+    weights_path: str,
+    model_dir: str,
+    mode: Mode,
+) -> bool:
+    """AWS 모드에서 메시지 하나를 처리한다. True면 지우고, False면 남겨 다시 전달되게 한다."""
+    print(f"job {job_id}: {kind} 받음 (받은 횟수 {receive_count})", flush=True)
+    if fail_if_over_limit(engine, job_id, kind, receive_count):
+        return True
+    try:
+        return handle_message(engine, storage, job_id, kind, weights_path, model_dir, mode)
+    except (*WORKER_ERRORS, stage2.StoppedError) as e:
+        # stage2.py는 멈춘 곳을 붙여 감싼 오류를 올린다. 종류는 원인으로 가른다
+        cause = e.cause if isinstance(e, stage2.StoppedError) else e
+        failure_kind = failure_kind_for(cause, receive_count)
+        if failure_kind is None:
+            print(
+                f"오류: job {job_id}: {kind}: {e} (다시 돌린다, 받은 횟수 {receive_count})",
+                flush=True,
+            )
+            return False
+        fail_job(engine, job_id, kind, failure_kind, f"{kind}: {e}")
+        return True
+
+
+def poll_aws_once(
+    engine: Engine,
+    storage: Path,
+    sqs_client,
+    queue_url: str,
+    weights_path: str,
+    model_dir: str,
+    mode: Mode,
+    wait_seconds: int = sqs_queue.LONG_POLL_SECONDS,
+) -> bool:
+    """SQS에서 메시지 하나를 받아 처리하고, 처리가 참이면 지운다 (라-4). 메시지가 없으면 False다.
+
+    받기·지우기의 오류와 알려진 오류 밖의 예외는 잡지 않는다. 워커가 꺼지고 메시지는 다시 온다 (라-10).
+    """
+    received = sqs_queue.receive_one(sqs_client, queue_url, wait_seconds)
+    if received is None:
+        return False
+    receipt_handle, job_id, kind, receive_count = received
+    if handle_aws_message(
+        engine, storage, job_id, kind, receive_count, weights_path, model_dir, mode
+    ):
+        sqs_queue.delete_message(sqs_client, queue_url, receipt_handle)
+    return True
+
+
+# ---- 진입점 ----
+def run_local(weights_path: str, model_dir: str) -> int:
+    """로컬 모드: 폴더 큐를 계속 본다."""
     database_url = os.environ.get("DATABASE_URL")
     if not database_url:
         print("DATABASE_URL이 없습니다")
         return 1
-    weights_path, model_dir = args
     engine = db.make_engine(database_url)
     storage = storage_root()
     print(f"워커 시작 (큐: {queue_dir(storage)})", flush=True)
@@ -186,6 +305,48 @@ def main(args: list[str]) -> int:
                 time.sleep(POLL_SECONDS)
     except KeyboardInterrupt:
         return 0
+
+
+def run_aws(weights_path: str, model_dir: str) -> int:
+    """AWS 모드: 설정을 모두 본 뒤에 클라이언트를 만들고 SQS를 계속 본다 (라-1)."""
+    missing = [name for name in AWS_ENV_NAMES if not os.environ.get(name)]
+    if missing:
+        # 값은 찍지 않고 이름만 찍는다
+        print(f"설정이 없습니다: {', '.join(missing)}")
+        return 1
+    region = os.environ["AWS_REGION"]
+    bucket_prefix = os.environ["S3_BUCKET_PREFIX"]
+    queue_url = os.environ["SQS_QUEUE_URL"]
+    engine = db.make_engine(os.environ["DATABASE_URL"])
+    storage = storage_root()
+    sqs_client = boto3.client("sqs", region_name=region)
+    store = S3Store(boto3.client("s3", region_name=region), bucket_prefix)
+    # 다시 돌리기·이어서 하기는 AWS 모드에서만 켠다 (라-5·라-7)
+    mode = Mode(store, resume=True)
+    print(
+        f"워커 시작 (aws, 대기열: {queue_url}, 버킷: {bucket_prefix}-raw·-masked·-analysis)",
+        flush=True,
+    )
+    try:
+        while True:
+            # 메시지가 없으면 긴 폴링이 기다려 주므로 쉬지 않고 바로 다시 받는다 (라-4)
+            poll_aws_once(engine, storage, sqs_client, queue_url, weights_path, model_dir, mode)
+    except KeyboardInterrupt:
+        return 0
+
+
+def main(args: list[str]) -> int:
+    """명령 인자 2개를 받아 APP_MODE에 맞는 고리를 돈다. 종료 코드를 준다."""
+    if len(args) != 2:
+        print("사용법: python -m pipeline.worker.main <YOLO 가중치> <비식별화 모델 폴더>")
+        return 2
+    app_mode = os.environ.get("APP_MODE")
+    if app_mode == "local":
+        return run_local(*args)
+    if app_mode == "aws":
+        return run_aws(*args)
+    print("APP_MODE가 local 또는 aws일 때만 돕니다")
+    return 1
 
 
 if __name__ == "__main__":

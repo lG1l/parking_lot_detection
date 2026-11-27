@@ -69,6 +69,8 @@ class StoppedError(Exception):
 
     def __init__(self, where: str, cause: Exception):
         super().__init__(f"{where}에서 멈춤: {type(cause).__name__}: {cause}")
+        # AWS 모드의 고리가 원인의 종류로 다시 돌릴지 failed로 바꿀지 정한다 (라-6)
+        self.cause = cause
 
 
 # 알려진 오류 (다-8). 이 밖의 예외는 버그라 잡지 않는다 (워커가 오류를 찍고 꺼진다)
@@ -332,6 +334,8 @@ def handle_stage2(
             run_analysis(storage, job_id, job, vehicle, damage, weights_path)
             write_results(engine, storage, job_id, job, model_dir)
     except StoppedError as e:
+        if mode.resume:
+            raise  # AWS 모드에서는 고리가 오류 종류를 갈라 다시 돌리거나 failed로 바꾼다 (라-6)
         print(f"오류: job {job_id}: stage2: {e}", flush=True)
         return False
     return True
@@ -382,6 +386,8 @@ def handle_next_batch(
                 )
         run_next_batch(engine, storage, job_id, job, model_dir, mode)
     except StoppedError as e:
+        if mode.resume:
+            raise  # stage2와 같다
         print(f"오류: job {job_id}: next_batch: {e}", flush=True)
         return False
     return True
