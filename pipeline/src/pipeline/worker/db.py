@@ -27,6 +27,24 @@ def read_job(engine: Engine, job_id: int) -> Row | None:
         ).one_or_none()
 
 
+def fail_job(
+    engine: Engine, job_id: int, from_status: str, failure_kind: str, error_message: str
+) -> bool:
+    """맡은 상태(from_status)일 때만 failed로 바꾸고 종류와 이유를 적는다 (전이 13, D-363 라-6).
+
+    그사이 다른 쪽이 상태를 바꿨으면(예: 관리자가 finished로 닫음) 0행이라 False고 아무것도 덮어쓰지 않는다.
+    """
+    with engine.begin() as conn:
+        moved = conn.execute(
+            text(
+                "UPDATE analysis_jobs SET status = 'failed', failure_kind = :k, "
+                "error_message = :m, updated_at = now() WHERE id = :j AND status = :s"
+            ),
+            {"k": failure_kind, "m": error_message, "j": job_id, "s": from_status},
+        ).rowcount
+    return moved == 1
+
+
 def start_stage1(engine: Engine, job_id: int) -> bool:
     """queued → stills_running (전이 2). 다른 쪽이 먼저 바꿨으면 0행이라 False다."""
     # engine.begin()은 묶음 안의 SQL을 한 트랜잭션으로 실행하고, 오류가 나면 모두 되돌린다

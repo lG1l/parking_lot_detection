@@ -18,6 +18,7 @@ import time
 from pathlib import Path
 
 import cv2
+import openai
 from sqlalchemy import Engine
 
 from pipeline.chain import CHAIN_ERRORS, DIR_STILL, run_still_job
@@ -30,6 +31,7 @@ from pipeline.worker.paths import (
     raw_video_path,
     storage_root,
 )
+from pipeline.worker.s3_store import RawObjectMissing
 
 # 큐에 메시지가 없을 때 다시 보기까지 쉬는 시간 (초). 가짜 워커와 같다
 POLL_SECONDS = 1
@@ -45,6 +47,35 @@ class VideoInfoError(Exception):
 
 # 알려진 오류. 이 밖의 예외는 버그라 잡지 않는다 (나-7)
 WORKER_ERRORS = (*CHAIN_ERRORS, VideoInfoError)
+
+# 죽은 작업 이어서 하기 상한 (01장 1.6, D-94). 처음 돌린 것까지 이만큼 돌리고, 그다음에 받으면 failed다
+RESUME_LIMIT = 3
+
+# analysis_jobs.failure_kind에 적는 값 (04장 4.4 전이 13, D-112)
+FAILURE_INPUT = "input_error"
+FAILURE_VLM = "vlm_outage"
+FAILURE_DIED = "worker_died"
+
+# 다시 해도 같은 오류 (라-6). 원본이 없거나 영상을 못 읽는 것, API의 인증 실패(401)·요청 거절(400)이다
+INPUT_ERRORS = (RawObjectMissing, VideoInfoError)
+SAME_AGAIN_VLM_ERRORS = (openai.AuthenticationError, openai.BadRequestError)
+
+
+def failure_kind_for(error: Exception, receive_count: int) -> str | None:
+    """알려진 오류와 받은 횟수로 failed의 종류를 정한다. None이면 다시 돌린다 (라-6, AWS 모드).
+
+    다시 해도 같은 오류는 받은 횟수와 상관없이 바로 failed다.
+    그 밖은 마지막 차례(받은 횟수가 상한)에 났을 때만 failed다.
+    """
+    if isinstance(error, INPUT_ERRORS):
+        return FAILURE_INPUT
+    if isinstance(error, SAME_AGAIN_VLM_ERRORS):
+        return FAILURE_VLM
+    if receive_count < RESUME_LIMIT:
+        return None
+    if isinstance(error, openai.APIError):
+        return FAILURE_VLM
+    return FAILURE_DIED
 
 
 # ---- 1단계 ----

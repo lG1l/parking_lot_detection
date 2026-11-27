@@ -5,9 +5,12 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import boto3
+import httpx
+import openai
 import pytest
 from moto import mock_aws
 
+from pipeline.deidentify.clips import ClipError
 from pipeline.still import StillError
 from pipeline.vlm.call import KEY_ENV
 from pipeline.vlm.frames import load_clips
@@ -502,3 +505,31 @@ def test_resume_off_keeps_stopped_job(tmp_path, monkeypatch):
     assert stage2.handle_stage2(None, tmp_path, 42, "w.pt", "models") is False
 
     assert calls == []
+
+
+# ---- 오류 종류 가르기 (D-363 라-6) ----
+_REQUEST = httpx.Request("POST", "http://test.invalid")
+
+
+def _status_error(error_class, status_code):
+    """API가 그 상태 코드로 답했을 때 openai가 올리는 오류."""
+    response = httpx.Response(status_code, request=_REQUEST)
+    return error_class("테스트", response=response, body=None)
+
+
+@pytest.mark.parametrize(
+    ("error", "receive_count", "expected"),
+    [
+        (s3_store.RawObjectMissing("없음"), 1, "input_error"),
+        (main.VideoInfoError("못 읽음"), 1, "input_error"),
+        (_status_error(openai.AuthenticationError, 401), 1, "vlm_outage"),
+        (_status_error(openai.BadRequestError, 400), 1, "vlm_outage"),
+        (openai.APITimeoutError(request=_REQUEST), 1, None),
+        (openai.APITimeoutError(request=_REQUEST), main.RESUME_LIMIT, "vlm_outage"),
+        (ClipError("인코딩 실패"), 1, None),
+        (ClipError("인코딩 실패"), main.RESUME_LIMIT, "worker_died"),
+    ],
+)
+def test_failure_kind_for(error, receive_count, expected):
+    # None은 "다시 돌린다"다. 다시 해도 같은 오류는 첫 차례에 바로 failed다
+    assert main.failure_kind_for(error, receive_count) == expected
