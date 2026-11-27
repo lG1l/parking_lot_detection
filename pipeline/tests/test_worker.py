@@ -4,11 +4,16 @@ import json
 from pathlib import Path
 from types import SimpleNamespace
 
+import boto3
 import pytest
+from moto import mock_aws
 
 from pipeline.still import StillError
 from pipeline.vlm.call import KEY_ENV
-from pipeline.worker import folder_queue, main, paths, stage2
+from pipeline.worker import folder_queue, main, paths, s3_store, sqs_queue, stage2
+
+# 가짜 SQS·S3를 만들 리전. moto 안에서만 쓰므로 실제 AWS로 나가지 않는다
+REGION = "ap-northeast-2"
 
 
 @pytest.mark.parametrize(
@@ -277,3 +282,107 @@ def test_poll_once_next_batch_other_status(tmp_path, monkeypatch, status):
     assert main.poll_once(None, tmp_path, "w.pt", "models") is True
     assert not (queue / "taken" / "1-42-next_batch.json").exists()
     assert not (queue / "1-42-next_batch.json").exists()
+
+
+@mock_aws
+def test_sqs_receive_and_delete():
+    client = boto3.client("sqs", region_name=REGION)
+    # 가시성 제한 시간 0초: 지우지 않은 메시지가 곧바로 다시 온다
+    queue_url = client.create_queue(QueueName="q", Attributes={"VisibilityTimeout": "0"})[
+        "QueueUrl"
+    ]
+    client.send_message(QueueUrl=queue_url, MessageBody='{"job_id": 42, "kind": "stage1"}')
+
+    _, job_id, kind, receive_count = sqs_queue.receive_one(client, queue_url, 0)
+    assert (job_id, kind, receive_count) == (42, "stage1", 1)
+
+    # 지우지 않고 다시 받으면 받은 횟수가 는다
+    receipt_handle, _, _, receive_count = sqs_queue.receive_one(client, queue_url, 0)
+    assert receive_count == 2
+
+    sqs_queue.delete_message(client, queue_url, receipt_handle)
+    assert sqs_queue.receive_one(client, queue_url, 0) is None
+
+
+@mock_aws
+def test_sqs_unreadable_message_is_deleted():
+    client = boto3.client("sqs", region_name=REGION)
+    queue_url = client.create_queue(QueueName="q", Attributes={"VisibilityTimeout": "0"})[
+        "QueueUrl"
+    ]
+    client.send_message(QueueUrl=queue_url, MessageBody='{"job_id": 42, "kind"')
+
+    assert sqs_queue.receive_one(client, queue_url, 0) is None
+    # 지워졌으므로 가시성 제한 시간이 0초여도 다시 오지 않는다
+    assert sqs_queue.receive_one(client, queue_url, 0) is None
+
+
+def _s3_store():
+    """가짜 버킷 셋(p-raw·p-masked·p-analysis)을 만들고 저장소 설정을 준다. mock_aws 안에서만 부른다."""
+    client = boto3.client("s3", region_name=REGION)
+    for suffix in ("-raw", "-masked", "-analysis"):
+        client.create_bucket(
+            Bucket="p" + suffix, CreateBucketConfiguration={"LocationConstraint": REGION}
+        )
+    return s3_store.S3Store(client, "p")
+
+
+@mock_aws
+def test_prepare_raw(tmp_path):
+    store = _s3_store()
+    key = "videos/9/raw.mp4"
+    local = paths.raw_video_path(tmp_path, key)
+
+    # 버킷에 없으면 따로 갈리는 오류를 낸다
+    with pytest.raises(s3_store.RawObjectMissing):
+        s3_store.prepare_raw(store, tmp_path, key)
+    assert not local.exists()
+
+    store.client.put_object(Bucket="p-raw", Key=key, Body=b"video")
+    s3_store.prepare_raw(store, tmp_path, key)
+    assert local.read_bytes() == b"video"
+
+    # 로컬에 있으면 다시 받지 않는다 (버킷의 내용이 바뀌어도 그대로다)
+    store.client.put_object(Bucket="p-raw", Key=key, Body=b"changed")
+    s3_store.prepare_raw(store, tmp_path, key)
+    assert local.read_bytes() == b"video"
+
+
+@mock_aws
+def test_upload_masked(tmp_path):
+    store = _s3_store()
+    key = "videos/9/clips/7.mp4"
+    local = paths.masked_path(tmp_path, key)
+    local.parent.mkdir(parents=True)
+    local.write_bytes(b"clip")
+
+    s3_store.upload_masked(store, tmp_path, key)
+    assert store.client.get_object(Bucket="p-masked", Key=key)["Body"].read() == b"clip"
+
+
+@mock_aws
+def test_resume_file_upload_and_fetch(tmp_path):
+    store = _s3_store()
+    key = s3_store.candidates_key(9)
+    assert key == "videos/9/candidates.jsonl"
+    source = tmp_path / "candidates.jsonl"
+    source.write_text("line\n")
+
+    s3_store.upload_resume_file(store, source, key)
+    fetched = tmp_path / "job" / "candidates.jsonl"
+    assert s3_store.fetch_resume_file(store, key, fetched) is True
+    assert fetched.read_text() == "line\n"
+
+    # 없는 키는 거짓이고 파일이 생기지 않는다
+    missing = tmp_path / "job" / "answers.jsonl"
+    assert s3_store.fetch_resume_file(store, s3_store.answers_key(9), missing) is False
+    assert not missing.exists()
+
+
+def test_s3_store_local_mode_does_nothing(tmp_path):
+    # 로컬 모드(store 없음): 앞의 셋은 아무 일도 하지 않고 가져오기는 늘 거짓이다
+    s3_store.prepare_raw(None, tmp_path, "videos/9/raw.mp4")
+    s3_store.upload_masked(None, tmp_path, "videos/9/clips/7.mp4")
+    s3_store.upload_resume_file(None, tmp_path / "none.jsonl", "videos/9/candidates.jsonl")
+    assert s3_store.fetch_resume_file(None, "videos/9/candidates.jsonl", tmp_path / "x") is False
+    assert list(tmp_path.iterdir()) == []

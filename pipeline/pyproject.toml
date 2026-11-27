@@ -14,10 +14,15 @@ dependencies = [
     "faster-coco-eval>=1.8.1",
     "sqlalchemy>=2.1.9",
     "psycopg[binary]>=3.3.9",
+    "boto3>=1.44.12",
 ]
 
 [dependency-groups]
-dev = ["pytest", "ruff"]
+dev = [
+    "moto[s3,sqs]>=5.2.6",
+    "pytest",
+    "ruff",
+]
 
 [build-system]
 requires = ["hatchling"]
