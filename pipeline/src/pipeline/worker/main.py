@@ -1,11 +1,13 @@
-"""pipeline 워커의 진입점 (10-나, D-361). 로컬 모드의 폴더 큐에서 stage1 메시지를 받아 정지 장면 작업을 한다.
+"""pipeline 워커의 진입점 (10-나·10-다, D-361·D-362). 로컬 모드의 폴더 큐에서 메시지를 받아 처리한다.
 
-실행 (pipeline/ 폴더에서. APP_MODE·DATABASE_URL은 backend/.env와 같은 값이다. Ctrl+C로 끝낸다):
-    uv run python -m pipeline.worker.main <YOLO 가중치> <비식별화 모델 폴더>
+stage1 메시지는 이 파일이, stage2 메시지는 stage2.py가 처리한다.
+
+실행 (pipeline/ 폴더에서. APP_MODE·DATABASE_URL은 backend/.env와 같은 값이다. Ctrl+C로 끝낸다.
+stage2는 VLM을 부르므로 --env-file로 .env의 LLM_API_KEY를 넣어 준다):
+    uv run --env-file .env python -m pipeline.worker.main <YOLO 가중치> <비식별화 모델 폴더>
 
 쓰는 자리와 순서는 backend의 가짜 워커(backend/local/fake_worker.py)와 같다.
 이 워커와 가짜 워커는 같은 큐를 보므로 함께 켜지 않는다.
-stage2·next_batch 메시지는 건드리지 않고 큐에 둔다 (나-4. 10-다에서 만든다).
 """
 
 import json
@@ -19,7 +21,15 @@ import cv2
 from sqlalchemy import Engine
 
 from pipeline.chain import CHAIN_ERRORS, DIR_STILL, run_still_job
-from pipeline.worker import db, folder_queue
+from pipeline.worker import db, folder_queue, stage2
+from pipeline.worker.paths import (
+    job_dir,
+    masked_path,
+    masked_still_key,
+    queue_dir,
+    raw_video_path,
+    storage_root,
+)
 
 # 큐에 메시지가 없을 때 다시 보기까지 쉬는 시간 (초). 가짜 워커와 같다
 POLL_SECONDS = 1
@@ -35,41 +45,6 @@ class VideoInfoError(Exception):
 
 # 알려진 오류. 이 밖의 예외는 버그라 잡지 않는다 (나-7)
 WORKER_ERRORS = (*CHAIN_ERRORS, VideoInfoError)
-
-
-# ---- 키·경로 (04장 4.9, D-361 "읽고 쓰는 자리") ----
-def storage_root() -> Path:
-    """local_storage 폴더. LOCAL_STORAGE_DIR이 비면 저장소 루트의 local_storage/다 (backend와 같다)."""
-    configured = os.environ.get("LOCAL_STORAGE_DIR")
-    if configured:
-        return Path(configured)
-    # 이 파일은 <저장소 루트>/pipeline/src/pipeline/worker/main.py다
-    return Path(__file__).resolve().parents[4] / "local_storage"
-
-
-def queue_dir(storage: Path) -> Path:
-    """backend가 메시지를 넣는 큐 폴더."""
-    return storage / "scratch" / "backend" / "queue"
-
-
-def raw_video_path(storage: Path, s3_key: str) -> Path:
-    """원본 영상의 자리. s3_key는 videos.s3_key다."""
-    return storage / "raw" / s3_key
-
-
-def masked_still_key(video_id: int) -> str:
-    """가린 정지 장면의 키 (still_frames.masked_s3_key)."""
-    return f"videos/{video_id}/stills/0.jpg"
-
-
-def masked_path(storage: Path, key: str) -> Path:
-    """마스킹본 키의 자리. 화면이 보는 파일이다."""
-    return storage / "masked" / key
-
-
-def job_dir(storage: Path, job_id: int) -> Path:
-    """작업 폴더. 가리기 전 화면(0_check.jpg)이 있어 masked/ 밖에 둔다 (나-9)."""
-    return storage / "scratch" / "pipeline" / "worker" / "jobs" / str(job_id)
 
 
 # ---- 1단계 ----
@@ -135,13 +110,26 @@ def handle_stage1(
 
 
 # ---- 고리 ----
+def handle_message(
+    engine: Engine, storage: Path, job_id: int, kind: str, weights_path: str, model_dir: str
+) -> bool:
+    """메시지 하나를 종류에 맞는 처리로 보낸다. True면 메시지를 지우고, False면 taken/에 남긴다."""
+    if kind == "stage1":
+        return handle_stage1(engine, storage, job_id, weights_path, model_dir)
+    if kind == "stage2":
+        return stage2.handle_stage2(engine, storage, job_id, weights_path, model_dir)
+    # next_batch는 아직 만들지 않았다. 지우지 않고 남긴다
+    print(f"job {job_id}: {kind} 처리는 아직 없다. 메시지를 taken/에 남긴다", flush=True)
+    return False
+
+
 def poll_once(engine: Engine, storage: Path, weights_path: str, model_dir: str) -> bool:
-    """가장 오래된 stage1 메시지 하나를 처리한다. 메시지가 없으면 False다."""
-    taken = folder_queue.take_oldest(queue_dir(storage), "stage1")
+    """가장 오래된 메시지 하나를 처리한다 (다-1). 메시지가 없으면 False다."""
+    taken = folder_queue.take_oldest(queue_dir(storage))
     if taken is None:
         return False
-    taken_path, job_id = taken
-    if handle_stage1(engine, storage, job_id, weights_path, model_dir):
+    taken_path, job_id, kind = taken
+    if handle_message(engine, storage, job_id, kind, weights_path, model_dir):
         folder_queue.delete_message(taken_path)
     return True
 

@@ -1,4 +1,4 @@
-"""로컬 모드의 폴더 큐 (D-159, D-361 나-4). 메시지 하나가 JSON 파일 하나다.
+"""로컬 모드의 폴더 큐 (D-159, D-361 나-4, D-362 다-1). 메시지 하나가 JSON 파일 하나다.
 
 큐 폴더: local_storage/scratch/backend/queue/<밀리초>-<job_id>-<kind>.json
 받기는 파일을 queue/taken/으로 옮기는 것이고, 처리가 끝나면 그 파일을 지운다.
@@ -52,11 +52,11 @@ def _move_to_taken(path: Path) -> Path | None:
     return taken_path
 
 
-def take_oldest(queue_dir: Path, kind: str) -> tuple[Path, int] | None:
-    """종류가 kind인 가장 오래된 메시지를 가져가 (taken/의 파일, 작업 번호)를 준다. 없으면 None이다.
+def take_oldest(queue_dir: Path) -> tuple[Path, int, str] | None:
+    """가장 오래된 메시지를 가져가 (taken/의 파일, 작업 번호, 종류)를 준다. 없으면 None이다.
 
-    다른 종류의 메시지는 건드리지 않고 큐에 둔다 (나-4).
-    못 읽는 메시지는 한 줄을 찍고 taken/에 남긴다 (가짜 워커와 같다).
+    종류를 가리지 않고 들어온 순서대로 가져간다 (다-1. 가짜 워커와 같다).
+    못 읽는 메시지는 한 줄을 찍고 taken/에 남긴다.
     """
     if not queue_dir.is_dir():
         return None
@@ -68,12 +68,9 @@ def take_oldest(queue_dir: Path, kind: str) -> tuple[Path, int] | None:
             if _move_to_taken(path) is not None:
                 print(f"skipping {path.name}: unreadable message", flush=True)
             continue
-        job_id, message_kind = message
-        if message_kind != kind:
-            continue
         taken_path = _move_to_taken(path)
         if taken_path is not None:
-            return taken_path, job_id
+            return taken_path, *message
     return None
 
 

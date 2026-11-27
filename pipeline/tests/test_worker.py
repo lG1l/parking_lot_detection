@@ -1,4 +1,4 @@
-"""pipeline 워커(10-나, D-361)의 폴더 큐와 상태별 분기. 영상·모델·DB 없이 돈다."""
+"""pipeline 워커(10-나·10-다, D-361·D-362)의 폴더 큐와 상태별 분기. 영상·모델·DB 없이 돈다."""
 
 import json
 from pathlib import Path
@@ -7,7 +7,8 @@ from types import SimpleNamespace
 import pytest
 
 from pipeline.still import StillError
-from pipeline.worker import folder_queue, main
+from pipeline.vlm.call import KEY_ENV
+from pipeline.worker import folder_queue, main, paths, stage2
 
 
 @pytest.mark.parametrize(
@@ -27,35 +28,36 @@ def _put(queue_dir, name, job_id, kind):
     (queue_dir / name).write_text(f'{{"job_id": {job_id}, "kind": "{kind}"}}')
 
 
-def test_take_oldest_takes_only_stage1(tmp_path):
-    _put(tmp_path, "1-7-stage2.json", 7, "stage2")
-    _put(tmp_path, "2-8-stage1.json", 8, "stage1")
-    _put(tmp_path, "3-9-stage1.json", 9, "stage1")
+def test_take_oldest_takes_any_kind(tmp_path):
+    _put(tmp_path, "100-5-stage2.json", 5, "stage2")
+    _put(tmp_path, "200-5-stage1.json", 5, "stage1")
+    _put(tmp_path, "300-5-next_batch.json", 5, "next_batch")
     _put(tmp_path, ".tmp.json", 5, "stage1")
 
-    taken_path, job_id = folder_queue.take_oldest(tmp_path, "stage1")
+    taken_path, job_id, kind = folder_queue.take_oldest(tmp_path)
 
-    assert job_id == 8
-    assert taken_path == tmp_path / "taken" / "2-8-stage1.json"
+    # 종류를 가리지 않고 가장 오래된 것을 가져간다 (다-1)
+    assert (job_id, kind) == (5, "stage2")
+    assert taken_path == tmp_path / "taken" / "100-5-stage2.json"
     assert taken_path.is_file()
     # 나머지 셋은 큐에 그대로다
     left = sorted(p.name for p in tmp_path.iterdir() if p.is_file())
-    assert left == [".tmp.json", "1-7-stage2.json", "3-9-stage1.json"]
+    assert left == [".tmp.json", "200-5-stage1.json", "300-5-next_batch.json"]
 
 
 def test_take_oldest_empty_broken_and_delete(tmp_path):
     # 빈 큐
-    assert folder_queue.take_oldest(tmp_path, "stage1") is None
+    assert folder_queue.take_oldest(tmp_path) is None
 
     # 깨진 JSON 파일은 taken/에 남고 가져간 것은 없다
     (tmp_path / "1-7-stage1.json").write_text("{broken")
-    assert folder_queue.take_oldest(tmp_path, "stage1") is None
+    assert folder_queue.take_oldest(tmp_path) is None
     assert (tmp_path / "taken" / "1-7-stage1.json").is_file()
     assert not (tmp_path / "1-7-stage1.json").exists()
 
     # 가져간 메시지 지우기
     _put(tmp_path, "2-8-stage1.json", 8, "stage1")
-    taken_path, _ = folder_queue.take_oldest(tmp_path, "stage1")
+    taken_path, _, _ = folder_queue.take_oldest(tmp_path)
     folder_queue.delete_message(taken_path)
     assert not taken_path.exists()
 
@@ -122,3 +124,135 @@ def test_poll_once_by_status(
     assert not (queue / "1-42-stage1.json").exists()
     if result_writes:
         assert main.masked_path(tmp_path, main.masked_still_key(7)).read_bytes() == b"jpg"
+
+
+# ---- stage2 (10-다, D-362) ----
+def test_write_input_json(tmp_path):
+    vehicle = {"det_id": 3, "bbox": [1, 2, 3, 4]}
+    damage = {"parts": ["앞 범퍼"], "photo": None}
+
+    input_path = stage2.write_input_json(tmp_path / "job", vehicle, damage)
+
+    # 두 payload를 바꾸지 않고 그대로 묶는다 (다-2)
+    assert input_path == tmp_path / "job" / "input.json"
+    assert json.loads(input_path.read_text()) == {"vehicle": vehicle, "damage": damage}
+
+
+def _candidate_line(start_sec, end_sec):
+    return {
+        "start_sec": start_sec,
+        "end_sec": end_sec,
+        "track_ids": [4],
+        "motion_ranges": [[start_sec, end_sec]],
+        "likely_moments": [start_sec],
+    }
+
+
+def _score_line(start_sec, end_sec, vlm_score, list_kind, rank):
+    return {
+        "start_sec": start_sec,
+        "end_sec": end_sec,
+        "vlm_score": vlm_score,
+        "reason": "이유",
+        "list_kind": list_kind,
+        "rank": rank,
+    }
+
+
+def test_merge_rows():
+    candidates = [_candidate_line(10.0, 20.0), _candidate_line(30.0, 40.0)]
+    scores = [
+        _score_line(10.0, 20.0, 7, "main", 1),
+        _score_line(30.0, 40.0, None, "parse_failed", 1),
+    ]
+
+    rows = stage2.merge_rows(candidates, scores)
+
+    assert rows == [
+        {**_candidate_line(10.0, 20.0), "vlm_score": 7, "list_kind": "main", "rank": 1},
+        {**_candidate_line(30.0, 40.0), "vlm_score": None, "list_kind": "parse_failed", "rank": 1},
+    ]
+    # reason과 vlm_pass1은 넣지 않는다 (다-3)
+    assert all("reason" not in row and "vlm_pass1" not in row for row in rows)
+
+
+def test_merge_rows_mismatch():
+    candidates = [_candidate_line(10.0, 20.0), _candidate_line(30.0, 40.0)]
+    with pytest.raises(stage2.ResultError):  # 줄 수가 다르다
+        stage2.merge_rows(candidates, [_score_line(10.0, 20.0, 7, "main", 1)])
+    with pytest.raises(stage2.ResultError):  # 구간이 다르다
+        stage2.merge_rows(candidates[:1], [_score_line(10.0, 21.0, 7, "main", 1)])
+
+
+def test_clip_number_and_paths():
+    # 후보 id [41, 42, 43] 가운데 43은 세 번째 후보다. 클립 행 id는 7, 영상은 9번이다
+    number = stage2.candidate_number([41, 42, 43], 43)
+    assert number == 3
+    assert stage2.clip_source_path(Path("/job"), number) == Path("/job/7_clips/c03.mp4")
+    assert paths.masked_clip_key(9, 7) == "videos/9/clips/7.mp4"
+
+
+# (작업 상태, 입력을 마쳤는지, 키가 있는지, 분석을 부른 횟수, 끝 전이, 메시지가 지워지는지)
+@pytest.mark.parametrize(
+    ("status", "input_done", "has_key", "analysis_calls", "ended", "deleted"),
+    [
+        (None, False, True, 0, None, True),  # 작업 행 없음
+        ("stage1_done", False, True, 0, None, True),  # 입력 전
+        ("stage1_done", True, False, 0, None, False),  # 키 없음: 시작하지 않고 남긴다
+        ("stage2_running", True, True, 0, None, False),  # 앞서 멈춘 작업: 다시 돌리지 않는다
+        ("stage1_done", True, True, 1, "exhausted", True),  # 후보 0건
+        ("ready", True, True, 0, None, True),  # 그 밖의 상태
+    ],
+)
+def test_poll_once_stage2_by_status(
+    tmp_path, monkeypatch, status, input_done, has_key, analysis_calls, ended, deleted
+):
+    calls = {"analysis": 0, "start": 0, "ended": None}
+
+    def fake_read_job(engine, job_id):
+        if status is None:
+            return None
+        return SimpleNamespace(
+            status=status,
+            video_id=7,
+            s3_key="videos/7/original.mp4",
+            input_completed_at="2026-01-01" if input_done else None,
+        )
+
+    def fake_start(engine, job_id):
+        calls["start"] += 1
+        return True
+
+    def fake_analysis_job(video_path, input_path, weights_path, out_dir):
+        # 후보가 하나도 없는 분석 결과: 두 파일이 모두 비어 있다
+        calls["analysis"] += 1
+        for folder, name in (
+            (stage2.DIR_CANDIDATES, stage2.CANDIDATES_NAME),
+            (stage2.DIR_SCORES, stage2.SCORES_NAME),
+        ):
+            (Path(out_dir) / folder).mkdir(parents=True)
+            (Path(out_dir) / folder / name).write_text("")
+
+    def fake_exhausted(engine, job_id):
+        calls["ended"] = "exhausted"
+        return True
+
+    monkeypatch.setattr(stage2.db, "read_job", fake_read_job)
+    monkeypatch.setattr(stage2.db, "start_stage2", fake_start)
+    monkeypatch.setattr(stage2.db, "read_inputs", lambda engine, job_id: ({}, {}))
+    monkeypatch.setattr(stage2.db, "finish_stage2_exhausted", fake_exhausted)
+    monkeypatch.setattr(stage2, "run_analysis_job", fake_analysis_job)
+    if has_key:
+        monkeypatch.setenv(KEY_ENV, "test-key")
+    else:
+        monkeypatch.delenv(KEY_ENV, raising=False)
+
+    queue = main.queue_dir(tmp_path)
+    queue.mkdir(parents=True)
+    _put(queue, "1-42-stage2.json", 42, "stage2")
+
+    assert main.poll_once(None, tmp_path, "w.pt", "models") is True
+
+    assert calls == {"analysis": analysis_calls, "start": analysis_calls, "ended": ended}
+    assert (queue / "taken" / "1-42-stage2.json").exists() is not deleted
+    assert not (queue / "1-42-stage2.json").exists()

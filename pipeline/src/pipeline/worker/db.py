@@ -1,4 +1,4 @@
-"""워커가 쓰는 DB 코드 (D-361 나-2). 로컬·AWS 모드가 같은 코드를 쓴다.
+"""워커가 쓰는 DB 코드 (D-361 나-2, D-362). 로컬·AWS 모드가 같은 코드를 쓴다.
 
 SQL은 backend의 가짜 워커(backend/local/fake_worker.py)가 쓰는 것과 같은 자리·값·순서다.
 상태를 바꾸는 UPDATE는 모두 "지금 상태가 맞을 때만" 바꾸는 조건부 UPDATE다 (04장 4.4).
@@ -6,7 +6,7 @@ SQL은 backend의 가짜 워커(backend/local/fake_worker.py)가 쓰는 것과 �
 
 import json
 
-from sqlalchemy import Engine, Row, create_engine, text
+from sqlalchemy import Connection, Engine, Row, create_engine, text
 
 
 def make_engine(database_url: str) -> Engine:
@@ -15,11 +15,12 @@ def make_engine(database_url: str) -> Engine:
 
 
 def read_job(engine: Engine, job_id: int) -> Row | None:
-    """작업 행의 상태(status)·영상 번호(video_id)·원본 키(s3_key). 작업 행이 없으면 None이다."""
+    """작업 행의 상태·영상 번호·원본 키·입력을 마친 시각·두 목록의 묶음 번호. 작업 행이 없으면 None이다."""
     with engine.connect() as conn:
         return conn.execute(
             text(
-                "SELECT j.status, j.video_id, v.s3_key FROM analysis_jobs j "
+                "SELECT j.status, j.video_id, v.s3_key, j.input_completed_at, "
+                "j.current_batch_no, j.current_failed_batch_no FROM analysis_jobs j "
                 "JOIN videos v ON v.id = j.video_id WHERE j.id = :j"
             ),
             {"j": job_id},
@@ -78,3 +79,165 @@ def write_stage1_result(
             {"j": job_id, "k": masked_key, "d": json.dumps(detections)},
         )
     return True
+
+
+# ---- 2단계 (D-362) ----
+def read_inputs(engine: Engine, job_id: int) -> tuple[dict, dict]:
+    """사용자가 넣은 차량 선택과 파손 입력의 payload 둘. 입력을 마친 작업에만 부른다."""
+    with engine.connect() as conn:
+        vehicle = conn.execute(
+            text("SELECT payload FROM vehicle_selections WHERE analysis_job_id = :j"), {"j": job_id}
+        ).scalar_one()
+        damage = conn.execute(
+            text("SELECT payload FROM damage_inputs WHERE analysis_job_id = :j"), {"j": job_id}
+        ).scalar_one()
+    return vehicle, damage
+
+
+def start_stage2(engine: Engine, job_id: int) -> bool:
+    """stage1_done → stage2_running (전이 7). 다른 쪽이 먼저 바꿨으면 0행이라 False다."""
+    with engine.begin() as conn:
+        moved = conn.execute(
+            text(
+                "UPDATE analysis_jobs SET status = 'stage2_running', stage2_started_at = now(), "
+                "updated_at = now() WHERE id = :j AND status = 'stage1_done'"
+            ),
+            {"j": job_id},
+        ).rowcount
+    return moved == 1
+
+
+def number_next_batch(
+    conn: Connection, job_id: int, list_kind: str, batch_size: int, crop_bbox: list[int]
+) -> bool:
+    """한 목록에서 번호 없는 후보를 순위순으로 batch_size개 골라 다음 묶음 번호를 매기고 pending 클립 행을 만든다.
+
+    남은 후보가 없으면 아무것도 하지 않고 False다. 부르는 쪽의 트랜잭션 안에서 돈다.
+    """
+    top = conn.execute(
+        text(
+            "SELECT coalesce(max(batch_no), 0) FROM candidates "
+            "WHERE analysis_job_id = :j AND list_kind = :k"
+        ),
+        {"j": job_id, "k": list_kind},
+    ).scalar_one()
+    rows = conn.execute(
+        text(
+            "SELECT id FROM candidates WHERE analysis_job_id = :j "
+            "AND list_kind = :k AND batch_no IS NULL ORDER BY rank LIMIT :n"
+        ),
+        {"j": job_id, "k": list_kind, "n": batch_size},
+    ).all()
+    for row in rows:
+        conn.execute(
+            text("UPDATE candidates SET batch_no = :b WHERE id = :c"), {"b": top + 1, "c": row.id}
+        )
+        conn.execute(
+            text("INSERT INTO candidate_clips (candidate_id, crop_bbox) VALUES (:c, :box)"),
+            {"c": row.id, "box": crop_bbox},
+        )
+    return bool(rows)
+
+
+def insert_candidates(
+    engine: Engine,
+    job_id: int,
+    rows: list[dict],
+    crop_bbox: list[int],
+    ready_batches: int,
+    batch_size: int,
+) -> None:
+    """후보를 줄 순서대로 넣고, 목록마다 처음 ready_batches개 묶음에 번호와 pending 클립 행을 만든다.
+
+    모두 한 트랜잭션이다 (다-3, 다-4). 줄 순서대로 넣어야 id 오름차순이 후보 번호순이 된다.
+    vlm_pass1은 넣지 않아 NULL이다 (1차 호출이 없다, D-343).
+    """
+    with engine.begin() as conn:
+        for row in rows:
+            conn.execute(
+                text(
+                    "INSERT INTO candidates (analysis_job_id, start_sec, end_sec, track_ids, "
+                    "motion_ranges, likely_moments, vlm_score, list_kind, rank) "
+                    "VALUES (:j, :start_sec, :end_sec, :track_ids, CAST(:motion_ranges AS jsonb), "
+                    "CAST(:likely_moments AS jsonb), :vlm_score, :list_kind, :rank)"
+                ),
+                {
+                    **row,
+                    "j": job_id,
+                    "motion_ranges": json.dumps(row["motion_ranges"]),
+                    "likely_moments": json.dumps(row["likely_moments"]),
+                },
+            )
+        for list_kind in ("main", "parse_failed"):
+            for _ in range(ready_batches):
+                number_next_batch(conn, job_id, list_kind, batch_size, crop_bbox)
+
+
+def candidate_ids(engine: Engine, job_id: int) -> list[int]:
+    """그 작업의 후보 id를 오름차순으로. 이 순서(1부터)가 후보 번호다 (다-3)."""
+    with engine.connect() as conn:
+        return list(
+            conn.execute(
+                text("SELECT id FROM candidates WHERE analysis_job_id = :j ORDER BY id"),
+                {"j": job_id},
+            ).scalars()
+        )
+
+
+def take_pending_clips(engine: Engine, job_id: int) -> list[Row]:
+    """그 작업의 pending 클립 행을 모두 running으로 바꾸고 (id, candidate_id)를 id순으로 준다 (다-5).
+
+    RETURNING은 UPDATE가 바꾼 행의 값을 바로 돌려준다. 다른 쪽이 먼저 잡은 행은 오지 않는다.
+    """
+    with engine.begin() as conn:
+        rows = conn.execute(
+            text(
+                "UPDATE candidate_clips SET status = 'running' WHERE status = 'pending' "
+                "AND candidate_id IN (SELECT id FROM candidates WHERE analysis_job_id = :j) "
+                "RETURNING id, candidate_id"
+            ),
+            {"j": job_id},
+        ).all()
+    return sorted(rows, key=lambda row: row.id)
+
+
+def finish_clip(engine: Engine, clip_id: int, masked_key: str) -> None:
+    """클립 행 하나를 running → done으로 바꾸고 마스킹본 키를 쓴다."""
+    with engine.begin() as conn:
+        conn.execute(
+            text(
+                "UPDATE candidate_clips SET status = 'done', masked_s3_key = :k "
+                "WHERE id = :c AND status = 'running'"
+            ),
+            {"k": masked_key, "c": clip_id},
+        )
+
+
+def finish_stage2_ready(engine: Engine, job_id: int) -> bool:
+    """stage2_running → ready (전이 8). 후보가 있는 목록만 묶음 번호 1을 쓴다 (다-6)."""
+    with engine.begin() as conn:
+        moved = conn.execute(
+            text(
+                "UPDATE analysis_jobs SET status = 'ready', stage2_ended_at = now(), "
+                "current_batch_no = (SELECT 1 FROM candidates WHERE analysis_job_id = :j "
+                "AND list_kind = 'main' LIMIT 1), "
+                "current_failed_batch_no = (SELECT 1 FROM candidates WHERE analysis_job_id = :j "
+                "AND list_kind = 'parse_failed' LIMIT 1), "
+                "updated_at = now() WHERE id = :j AND status = 'stage2_running'"
+            ),
+            {"j": job_id},
+        ).rowcount
+    return moved == 1
+
+
+def finish_stage2_exhausted(engine: Engine, job_id: int) -> bool:
+    """stage2_running → exhausted (전이 14). 후보가 0건일 때다."""
+    with engine.begin() as conn:
+        moved = conn.execute(
+            text(
+                "UPDATE analysis_jobs SET status = 'exhausted', stage2_ended_at = now(), "
+                "updated_at = now() WHERE id = :j AND status = 'stage2_running'"
+            ),
+            {"j": job_id},
+        ).rowcount
+    return moved == 1
