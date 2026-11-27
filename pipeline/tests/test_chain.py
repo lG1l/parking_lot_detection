@@ -61,7 +61,9 @@ def fake_steps(monkeypatch):
 def _fake_score(monkeypatch, calls, rows=None, error=None):
     """run_score만 점수 파일을 쓰거나(rows) 오류를 내는(error) 가짜로 다시 바꾼다."""
 
-    def fake(video_path, input_path, candidates_path, out_dir):
+    def fake(video_path, input_path, candidates_path, out_dir, on_answer, use_saved):
+        # 한 번에 도는 명령은 답마다 부를 함수가 없고 저장된 답을 쓰지 않는다 (D-363 라-12)
+        assert on_answer is None and use_saved is False
         calls.append(("run_score", (video_path, input_path, candidates_path, out_dir)))
         if error:
             raise error

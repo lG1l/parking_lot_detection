@@ -5,13 +5,15 @@
 
 형식이 틀린 응답은 오류 글을 붙여 다시 부르고, 끝내 실패한 후보는 파싱 실패 목록으로 보낸다 (D-93).
 API 오류가 나면 재시도 없이 멈추고 점수 파일을 쓰지 않는다 (D-344 다-4).
+후보 하나가 끝날 때마다 답 파일(answers.jsonl)에 한 줄을 덧붙인다. "저장된 답 쓰기"를 켜면
+다시 돌 때 답이 있는 후보를 부르지 않는다 (D-363 라-12).
 보내는 프레임은 비식별화하지 않은 원본 크롭이라 학교 대체 LLM API로만 보낸다 (불변 조건 3).
 """
 
 import json
 import os
 import sys
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 
 import openai
@@ -21,7 +23,7 @@ from pipeline.candidates.s1_base.inputs import InputError, load_input
 from pipeline.candidates.s1_base.preview import video_size
 from pipeline.candidates.s1_base.roi import RoiError, build_roi
 from pipeline.vlm.call import BASE_URL, KEY_ENV, CallError, FormatError, has_photo, parse_score
-from pipeline.vlm.frames import iter_candidate_frames, load_clips
+from pipeline.vlm.frames import CandidateFrames, iter_candidate_frames, load_clips
 from pipeline.vlm.request import MODEL, build_request, with_format_error
 
 # VLM 점수 형식 실패 시 최대 호출 수 (01장 1.6). 최초 호출을 포함한다
@@ -30,12 +32,18 @@ MAX_FORMAT_CALLS = 3
 # 점수 파일의 이름 (04장 4.8)
 SCORES_NAME = "scores.jsonl"
 
+# VLM 답 파일의 이름 (04장 4.8, D-363 라-12). 후보 하나가 끝날 때마다 한 줄을 덧붙인다
+ANSWERS_NAME = "answers.jsonl"
+
 # list_kind의 값 (04장 candidates)
 LIST_MAIN = "main"  # 점수가 나온 후보군 목록
 LIST_PARSE_FAILED = "parse_failed"  # 끝내 형식이 틀린 파싱 실패 목록
 
 # 요청(딕셔너리)을 보내 응답(딕셔너리)을 받는 함수. 테스트에서는 가짜를 넣는다
 Send = Callable[[dict], dict]
+
+# 답 한 줄을 적은 뒤 부를 함수. 답 파일의 경로를 받는다 (AWS 모드의 워커가 버킷에 올리는 데 쓴다)
+OnAnswer = Callable[[str], None]
 
 
 @dataclass
@@ -69,6 +77,72 @@ def score_candidate(request: dict, send: Send, label: str = "") -> CandidateScor
         print(f"{label} · 호출 {call_number} · 점수 {result.score}")
         break
     return result
+
+
+def read_answers(out_dir: str) -> dict[tuple[float, float], tuple[int | None, str | None]]:
+    """답 파일을 읽어 (시작, 끝) → (점수, 근거)로 준다. 파일이 없으면 비어 있다."""
+    path = os.path.join(out_dir, ANSWERS_NAME)
+    if not os.path.isfile(path):
+        return {}
+    with open(path, encoding="utf-8") as f:
+        rows = [json.loads(line) for line in f if line.strip()]
+    return {(r["start_sec"], r["end_sec"]): (r["vlm_score"], r["reason"]) for r in rows}
+
+
+def append_answer(out_dir: str, candidate: CandidateFrames, result: CandidateScore) -> str:
+    """후보 하나의 답을 답 파일 끝에 한 줄로 덧붙이고 경로를 돌려준다."""
+    path = os.path.join(out_dir, ANSWERS_NAME)
+    row = {
+        "start_sec": candidate.start_sec,
+        "end_sec": candidate.end_sec,
+        "vlm_score": result.score,
+        "reason": result.reason,
+    }
+    with open(path, "a", encoding="utf-8") as f:
+        f.write(json.dumps(row, ensure_ascii=False) + "\n")
+    return path
+
+
+def score_candidates(
+    candidates: Iterable[CandidateFrames],
+    total: int,
+    to_request: Callable[[CandidateFrames], dict],
+    send: Send,
+    out_dir: str,
+    on_answer: OnAnswer | None = None,
+    use_saved: bool = False,
+) -> list[CandidateScore]:
+    """후보를 번호순으로 하나씩 부르고, 하나가 끝날 때마다 답을 적는다 (D-363 라-12).
+
+    use_saved가 참이면 답 파일에 답이 있는 후보는 부르지 않고 그 답을 쓴다.
+    거짓이면 앞선 실행의 답 파일을 지우고 모두 부른다 (지난 답이 섞이지 않게).
+    """
+    os.makedirs(out_dir, exist_ok=True)
+    saved = read_answers(out_dir) if use_saved else {}
+    if saved:
+        print(f"저장된 답 {len(saved)}개를 쓴다 (부를 후보 {total - len(saved)}개)")
+    if not use_saved and os.path.isfile(os.path.join(out_dir, ANSWERS_NAME)):
+        os.remove(os.path.join(out_dir, ANSWERS_NAME))
+
+    results = []
+    # 동시 호출은 하지 않는다 (D-344 다-9)
+    for candidate in candidates:
+        clip = (candidate.start_sec, candidate.end_sec)
+        if clip in saved:
+            score, reason = saved[clip]
+            results.append(CandidateScore(score, reason, 0, 0))
+            continue
+        label = (
+            f"후보 {candidate.number}/{total}"
+            f" · {candidate.start_sec:g}~{candidate.end_sec:g}초"
+            f" · 판정 프레임 {len(candidate.frames)}장"
+        )
+        result = score_candidate(to_request(candidate), send, label)
+        results.append(result)
+        path = append_answer(out_dir, candidate, result)
+        if on_answer is not None:
+            on_answer(path)
+    return results
 
 
 def rank_scores(
@@ -142,7 +216,14 @@ def print_lists(rows: list[dict]) -> None:
             print(line)
 
 
-def run_score(video_path: str, input_path: str, candidates_path: str, out_dir: str) -> None:
+def run_score(
+    video_path: str,
+    input_path: str,
+    candidates_path: str,
+    out_dir: str,
+    on_answer: OnAnswer | None = None,
+    use_saved: bool = False,
+) -> None:
     # 후보 목록과 키는 영상을 읽기 전에 본다. 틀린 입력으로 API를 부르지 않기 위해서다
     clips = load_clips(candidates_path)
     if not clips:
@@ -168,15 +249,15 @@ def run_score(video_path: str, input_path: str, candidates_path: str, out_dir: s
         return client.chat.completions.create(**request).model_dump()
 
     print(f"모델: {MODEL} · 후보 {len(clips)}개")
-    results = []
-    # 번호순으로 하나씩 부른다. 동시 호출은 하지 않는다 (D-344 다-9)
-    for candidate in iter_candidate_frames(video_path, input_path, candidates_path):
-        label = (
-            f"후보 {candidate.number}/{len(clips)}"
-            f" · {candidate.start_sec:g}~{candidate.end_sec:g}초"
-            f" · 판정 프레임 {len(candidate.frames)}장"
-        )
-        results.append(score_candidate(build_request(candidate, data, crop_rect), send, label))
+    results = score_candidates(
+        iter_candidate_frames(video_path, input_path, candidates_path),
+        len(clips),
+        lambda candidate: build_request(candidate, data, crop_rect),
+        send,
+        out_dir,
+        on_answer,
+        use_saved,
+    )
 
     rows = rank_scores(clips, [(r.score, r.reason) for r in results])
     path = write_scores(out_dir, rows)

@@ -1,16 +1,19 @@
 import json
 
 import numpy as np
+import pytest
 
 from pipeline.candidates.s1_base.inputs import AnalysisInput
 from pipeline.vlm.frames import CandidateFrames, VlmFrame
 from pipeline.vlm.request import SCORE_MAX, TOOL_NAME, build_request
 from pipeline.vlm.score import (
+    ANSWERS_NAME,
     LIST_MAIN,
     LIST_PARSE_FAILED,
     MAX_FORMAT_CALLS,
     rank_scores,
     score_candidate,
+    score_candidates,
 )
 
 CROP_RECT = (470, 232, 1765, 960)
@@ -99,3 +102,65 @@ def test_계속_형식_오류면_최대_호출_수에서_멈추고_점수가_없
     assert len(send.requests) == MAX_FORMAT_CALLS
     assert result.score is None and result.reason is None
     assert result.format_errors == MAX_FORMAT_CALLS
+
+
+# 답 저장 테스트의 후보 셋 (시작, 끝)
+CLIPS = [(12.0, 22.0), (30.0, 40.0), (50.0, 60.0)]
+
+
+def _candidates() -> list[CandidateFrames]:
+    return [
+        CandidateFrames(number, start, end, guide=BLACK, frames=[VlmFrame(1, start, BLACK)])
+        for number, (start, end) in enumerate(CLIPS, start=1)
+    ]
+
+
+def _answers(tmp_path) -> list[dict]:
+    lines = (tmp_path / ANSWERS_NAME).read_text().splitlines()
+    return [json.loads(line) for line in lines]
+
+
+def test_후보가_끝날_때마다_답을_적고_오류가_나도_앞의_답은_남는다(tmp_path):
+    good = _response(json.dumps({"reason": "근거", "score": 7}))
+    calls = []
+    uploaded = []
+
+    def send(request: dict) -> dict:
+        calls.append(request)
+        if len(calls) == 2:
+            raise TimeoutError("둘째 후보에서 API가 답하지 않는다")
+        return good
+
+    with pytest.raises(TimeoutError):
+        score_candidates(
+            _candidates(), 3, lambda c: _request(), send, str(tmp_path), uploaded.append
+        )
+    assert _answers(tmp_path) == [
+        {"start_sec": 12.0, "end_sec": 22.0, "vlm_score": 7, "reason": "근거"}
+    ]
+    assert uploaded == [str(tmp_path / ANSWERS_NAME)]
+
+
+@pytest.mark.parametrize(("use_saved", "expected_calls"), [(True, 1), (False, 3)])
+def test_저장된_답_쓰기를_켜면_답이_있는_후보를_부르지_않는다(tmp_path, use_saved, expected_calls):
+    saved = [
+        {"start_sec": 12.0, "end_sec": 22.0, "vlm_score": 7, "reason": "앞서 받은 근거"},
+        {"start_sec": 30.0, "end_sec": 40.0, "vlm_score": None, "reason": None},  # 형식 실패
+    ]
+    (tmp_path / ANSWERS_NAME).write_text("".join(json.dumps(row) + "\n" for row in saved))
+    send = FakeSend([_response(json.dumps({"reason": "새 근거", "score": 3}))])
+
+    results = score_candidates(
+        _candidates(), 3, lambda c: _request(), send, str(tmp_path), use_saved=use_saved
+    )
+    assert len(send.requests) == expected_calls
+    # 켬이든 끔이든 답 파일에는 후보마다 한 줄씩 있다
+    assert [(a["start_sec"], a["end_sec"]) for a in _answers(tmp_path)] == CLIPS
+
+    rows = rank_scores(CLIPS, [(r.score, r.reason) for r in results])
+    if use_saved:
+        assert [r["vlm_score"] for r in rows] == [7, None, 3]
+        assert [r["list_kind"] for r in rows] == [LIST_MAIN, LIST_PARSE_FAILED, LIST_MAIN]
+        assert rows[0]["reason"] == "앞서 받은 근거"
+    else:
+        assert [r["vlm_score"] for r in rows] == [3, 3, 3]

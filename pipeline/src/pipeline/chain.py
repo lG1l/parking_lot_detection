@@ -28,7 +28,7 @@ from pipeline.deidentify.mask import MaskError, run_mask
 from pipeline.deidentify.track import TrackError, run_track
 from pipeline.still import StillError, run_still
 from pipeline.vlm.call import CallError
-from pipeline.vlm.score import SCORES_NAME, run_score
+from pipeline.vlm.score import SCORES_NAME, OnAnswer, run_score
 
 # 처음에 준비하는 후보 클립 수 (01장 1.6). 후보군 목록·파싱 실패 목록 각각이다 (D-68, D-93)
 READY_CLIPS = 20
@@ -69,8 +69,8 @@ def run_still_job(video_path: str, weights_path: str, model_dir: str, out_dir: s
     run_still(video_path, weights_path, model_dir, os.path.join(out_dir, DIR_STILL))
 
 
-def run_analysis_job(video_path: str, input_path: str, weights_path: str, out_dir: str) -> None:
-    """작업 2: 후보 탐지(트랙 → 트랙 빼기 → 후보 목록) 뒤에 VLM 점수를 매긴다."""
+def run_detection_job(video_path: str, input_path: str, weights_path: str, out_dir: str) -> None:
+    """작업 2의 앞 토막: 후보 탐지(트랙 → 트랙 빼기 → 후보 목록)."""
     tracks_dir = os.path.join(out_dir, DIR_TRACKS)
     filter_dir = os.path.join(out_dir, DIR_FILTER)
     candidates_dir = os.path.join(out_dir, DIR_CANDIDATES)
@@ -80,12 +80,33 @@ def run_analysis_job(video_path: str, input_path: str, weights_path: str, out_di
     run_candidate_list(
         video_path, input_path, filter_dir, candidates_dir, scenes_path=None, make_video=False
     )
+
+
+def run_score_job(
+    video_path: str,
+    input_path: str,
+    out_dir: str,
+    on_answer: OnAnswer | None = None,
+    use_saved: bool = False,
+) -> None:
+    """작업 2의 뒤 토막: 후보 목록을 읽어 VLM 점수를 매긴다.
+
+    AWS 모드의 워커는 후보 목록을 버킷에서 가져온 뒤 이 토막만 부른다 (D-363 라-12).
+    """
     run_score(
         video_path,
         input_path,
-        os.path.join(candidates_dir, CANDIDATES_NAME),
+        os.path.join(out_dir, DIR_CANDIDATES, CANDIDATES_NAME),
         os.path.join(out_dir, DIR_SCORES),
+        on_answer,
+        use_saved,
     )
+
+
+def run_analysis_job(video_path: str, input_path: str, weights_path: str, out_dir: str) -> None:
+    """작업 2: 후보 탐지 뒤에 VLM 점수를 매긴다."""
+    run_detection_job(video_path, input_path, weights_path, out_dir)
+    run_score_job(video_path, input_path, out_dir)
 
 
 def read_scores(out_dir: str) -> list[dict]:
