@@ -687,3 +687,15 @@ def test_aws_loop_once_shutdown_fails(capsys):
     # 종료 명령이 실패했다. 끝내지 않고 오류 줄을 찍고 시계를 다시 센다 (마-4)
     assert _loop_once([False, False], False, 1, 61.0, shutdown_ok=False) == (61.0, False, 2, 1)
     assert "오류: 종료 명령" in capsys.readouterr().out
+
+
+def test_install_sudoers_matches_shutdown_command():
+    # 설치 스크립트가 sudoers에 허용하는 명령과 워커가 부르는 명령은 글자가 같아야 한다.
+    # 다르면 GPU에서 sudo가 거절해 자동 꺼짐이 되지 않는다 (마-1)
+    script = Path(__file__).parents[1] / "deploy" / "install.sh"
+    allowed = [
+        line.split("NOPASSWD: ")[1].split('"')[0]
+        for line in script.read_text(encoding="utf-8").splitlines()
+        if "NOPASSWD: " in line
+    ]
+    assert allowed == [" ".join(idle.SHUTDOWN_COMMAND)]

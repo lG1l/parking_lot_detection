@@ -1,0 +1,25 @@
+# GPU 워커 (D-365 마-6). 부팅 때 켜진다. install.sh가 등록한다
+[Unit]
+Description=pipeline GPU worker
+# 워커는 켜지자마자 SQS·S3·DB에 붙으므로 네트워크가 된 뒤에 켠다
+Wants=network-online.target
+After=network-online.target
+# .env가 없으면 시작하지 않는다. 실패로 치지 않고 건너뛴다 (D-128)
+ConditionPathExists=/home/ubuntu/app/pipeline/.env
+
+[Service]
+User=ubuntu
+WorkingDirectory=/home/ubuntu/app/pipeline
+# .env의 "이름=값" 줄을 환경변수로 넘긴다. 워커 코드는 환경변수만 읽는다
+EnvironmentFile=/home/ubuntu/app/pipeline/.env
+# NVMe는 켤 때마다 비워진다 (D-21). 워커 전에 작업 폴더를 ubuntu 것으로 만든다.
+# 맨 앞의 +는 이 한 줄만 root로 돌린다는 뜻이다
+ExecStartPre=+/usr/bin/install -d -o ubuntu -g ubuntu ${LOCAL_STORAGE_DIR}
+# -u: 출력을 모으지 않고 바로 내보내 journalctl에 줄이 곧바로 보인다
+ExecStart=/home/ubuntu/app/pipeline/.venv/bin/python -u -m pipeline.worker.main /home/ubuntu/models/yolo11m-seg.pt /home/ubuntu/models/urbananonymizer
+# 실패(종료 코드 0이 아님)로 끝나면 다시 켠다. 스스로 꺼질 때(0)는 켜지 않는다
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target
