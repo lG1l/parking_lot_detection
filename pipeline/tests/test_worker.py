@@ -256,3 +256,24 @@ def test_poll_once_stage2_by_status(
     assert calls == {"analysis": analysis_calls, "start": analysis_calls, "ended": ended}
     assert (queue / "taken" / "1-42-stage2.json").exists() is not deleted
     assert not (queue / "1-42-stage2.json").exists()
+
+
+@pytest.mark.parametrize("status", [None, "stage2_running", "finished"])
+def test_poll_once_next_batch_other_status(tmp_path, monkeypatch, status):
+    # 작업 행이 없거나 ready·batch_running이 아니면 아무것도 하지 않고 메시지를 지운다
+    def fake_read_job(engine, job_id):
+        return None if status is None else SimpleNamespace(status=status)
+
+    def must_not_run(*args):
+        raise AssertionError("다음 묶음을 준비하면 안 된다")
+
+    monkeypatch.setattr(stage2.db, "read_job", fake_read_job)
+    monkeypatch.setattr(stage2, "run_next_batch", must_not_run)
+
+    queue = main.queue_dir(tmp_path)
+    queue.mkdir(parents=True)
+    _put(queue, "1-42-next_batch.json", 42, "next_batch")
+
+    assert main.poll_once(None, tmp_path, "w.pt", "models") is True
+    assert not (queue / "taken" / "1-42-next_batch.json").exists()
+    assert not (queue / "1-42-next_batch.json").exists()

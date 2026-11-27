@@ -241,3 +241,67 @@ def finish_stage2_exhausted(engine: Engine, job_id: int) -> bool:
             {"j": job_id},
         ).rowcount
     return moved == 1
+
+
+# ---- 다음 묶음 (04장 4.4, D-362 다-7) ----
+def number_ahead(engine: Engine, job_id: int, batch_size: int, crop_bbox: list[int]) -> bool:
+    """두 목록을 각각 "지금 보는 묶음보다 한 묶음 앞"까지 번호 매긴다. 하나라도 매겼으면 True다.
+
+    FOR UPDATE는 이 트랜잭션이 끝날 때까지 작업 행을 잠근다. 같은 메시지가 두 번 와도 묶음이 겹치지 않는다.
+    이미 한 묶음 앞서 있는 목록, 후보가 없는 목록(묶음 번호 NULL)은 건너뛴다.
+    """
+    with engine.begin() as conn:
+        job = conn.execute(
+            text(
+                "SELECT status, current_batch_no, current_failed_batch_no "
+                "FROM analysis_jobs WHERE id = :j FOR UPDATE"
+            ),
+            {"j": job_id},
+        ).one()
+        if job.status not in ("ready", "batch_running"):
+            return False
+        current = {"main": job.current_batch_no, "parse_failed": job.current_failed_batch_no}
+        made = False
+        for list_kind, batch_no in current.items():
+            if batch_no is None:
+                continue
+            top = conn.execute(
+                text(
+                    "SELECT coalesce(max(batch_no), 0) FROM candidates "
+                    "WHERE analysis_job_id = :j AND list_kind = :k"
+                ),
+                {"j": job_id, "k": list_kind},
+            ).scalar_one()
+            if top >= batch_no + 1:
+                continue
+            made |= number_next_batch(conn, job_id, list_kind, batch_size, crop_bbox)
+    return made
+
+
+def count_running_clips(engine: Engine, job_id: int) -> int:
+    """그 작업에서 running에 남은 클립 행의 수. 앞선 처리가 만들다 멈춘 것이다."""
+    with engine.connect() as conn:
+        return conn.execute(
+            text(
+                "SELECT count(*) FROM candidate_clips c JOIN candidates d ON d.id = c.candidate_id "
+                "WHERE d.analysis_job_id = :j AND c.status = 'running'"
+            ),
+            {"j": job_id},
+        ).scalar_one()
+
+
+def finish_batch(engine: Engine, job_id: int) -> bool:
+    """batch_running → ready (전이 11). 두 목록의 지금 보는 묶음 클립이 모두 만들어졌을 때만 바뀐다."""
+    with engine.begin() as conn:
+        moved = conn.execute(
+            text(
+                "UPDATE analysis_jobs j SET status = 'ready', updated_at = now() "
+                "WHERE j.id = :j AND j.status = 'batch_running' AND NOT EXISTS ("
+                "SELECT 1 FROM candidate_clips c JOIN candidates d ON d.id = c.candidate_id "
+                "WHERE d.analysis_job_id = j.id AND c.status IN ('pending', 'running') "
+                "AND d.batch_no = CASE d.list_kind WHEN 'main' THEN j.current_batch_no "
+                "ELSE j.current_failed_batch_no END)"
+            ),
+            {"j": job_id},
+        ).rowcount
+    return moved == 1

@@ -1,4 +1,7 @@
-"""stage2 메시지 처리 (10-다, D-362). 후보 탐지 + VLM 점수 → candidates → 가린 클립 → ready.
+"""stage2·next_batch 메시지 처리 (10-다, D-362).
+
+stage2: 후보 탐지 + VLM 점수 → candidates → 가린 클립 → ready.
+next_batch: 남은 클립 → 다음 묶음 번호 매기기 → 가린 클립 → ready (04장 4.4).
 
 분석(run_analysis)과 결과 쓰기(write_results)를 함수 둘로 나눴다.
 VLM을 부르지 않고 결과 쓰기만 따로 확인할 수 있게 하려는 것이다.
@@ -226,5 +229,41 @@ def handle_stage2(
         write_results(engine, storage, job_id, job, model_dir)
     except StoppedError as e:
         print(f"오류: job {job_id}: stage2: {e}", flush=True)
+        return False
+    return True
+
+
+def run_next_batch(engine: Engine, storage: Path, job_id: int, job, model_dir: str) -> None:
+    """04장 4.4의 순서대로 다음 묶음을 준비한다: 남은 클립 → 번호 매기기 → 클립 → 전이 11."""
+    made = make_clips(engine, storage, job_id, job, model_dir)  # 미리 만들던 pending 클립부터
+    with stopping_at("결과 쓰기"):
+        out_dir = job_dir(storage, job_id)
+        crop_bbox = clip_crop_bbox(
+            str(raw_video_path(storage, job.s3_key)), str(out_dir / INPUT_NAME)
+        )
+    if db.number_ahead(engine, job_id, BATCH_SIZE, crop_bbox):
+        made += make_clips(engine, storage, job_id, job, model_dir)
+    moved = db.finish_batch(engine, job_id)
+    print(
+        f"job {job_id}: next_batch: 클립 {made}개" + (" → ready" if moved else ""),
+        flush=True,
+    )
+
+
+def handle_next_batch(engine: Engine, storage: Path, job_id: int, model_dir: str) -> bool:
+    """next_batch 메시지 하나를 처리한다. True면 메시지를 지우고, False면 taken/에 남긴다."""
+    job = db.read_job(engine, job_id)
+    if job is None or job.status not in ("ready", "batch_running"):
+        return True
+    running = db.count_running_clips(engine, job_id)
+    if running:
+        # 앞선 처리가 만들다 멈춘 클립이다. 다시 만들지 않는다 (다-8)
+        print(
+            f"job {job_id}: running 클립 {running}개가 남아 있다 (다시 만들지 않는다)", flush=True
+        )
+    try:
+        run_next_batch(engine, storage, job_id, job, model_dir)
+    except StoppedError as e:
+        print(f"오류: job {job_id}: next_batch: {e}", flush=True)
         return False
     return True

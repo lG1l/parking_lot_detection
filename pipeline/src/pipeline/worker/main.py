@@ -1,6 +1,6 @@
 """pipeline 워커의 진입점 (10-나·10-다, D-361·D-362). 로컬 모드의 폴더 큐에서 메시지를 받아 처리한다.
 
-stage1 메시지는 이 파일이, stage2 메시지는 stage2.py가 처리한다.
+stage1 메시지는 이 파일이, stage2·next_batch 메시지는 stage2.py가 처리한다.
 
 실행 (pipeline/ 폴더에서. APP_MODE·DATABASE_URL은 backend/.env와 같은 값이다. Ctrl+C로 끝낸다.
 stage2는 VLM을 부르므로 --env-file로 .env의 LLM_API_KEY를 넣어 준다):
@@ -118,9 +118,7 @@ def handle_message(
         return handle_stage1(engine, storage, job_id, weights_path, model_dir)
     if kind == "stage2":
         return stage2.handle_stage2(engine, storage, job_id, weights_path, model_dir)
-    # next_batch는 아직 만들지 않았다. 지우지 않고 남긴다
-    print(f"job {job_id}: {kind} 처리는 아직 없다. 메시지를 taken/에 남긴다", flush=True)
-    return False
+    return stage2.handle_next_batch(engine, storage, job_id, model_dir)
 
 
 def poll_once(engine: Engine, storage: Path, weights_path: str, model_dir: str) -> bool:
