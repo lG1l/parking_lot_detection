@@ -224,9 +224,9 @@ CI 성공 여부를 자동으로 조회해 배포를 막는 기능이나 CI 성�
 - CI 워크플로·검사 명령 구현(D-129), 배포 전 수동 CI 확인(D-130), 배포 스크립트 내용 → D-223, D-224 (`backend/deploy/`, `deploy.yml`) (Flutter 빌드 위치는 D-154, GPU 워커 코드 배포 방식은 D-124: 켤 때마다 `main`을 받아 실행)
 - 서버 부팅 시 서비스 자동 실행 방식 (API 서버, 주기 작업, PostgreSQL, GPU 워커). 부팅 때 갱신 스크립트로 최신 `main`을 받는 것은 D-125. 백엔드 갱신 스크립트가 서비스 시작 전에 마이그레이션을 적용하는 것은 D-152. 등록 방식은 백엔드 👤 팀원 2, GPU 팀장
 - ~~백엔드 EC2 PostgreSQL 설치 스크립트 ([11장 D-17](11-decisions.md#d-17-db는-백엔드-ec2에-postgresql을-직접-설치한다)의 절차를 스크립트로)~~ → D-223 (SSH로 접속해 `backend/deploy/install.sh`를 한 번 실행)
-- ~~GPU 자동 꺼짐 설정과 시연 날 끄는 방법~~ → D-131 (`.env`의 대기 시간 값, 0이면 끔. 시연 날 SSH로 접속해 바꾸고 워커 재시작, 끝나면 15로 되돌림. [02장 2.8](02-architecture.md#시연-날-설정)). 변수 이름은 팀장
+- ~~GPU 자동 꺼짐 설정과 시연 날 끄는 방법~~ → D-131 (`.env`의 대기 시간 값, 0이면 끔. 시연 날 SSH로 접속해 바꾸고 워커 재시작, 끝나면 15로 되돌림. [02장 2.8](02-architecture.md#시연-날-설정)). 변수 이름은 `GPU_IDLE_SHUTDOWN_MINUTES` (D-365)
 - ~~GPU EC2 접속(SSH) 방식~~ → D-128, D-133 (22번을 전체에 계속 열어 두고 키 인증만 허용. `.env` 작성·시연 날 설정·로그 확인에 쓴다). 키 페어·보안 그룹 규칙은 👤 팀원 2
-- GPU EC2 설치 스크립트: 인스턴스를 만든 뒤 SSH로 접속해 한 번 실행한다(D-125: uv·Python 설치 → clone → `uv sync`·가중치 → 자동 실행 등록. `.env`는 설치 뒤 SSH로 접속해 작성한다, D-128·D-133). 내용은 팀장, 인스턴스 생성과 실행은 👤 팀원 2. DLAMI 위에 Python 패키지 설치. Terraform에서 AMI ID를 변수로 고정하는 방법, 루트 볼륨 크기 확인 (D-21)
+- GPU EC2 설치 스크립트 → D-365 (`pipeline/deploy/install.sh`, 서비스 `pipeline-worker.service`. 첫 설치는 팀장이 SSH로 한다. 부팅마다 갱신은 아직 없다). 처음 적힌 내용: 인스턴스를 만든 뒤 SSH로 접속해 한 번 실행한다(D-125: uv·Python 설치 → clone → `uv sync`·가중치 → 자동 실행 등록. `.env`는 설치 뒤 SSH로 접속해 작성한다, D-128·D-133). 내용은 팀장, 인스턴스 생성과 실행은 👤 팀원 2. DLAMI 위에 Python 패키지 설치. Terraform에서 AMI ID를 변수로 고정하는 방법, 루트 볼륨 크기 확인 (D-21)
 - Flutter 버전 (Python 3.12·uv는 D-119, 백엔드 EC2 OS·PostgreSQL 버전은 D-144, `backend/` 포맷터·린터 Ruff는 D-148, `pipeline/` 포맷터·린터 Ruff는 D-271, Terraform·AWS provider 버전은 D-149, GitHub Actions 액션 버전은 D-150)
 - `pipeline/` 검사를 CI 워크플로에 더하기: 팀장이 `pipeline/`을 만들 때 `uv run ruff check .`, `uv run ruff format --check .`와 테스트 명령을 팀원 2에게 전달한다. 워크플로 작업 추가·구성은 👤 팀원 2 결정 필요 (D-129, D-271)
 - ~~브랜치·커밋 규칙~~ → D-120 (`main` 바로 push, force push 금지, 계약 변경 공지, 결정 번호 규칙)
@@ -295,4 +295,20 @@ GPU `.env`는 최초에 직접 접속해 작성한다. Parameter Store는 사용
 
 일반 재부팅·코드 갱신에서는 기존 `.env`를 보존해 사용한다. 인스턴스를 새로 만들거나 DB 비밀번호·필수 설정을 변경하면 수동 설정을 다시 수행한다. `.env` 누락·잘못된 설정은 로그를 남기고 시작을 중단한다.
 
-오류 발생 시에도 같은 방식으로 SSH 접속해 워커 서비스 로그를 확인한다. 설치 실패는 설치 스크립트를 실행한 SSH 화면에 바로 보인다. 구체적인 서비스명·로그 조회 명령은 담당자가 구현 후 이 절에 추가한다. 별도 로그 수집 인프라는 만들지 않는다.
+오류 발생 시에도 같은 방식으로 SSH 접속해 워커 서비스 로그를 확인한다. 설치 실패는 설치 스크립트를 실행한 SSH 화면에 바로 보인다. 별도 로그 수집 인프라는 만들지 않는다.
+
+서비스 이름과 명령 (D-365. GPU에서는 아직 돌려 보지 않았다, 10-바):
+
+| 할 일 | 명령 |
+|---|---|
+| 설치 (3번. 다시 돌려도 된다. `.env`는 건드리지 않는다) | `sudo bash install.sh` (`pipeline/deploy/install.sh`) |
+| 워커 시작 (5번) | `sudo systemctl start pipeline-worker` |
+| 상태 보기 | `systemctl status pipeline-worker` |
+| 로그 보기 (계속 따라 보기) | `journalctl -u pipeline-worker -f` |
+| 로그 보기 (이번 부팅 것만) | `journalctl -u pipeline-worker -b` |
+| `.env`를 고친 뒤 다시 시작 (시연 날 설정) | `sudo systemctl restart pipeline-worker` |
+
+- 3번의 첫 설치는 팀장이 한다 (D-365 마-9). 설치 스크립트는 서비스를 부팅 때 켜지게 등록만 하고 워커를 시작하지 않는다.
+- 4번의 `.env`에 넣을 이름은 `pipeline/.env.example`에 있다. 자동 꺼짐은 `GPU_IDLE_SHUTDOWN_MINUTES`(분, 평소 15, 0이면 끔)다.
+- 서비스는 `pipeline/.env`가 없으면 시작하지 않는다. 워커가 실패로 끝나면 서비스가 다시 켠다. 자동 꺼짐으로 끝난 것(종료 코드 0)은 다시 켜지 않는다.
+- 부팅마다 최신 `main`을 받는 갱신(D-124·D-125)은 GPU에서는 아직 없다. 코드를 다시 받으려면 설치 스크립트를 다시 돌린다.
