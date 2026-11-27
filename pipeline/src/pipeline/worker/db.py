@@ -27,6 +27,22 @@ def read_job(engine: Engine, job_id: int) -> Row | None:
         ).one_or_none()
 
 
+def has_gpu_work(engine: Engine) -> bool:
+    """GPU가 필요한 작업이 하나라도 있는가 (D-365 마-3). 자동 꺼짐이 끄기 전에 본다.
+
+    조건은 backend가 GPU를 켜는 조건(backend/app/periodic.py의 _waiting_for_gpu)과 같아야 한다.
+    다르면 워커가 끄자마자 backend가 다시 켠다.
+    """
+    with engine.connect() as conn:
+        return conn.execute(
+            text(
+                "SELECT EXISTS (SELECT 1 FROM analysis_jobs "
+                "WHERE status IN ('queued', 'stills_running', 'stage2_running', 'batch_running') "
+                "   OR (status = 'stage1_done' AND input_completed_at IS NOT NULL))"
+            )
+        ).scalar_one()
+
+
 def fail_job(
     engine: Engine, job_id: int, from_status: str, failure_kind: str, error_message: str
 ) -> bool:

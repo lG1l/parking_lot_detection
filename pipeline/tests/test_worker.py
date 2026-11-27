@@ -15,7 +15,7 @@ from pipeline.still import StillError
 from pipeline.vlm.call import KEY_ENV
 from pipeline.vlm.frames import load_clips
 from pipeline.vlm.score import read_answers
-from pipeline.worker import folder_queue, main, paths, s3_store, sqs_queue, stage2
+from pipeline.worker import folder_queue, idle, main, paths, s3_store, sqs_queue, stage2
 
 # 가짜 SQS·S3를 만들 리전. moto 안에서만 쓰므로 실제 AWS로 나가지 않는다
 REGION = "ap-northeast-2"
@@ -616,3 +616,74 @@ def test_poll_aws_once_keeps_message_on_upload_error(tmp_path, monkeypatch):
     # 원본은 내려받았고, 메시지는 남아 받은 횟수 2로 다시 온다
     assert paths.raw_video_path(tmp_path, RAW_KEY).read_bytes() == b"video"
     assert sqs_queue.receive_one(client, queue_url, 0)[3] == 2
+
+
+# ---- 자동 꺼짐 (10-마, D-365 마-2·마-3·마-4) ----
+@pytest.mark.parametrize(("value", "expected"), [("15", 15), ("0", 0)])
+def test_read_idle_minutes(value, expected):
+    assert idle.read_idle_minutes(value) == expected
+
+
+@pytest.mark.parametrize("value", [None, "abc", "-1", "1.5"])
+def test_read_idle_minutes_bad_value(value):
+    with pytest.raises(idle.IdleSettingError, match=idle.ENV_NAME):
+        idle.read_idle_minutes(value)
+
+
+def _loop_once(polls, gpu_work, idle_minutes, now, shutdown_ok=True):
+    """고리 한 바퀴를 가짜 받기·DB·종료 명령·시계로 돈다. 빈손은 0초에 시작했다.
+
+    polls는 받기가 차례로 줄 답이다 (참 = 메시지를 처리했다).
+    (새로 센 시각, 끝낼지, 받기를 부른 횟수, 종료 명령을 부른 횟수)를 준다.
+    """
+    answers = iter(polls)
+    calls = {"poll": 0, "shutdown": 0}
+
+    def poll():
+        calls["poll"] += 1
+        return next(answers)
+
+    def shutdown():
+        calls["shutdown"] += 1
+        return shutdown_ok
+
+    idle_since, stop = main.aws_loop_once(
+        poll, lambda: gpu_work, shutdown, lambda: now, idle_minutes, 0.0
+    )
+    return idle_since, stop, calls["poll"], calls["shutdown"]
+
+
+@pytest.mark.parametrize(
+    ("polls", "gpu_work", "idle_minutes", "now", "expected"),
+    [
+        # 대기 시간 전이다. 한 번 더 받지 않고 시계도 그대로다
+        ([False], False, 1, 30.0, (0.0, False, 1, 0)),
+        # 대기 시간이 지났고 한 번 더 봐도 없다. 종료 명령을 한 번 부르고 끝낸다
+        ([False, False], False, 1, 61.0, (0.0, True, 2, 1)),
+        # 한 번 더 받기에 메시지가 왔다. 처리하고 시계를 다시 센다
+        ([False, True], False, 1, 61.0, (61.0, False, 2, 0)),
+        # DB에 GPU가 필요한 작업이 있다. 끄지 않고 시계를 다시 센다
+        ([False, False], True, 1, 61.0, (61.0, False, 2, 0)),
+        # 값이 0이면 얼마를 쉬어도 끄지 않는다
+        ([False], False, 0, 3600.0, (0.0, False, 1, 0)),
+        # 메시지를 처리했다. 시계를 지금부터 다시 센다
+        ([True], False, 1, 61.0, (61.0, False, 1, 0)),
+    ],
+)
+def test_aws_loop_once(polls, gpu_work, idle_minutes, now, expected):
+    assert _loop_once(polls, gpu_work, idle_minutes, now) == expected
+
+
+def test_aws_loop_once_right_after_message():
+    # 61초에 처리가 끝나 시계를 다시 셌다. 그 뒤 빈손 30초째(91초)에는 끄지 않는다
+    calls = []
+    idle_since, stop = main.aws_loop_once(
+        lambda: False, lambda: False, lambda: calls.append(1) or True, lambda: 91.0, 1, 61.0
+    )
+    assert (idle_since, stop, calls) == (61.0, False, [])
+
+
+def test_aws_loop_once_shutdown_fails(capsys):
+    # 종료 명령이 실패했다. 끝내지 않고 오류 줄을 찍고 시계를 다시 센다 (마-4)
+    assert _loop_once([False, False], False, 1, 61.0, shutdown_ok=False) == (61.0, False, 2, 1)
+    assert "오류: 종료 명령" in capsys.readouterr().out

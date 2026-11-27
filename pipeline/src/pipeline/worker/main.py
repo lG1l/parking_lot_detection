@@ -1,4 +1,4 @@
-"""pipeline 워커의 진입점 (10-나·10-다·10-라, D-361·D-362·D-363).
+"""pipeline 워커의 진입점 (10-나·10-다·10-라·10-마, D-361·D-362·D-363·D-365).
 
 APP_MODE=local이면 폴더 큐에서, aws이면 SQS에서 메시지를 받아 처리한다 (라-1).
 stage1 메시지는 이 파일이, stage2·next_batch 메시지는 stage2.py가 처리한다.
@@ -6,6 +6,7 @@ stage1 메시지는 이 파일이, stage2·next_batch 메시지는 stage2.py가 
 AWS 모드는 원본을 S3에서 내려받고 가린 파일을 S3로 올리며, 오류로 멈춘 메시지를 지우지 않아
 SQS가 다시 전달하게 한다. 오류 종류와 받은 횟수로 failed로 바꿀지 정한다 (라-5·라-6).
 AWS 클라이언트는 이 파일의 main()에서만 만든다. 자격 증명은 boto3가 찾는 EC2 역할만 쓴다 (라-2).
+AWS 모드는 할 일 없이 대기 시간이 지나면 SQS·DB를 한 번 더 보고 OS를 종료한다 (마-3, idle.py).
 
 실행 (pipeline/ 폴더에서. APP_MODE·DATABASE_URL은 backend/.env와 같은 값이다. Ctrl+C로 끝낸다.
 stage2는 VLM을 부르므로 --env-file로 .env의 LLM_API_KEY를 넣어 준다):
@@ -20,6 +21,7 @@ import os
 import shutil
 import sys
 import time
+from collections.abc import Callable
 from pathlib import Path
 
 import boto3
@@ -29,7 +31,7 @@ from sqlalchemy import Engine
 
 from pipeline.chain import CHAIN_ERRORS, DIR_STILL, run_still_job
 from pipeline.vlm.call import KEY_ENV
-from pipeline.worker import db, folder_queue, s3_store, sqs_queue, stage2
+from pipeline.worker import db, folder_queue, idle, s3_store, sqs_queue, stage2
 from pipeline.worker.paths import (
     job_dir,
     masked_path,
@@ -63,6 +65,7 @@ AWS_ENV_NAMES = (
     "SQS_QUEUE_URL",
     "LOCAL_STORAGE_DIR",
     KEY_ENV,
+    idle.ENV_NAME,
 )
 
 # 메시지 종류마다 워커가 맡은 상태 (04장 4.4). failed로 바꿀 때 이 상태일 때만 바꾼다
@@ -289,6 +292,39 @@ def poll_aws_once(
     return True
 
 
+# ---- 자동 꺼짐 (D-365 마-3·마-4) ----
+def aws_loop_once(
+    poll: Callable[[], bool],
+    has_gpu_work: Callable[[], bool],
+    shutdown: Callable[[], bool],
+    now: Callable[[], float],
+    idle_minutes: int,
+    idle_since: float,
+) -> tuple[float, bool]:
+    """AWS 모드 고리의 한 바퀴. (빈손이 시작된 시각, 워커를 끝낼지)를 준다.
+
+    poll은 메시지를 받아 처리했으면 참, 빈손이면 거짓이다. idle_since는 워커가 켜진 때나
+    마지막 처리가 끝난 때다. 시계(now)와 종료 명령(shutdown)은 테스트에서 가짜로 바꾼다.
+    """
+    if poll():
+        return now(), False
+    if not idle.idle_too_long(idle_minutes, idle_since, now()):
+        return idle_since, False
+    # 대기 시간이 지났다. 끄기 전에 SQS와 DB를 한 번 더 본다 (D-15 결정 4)
+    if poll():
+        return now(), False
+    if has_gpu_work():
+        # 백엔드가 GPU를 켜는 조건과 같다. 여기서 끄면 백엔드가 곧바로 다시 켠다
+        print("자동 꺼짐: GPU가 필요한 작업이 DB에 있어 끄지 않는다", flush=True)
+        return now(), False
+    print(f"할 일이 없어 종료한다 (대기 시간 {idle_minutes}분)", flush=True)
+    if shutdown():
+        return idle_since, True
+    # 끝내 버리면 워커도 없고 GPU도 꺼지지 않는다. 계속 받으며 대기 시간 뒤에 다시 해 본다 (마-4)
+    print("오류: 종료 명령이 실패했다. 계속 받는다", flush=True)
+    return now(), False
+
+
 # ---- 진입점 ----
 def run_local(weights_path: str, model_dir: str) -> int:
     """로컬 모드: 폴더 큐를 계속 본다."""
@@ -314,6 +350,11 @@ def run_aws(weights_path: str, model_dir: str) -> int:
         # 값은 찍지 않고 이름만 찍는다
         print(f"설정이 없습니다: {', '.join(missing)}")
         return 1
+    try:
+        idle_minutes = idle.read_idle_minutes(os.environ[idle.ENV_NAME])
+    except idle.IdleSettingError as e:
+        print(f"설정이 잘못됐습니다: {e}")
+        return 1
     region = os.environ["AWS_REGION"]
     bucket_prefix = os.environ["S3_BUCKET_PREFIX"]
     queue_url = os.environ["SQS_QUEUE_URL"]
@@ -327,10 +368,27 @@ def run_aws(weights_path: str, model_dir: str) -> int:
         f"워커 시작 (aws, 대기열: {queue_url}, 버킷: {bucket_prefix}-raw·-masked·-analysis)",
         flush=True,
     )
+    print(f"자동 꺼짐: {f'{idle_minutes}분' if idle_minutes else '끔'}", flush=True)
+
+    def poll() -> bool:
+        return poll_aws_once(engine, storage, sqs_client, queue_url, weights_path, model_dir, mode)
+
+    # time.monotonic은 뒤로 가지 않는 시계다 (서버 시각이 맞춰져도 대기 시간이 틀어지지 않는다)
+    idle_since = time.monotonic()
     try:
         while True:
             # 메시지가 없으면 긴 폴링이 기다려 주므로 쉬지 않고 바로 다시 받는다 (라-4)
-            poll_aws_once(engine, storage, sqs_client, queue_url, weights_path, model_dir, mode)
+            idle_since, stop = aws_loop_once(
+                poll,
+                lambda: db.has_gpu_work(engine),
+                idle.run_shutdown,
+                time.monotonic,
+                idle_minutes,
+                idle_since,
+            )
+            if stop:
+                # 0으로 끝나야 서비스가 워커를 다시 켜지 않는다 (마-4)
+                return 0
     except KeyboardInterrupt:
         return 0
 
