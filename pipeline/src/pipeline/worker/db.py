@@ -201,6 +201,21 @@ def take_pending_clips(engine: Engine, job_id: int) -> list[Row]:
     return sorted(rows, key=lambda row: row.id)
 
 
+def reset_running_clips(engine: Engine, job_id: int) -> int:
+    """그 작업의 running 클립 행을 pending으로 되돌리고 되돌린 수를 준다 (D-363 라-7).
+
+    워커가 하나라 다시 받았을 때 running으로 남은 클립은 죽은 처리의 것이다. done은 건드리지 않는다.
+    """
+    with engine.begin() as conn:
+        return conn.execute(
+            text(
+                "UPDATE candidate_clips SET status = 'pending' WHERE status = 'running' "
+                "AND candidate_id IN (SELECT id FROM candidates WHERE analysis_job_id = :j)"
+            ),
+            {"j": job_id},
+        ).rowcount
+
+
 def finish_clip(engine: Engine, clip_id: int, masked_key: str) -> None:
     """클립 행 하나를 running → done으로 바꾸고 마스킹본 키를 쓴다."""
     with engine.begin() as conn:

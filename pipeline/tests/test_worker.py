@@ -10,6 +10,8 @@ from moto import mock_aws
 
 from pipeline.still import StillError
 from pipeline.vlm.call import KEY_ENV
+from pipeline.vlm.frames import load_clips
+from pipeline.vlm.score import read_answers
 from pipeline.worker import folder_queue, main, paths, s3_store, sqs_queue, stage2
 
 # 가짜 SQS·S3를 만들 리전. moto 안에서만 쓰므로 실제 AWS로 나가지 않는다
@@ -386,3 +388,117 @@ def test_s3_store_local_mode_does_nothing(tmp_path):
     s3_store.upload_resume_file(None, tmp_path / "none.jsonl", "videos/9/candidates.jsonl")
     assert s3_store.fetch_resume_file(None, "videos/9/candidates.jsonl", tmp_path / "x") is False
     assert list(tmp_path.iterdir()) == []
+
+
+# ---- 이어서 하기 (10-라, D-363 라-7·라-9·라-12·라-13) ----
+RAW_KEY = "videos/7/original.mp4"
+
+
+def _resume_setup(monkeypatch, status, candidate_ids):
+    """stage2 처리의 탐지·점수·결과 쓰기·클립·DB를 가짜로 바꾸고 부른 순서를 적는 목록을 준다."""
+    calls = []
+
+    def fake_detection(video_path, input_path, weights_path, out_dir):
+        calls.append("detect")
+        path = Path(out_dir) / stage2.DIR_CANDIDATES / stage2.CANDIDATES_NAME
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps(_candidate_line(50.0, 60.0)) + "\n")
+
+    def fake_score(video_path, input_path, out_dir, on_answer, use_saved):
+        calls.append(f"score(use_saved={use_saved})")
+
+    def fake_make_clips(*args):
+        calls.append("clips")
+        return 1
+
+    job = SimpleNamespace(
+        status=status, video_id=7, s3_key=RAW_KEY, input_completed_at="2026-01-01"
+    )
+    monkeypatch.setattr(stage2.db, "read_job", lambda engine, job_id: job)
+    monkeypatch.setattr(stage2.db, "start_stage2", lambda engine, job_id: True)
+    monkeypatch.setattr(stage2.db, "read_inputs", lambda engine, job_id: ({"v": 1}, {"d": 2}))
+    monkeypatch.setattr(stage2.db, "candidate_ids", lambda engine, job_id: candidate_ids)
+    monkeypatch.setattr(
+        stage2.db, "reset_running_clips", lambda engine, job_id: calls.append("reset")
+    )
+    monkeypatch.setattr(
+        stage2.db, "finish_stage2_ready", lambda engine, job_id: calls.append("ready")
+    )
+    monkeypatch.setattr(
+        stage2.db, "insert_candidates", lambda *args: calls.append("insert_candidates")
+    )
+    monkeypatch.setattr(stage2, "run_detection_job", fake_detection)
+    monkeypatch.setattr(stage2, "run_score_job", fake_score)
+    monkeypatch.setattr(stage2, "write_results", lambda *args: calls.append("write_results"))
+    monkeypatch.setattr(stage2, "make_clips", fake_make_clips)
+    monkeypatch.setenv(KEY_ENV, "test-key")
+    return calls
+
+
+@mock_aws
+def test_resume_stage2_from_empty_bucket(tmp_path, monkeypatch):
+    # 켬·후보 행 없음·버킷 비어 있음: 탐지 → 후보 목록 올리기 → 점수(저장된 답 쓰기 켬)
+    store = _s3_store()
+    store.client.put_object(Bucket="p-raw", Key=RAW_KEY, Body=b"video")
+    calls = _resume_setup(monkeypatch, "stage1_done", [])
+    mode = s3_store.Mode(store, resume=True)
+
+    assert stage2.handle_stage2(None, tmp_path, 42, "w.pt", "models", mode) is True
+
+    assert calls == ["detect", "score(use_saved=True)", "write_results"]
+    assert paths.raw_video_path(tmp_path, RAW_KEY).read_bytes() == b"video"
+    uploaded = store.client.get_object(Bucket="p-analysis", Key=s3_store.candidates_key(7))
+    assert json.loads(uploaded["Body"].read()) == _candidate_line(50.0, 60.0)
+
+
+@mock_aws
+def test_resume_stage2_from_saved_files(tmp_path, monkeypatch):
+    # 켬·후보 행 없음·버킷에 후보 목록과 답 한 줄: 탐지를 부르지 않고 두 파일을 내려받아 점수를 부른다
+    store = _s3_store()
+    store.client.put_object(Bucket="p-raw", Key=RAW_KEY, Body=b"video")
+    candidates = "".join(
+        json.dumps(line) + "\n"
+        for line in (_candidate_line(12.0, 22.0), _candidate_line(30.0, 40.0))
+    )
+    answer = json.dumps({"start_sec": 12.0, "end_sec": 22.0, "vlm_score": 7, "reason": "이유"})
+    store.client.put_object(Bucket="p-analysis", Key=s3_store.candidates_key(7), Body=candidates)
+    store.client.put_object(Bucket="p-analysis", Key=s3_store.answers_key(7), Body=answer + "\n")
+    calls = _resume_setup(monkeypatch, "stage2_running", [])
+    mode = s3_store.Mode(store, resume=True)
+
+    assert stage2.handle_stage2(None, tmp_path, 42, "w.pt", "models", mode) is True
+
+    assert calls == ["score(use_saved=True)", "write_results"]
+    out_dir = paths.job_dir(tmp_path, 42)
+    candidates_path = out_dir / stage2.DIR_CANDIDATES / stage2.CANDIDATES_NAME
+    assert load_clips(str(candidates_path)) == [(12.0, 22.0), (30.0, 40.0)]
+    assert read_answers(str(out_dir / stage2.DIR_SCORES)) == {(12.0, 22.0): (7, "이유")}
+    # input.json은 DB의 값으로 다시 쓴다
+    assert json.loads((out_dir / stage2.INPUT_NAME).read_text()) == {
+        "vehicle": {"v": 1},
+        "damage": {"d": 2},
+    }
+
+
+@mock_aws
+@pytest.mark.parametrize("status", ["stage1_done", "stage2_running"])
+def test_resume_stage2_with_candidate_rows(tmp_path, monkeypatch, status):
+    # 켬·후보 행 있음: 탐지·점수·후보 넣기를 부르지 않고 클립 되돌리기 → 클립 만들기 → ready
+    store = _s3_store()
+    store.client.put_object(Bucket="p-raw", Key=RAW_KEY, Body=b"video")
+    store.client.put_object(Bucket="p-analysis", Key=s3_store.candidates_key(7), Body=b"")
+    calls = _resume_setup(monkeypatch, status, [41, 42])
+    mode = s3_store.Mode(store, resume=True)
+
+    assert stage2.handle_stage2(None, tmp_path, 42, "w.pt", "models", mode) is True
+
+    assert calls == ["reset", "clips", "ready"]
+
+
+def test_resume_off_keeps_stopped_job(tmp_path, monkeypatch):
+    # 끔(로컬)·stage2_running: 아무것도 부르지 않고 메시지를 남긴다 (지금 그대로)
+    calls = _resume_setup(monkeypatch, "stage2_running", [41])
+
+    assert stage2.handle_stage2(None, tmp_path, 42, "w.pt", "models") is False
+
+    assert calls == []

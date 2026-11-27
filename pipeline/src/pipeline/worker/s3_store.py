@@ -8,7 +8,8 @@
 from dataclasses import dataclass
 from pathlib import Path
 
-from botocore.exceptions import ClientError
+from boto3.exceptions import S3UploadFailedError
+from botocore.exceptions import BotoCoreError, ClientError
 
 from pipeline.worker.paths import masked_path, raw_video_path
 
@@ -29,8 +30,26 @@ class S3Store:
     bucket_prefix: str
 
 
+@dataclass(frozen=True)
+class Mode:
+    """처리 함수에 넘기는 모드 설정. 기본값은 로컬 모드다 (저장소 없음, 이어서 하기 끔).
+
+    resume이 참이면 다시 받은 작업을 저장한 곳부터 잇는다 (라-7). AWS 모드에서만 켠다.
+    """
+
+    store: S3Store | None = None
+    resume: bool = False
+
+
+LOCAL_MODE = Mode()
+
+
 class RawObjectMissing(Exception):
     """원본 버킷에 그 키의 객체가 없을 때. 다시 해도 같으므로 입력 오류다 (라-6)."""
+
+
+# S3 내려받기·올리기에서 나는 알려진 오류 (라-6). 올리기 실패는 boto3가 따로 만든 오류로 온다
+S3_ERRORS = (ClientError, BotoCoreError, S3UploadFailedError, RawObjectMissing)
 
 
 def candidates_key(video_id: int) -> str:
