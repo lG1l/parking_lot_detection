@@ -1,5 +1,7 @@
 # 06. 비전·VLM 파이프라인
 
+> **D-366(2026-11-28, 팀장): 채널 A의 YOLO도 CUDA가 있으면 GPU로 돈다 (CUDA → mps → cpu 순서. 전에는 GPU EC2에서 CPU로 돌았다).** 10-바(GPU 설치와 AWS 통합 검증)는 팀원 2가 한다. 배포 환경에서는 가짜 워커를 돌리지 않는다. GPU `pipeline/.env`의 학교 LLM API 키는 팀원 2가 넣는다 (D-277을 바꾼다). GPU에서는 아직 돌려 보지 않았다.
+>
 > **D-365(2026-11-28, 팀장): 10-마는 GPU에 올릴 것을 정한다. 워커는 일반 계정 `ubuntu`로 돌고 종료 명령 한 줄만 sudo로 부른다. 자동 꺼짐 변수는 `GPU_IDLE_SHUTDOWN_MINUTES`다. 설치 스크립트는 `pipeline/deploy/install.sh`, 자동 실행 서비스는 `pipeline-worker.service`다. 6.2에 반영했다. GPU에서는 아직 돌려 보지 않았다 (10-바).**
 
 > **D-364(2026-11-28, 팀장): GPU 자동 꺼짐을 OS 종료로 되돌린다.** D-360(워커가 boto3 `StopInstances`로 자기 인스턴스를 중지)을 취소한다. 6.2에 반영했다. 워커가 OS 종료 명령을 실행할 권한을 얻는 방법은 D-365로 정했다.
