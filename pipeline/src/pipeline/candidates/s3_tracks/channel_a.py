@@ -90,7 +90,13 @@ def open_channel_a(weights: Path) -> ChannelA:
         high_conf_det_threshold=TRACK_START_CONF,
         minimum_consecutive_frames=TRACK_CONFIRM_FRAMES,
     )
-    device = "mps" if torch.backends.mps.is_available() else "cpu"
+    # GPU EC2는 CUDA(NVIDIA GPU), Mac은 mps, 둘 다 없으면 cpu (D-366 바-1)
+    if torch.cuda.is_available():
+        device = "cuda:0"
+    elif torch.backends.mps.is_available():
+        device = "mps"
+    else:
+        device = "cpu"
     mask_class_ids = [number for number, name in model.names.items() if name in MASK_CLASS_NAMES]
     return ChannelA(model, class_ids, mask_class_ids, device, tracker)
 
