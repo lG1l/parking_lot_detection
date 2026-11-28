@@ -309,7 +309,7 @@ PRD 3.1의 이중 경로를 구조로 강제한다.
 | # | 요청 | 세부 | 이유 | 근거 |
 |---|---|---|---|---|
 | 1 | GPU 인스턴스 | g4dn.xlarge 1대 (NVIDIA T4, vCPU 4). Service Quotas의 "Running On-Demand G and VT instances" vCPU 한도 4 이상. 새 계정은 0인 경우가 많다 | 영상 객체탐지·비식별화 | D-1, D-2 |
-| 2 | GPU용 AMI | AWS Deep Learning Base AMI (`Deep Learning Base OSS Nvidia Driver GPU AMI (Ubuntu 22.04)`). AMI 사용료는 없고 AWS Marketplace 구독도 아니라 따로 받을 권한은 없다. 계정에 AMI 제한(IAM 조건, Allowed AMIs)이 있는지만 확인한다 ⚠️ (C-07). 루트 볼륨 크기만큼 EBS 요금(gp3 GB당 월 $0.08, 리전별 확인)이 꺼 둬도 나간다. 크기 ⚠️ 확인 필요 (C-06). 확인 방법은 [11장 확인 방법](11-decisions.md#확인-방법) | NVIDIA 드라이버·CUDA가 미리 설치됨 | D-21 |
+| 2 | GPU용 AMI | AWS Deep Learning Base AMI (`Deep Learning Base OSS Nvidia Driver GPU AMI (Ubuntu 22.04)`). AMI 사용료는 없고 AWS Marketplace 구독도 아니라 따로 받을 권한은 없다. 계정에 AMI 제한(IAM 조건, Allowed AMIs)이 있는지만 확인한다 ⚠️ (C-07). 루트 볼륨 크기만큼 EBS 요금(gp3 GB당 월 $0.08, 리전별 확인)이 꺼 둬도 나간다. 크기 ⚠️ 확인 필요 (C-06). 확인 방법은 [11장 확인 필요 사항](11-decisions.md#확인-필요-사항) | NVIDIA 드라이버·CUDA가 미리 설치됨 | D-21 |
 | 3 | 백엔드 인스턴스 유형 | t3.small (웹, API, PostgreSQL. 분석은 하지 않음) | 기본 권한으로 만들 수 있음을 확인했다 | D-10, D-14, D-227 |
 | 4 | S3 | **비공개 버킷 3개**(원본·마스킹본·분석 결과) 생성, 객체 읽기·쓰기, **원본 버킷 CORS 설정**(브라우저에서 S3로 직접 업로드), **버킷 3개의 수명 주기 규칙**(`s3:PutLifecycleConfiguration`, 30일 삭제. 파기의 기본 수단, D-136). **수명 주기 권한을 줄 수 없으면 대신 백엔드 역할에 `s3:DeleteObject`·`s3:ListBucket`(세 버킷)을 요청한다(D-136 대안).** 버킷 수에는 요금이 없다. 계정 버킷 수 한도와 쓸 이름 확인 ⚠️ (C-08) | 영상 저장. 원본 접근을 IAM으로 차단. 파기는 법정 의무다 (D-52, D-57, D-64) | D-9, D-18, D-23, D-52, D-57, D-136 |
 | 5 | SQS | 표준 대기열 1개. DLQ와 재전송 정책(redrive)은 두지 않는다. 보관 기간 14일 | 작업 전달 | D-16, D-56 |
