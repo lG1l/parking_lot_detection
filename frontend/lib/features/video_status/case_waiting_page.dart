@@ -7,6 +7,7 @@ import '../../core/api/api.dart';
 import '../../core/constants.dart';
 import '../../core/models/account.dart';
 import '../../core/widgets/common.dart';
+import 'push_prompt.dart';
 import 'status_rules.dart';
 import 'video_status_page.dart';
 
@@ -89,6 +90,7 @@ class _CaseWaitingPageState extends ConsumerState<CaseWaitingPage> {
                 StepBar(steps: progressSteps, current: 0),
                 const SizedBox(height: 32),
                 const WaitingCard(messages: beforeUploadMessages, spinner: false),
+                const PushPromptCard(), // 업로드 뒤 분석이 끝나면 알림을 받는다 (D-370)
               ],
             ),
     );

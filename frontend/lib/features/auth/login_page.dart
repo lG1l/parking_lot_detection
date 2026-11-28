@@ -5,6 +5,7 @@ import 'package:go_router/go_router.dart';
 import '../../core/api/api.dart';
 import '../../core/api/api_error.dart';
 import '../../app/theme.dart';
+import '../../core/push.dart';
 import '../../core/session.dart';
 import '../../core/widgets/common.dart';
 
@@ -61,6 +62,7 @@ class _LoginPageState extends ConsumerState<LoginPage> {
     try {
       await ref.read(apiProvider).login(_id.text, _password.text);
       refreshSession(ref, account: true); // 역할(관리자·피해자)로 메뉴와 화면을 나눈다 (D-204)
+      ref.read(pushProvider.notifier).sync(); // 새 세션에 푸시 구독을 다시 묶는다 (D-358)
       if (mounted) redirectTo(context, '/info');
     } on ApiException catch (e) {
       if (!mounted) return;

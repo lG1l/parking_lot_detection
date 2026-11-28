@@ -21,6 +21,14 @@ class Api {
   Future<void> logout() => _c.post('/api/auth/logout'); // 2
   Future<Me> me() async => Me.fromJson(await _c.get('/api/auth/me')); // 3
 
+  /// VAPID 공개 키. 서버에 설정이 없으면 null이고, 화면은 알림을 묻지 않는다 (D-358).
+  Future<String?> pushPublicKey() async =>
+      ((await _c.get('/api/push/public-key')) as Map<String, dynamic>)['public_key'] as String?; // 39
+
+  /// 푸시 구독 저장. 브라우저의 `PushSubscription.toJSON()` 그대로 보낸다 (D-358).
+  Future<void> savePushSubscription(Map<String, dynamic> subscription) =>
+      _c.put('/api/push/subscription', subscription); // 40
+
   /// 가입 시작. 돌려주는 카카오 인증 주소로 같은 탭에서 옮긴다 (D-356).
   Future<String> signupStart({
     required String loginId,

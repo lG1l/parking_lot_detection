@@ -14,6 +14,7 @@ import '../../core/session.dart';
 import '../../core/widgets/common.dart';
 import '../candidates/completion.dart';
 import '../results/expired_view.dart';
+import 'push_prompt.dart';
 import 'status_rules.dart';
 import 'supervision_dialog.dart';
 
@@ -220,6 +221,8 @@ class _VideoStatusPageState extends ConsumerState<VideoStatusPage> {
             action: _admin && d.status == VideoStatus.uploadFailed ? _uploadButton() : null,
           ),
         },
+        // 분석을 기다리는 동안 알림 안내 카드 (D-358, D-370). 업로드 확인 안 됨은 기다리는 화면이 아니라 뺀다
+        if (screen == StatusScreen.waiting && d.status != VideoStatus.uploadFailed) const PushPromptCard(),
         // 열람기한은 제목 위 작은 글자로 옮겼다 (D-211). 영상 길이는 어느 화면에도 보이지 않는다
       ],
     );

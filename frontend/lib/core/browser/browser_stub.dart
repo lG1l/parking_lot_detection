@@ -27,6 +27,15 @@ class _UnsupportedBrowser implements Browser {
   void goTo(String url) {}
 
   @override
+  String pushPermission() => 'unsupported';
+
+  @override
+  Future<Map<String, dynamic>?> subscribePush(String publicKey, {required bool ask}) async => null;
+
+  @override
+  Stream<String> get pushOpens => const Stream.empty();
+
+  @override
   bool historyBack() => false;
 
   @override

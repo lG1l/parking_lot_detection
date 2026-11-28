@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:js_interop';
+import 'dart:js_interop_unsafe';
 import 'dart:ui' show Size;
 
 import 'package:web/web.dart' as web;
@@ -98,6 +99,60 @@ class _WebBrowser implements Browser {
 
   @override
   void goTo(String url) => web.window.location.assign(url);
+
+  /// 푸시 Service Worker. Flutter Service Worker("/")와 scope를 나눈다 (D-358).
+  static const _pushWorker = '/push/push_sw.js';
+  static const _pushScope = '/push/';
+
+  bool get _pushSupported =>
+      web.window.isSecureContext && web.window.has('Notification') && web.window.navigator.has('serviceWorker');
+
+  @override
+  String pushPermission() => _pushSupported ? web.Notification.permission : 'unsupported';
+
+  @override
+  Future<Map<String, dynamic>?> subscribePush(String publicKey, {required bool ask}) async {
+    if (!_pushSupported) return null;
+    try {
+      var permission = web.Notification.permission;
+      if (permission == 'default' && ask) permission = (await web.Notification.requestPermission().toDart).toDart;
+      if (permission != 'granted') return null;
+      final container = web.window.navigator.serviceWorker;
+      final reg = await container.register(_pushWorker.toJS, web.RegistrationOptions(scope: _pushScope)).toDart;
+      // 처음 등록하면 설치가 끝나야 구독할 수 있다. 오래 걸리면 포기한다
+      for (var i = 0; reg.active == null && i < 50; i++) {
+        await Future<void>.delayed(const Duration(milliseconds: 100));
+      }
+      if (reg.active == null) return null;
+      final sub = await reg.pushManager
+          .subscribe(web.PushSubscriptionOptionsInit(userVisibleOnly: true, applicationServerKey: publicKey.toJS))
+          .toDart;
+      final json = sub.toJSON().dartify();
+      return json is Map ? Map<String, dynamic>.from(json.map((k, v) => MapEntry('$k', v))) : null;
+    } catch (e) {
+      log('push subscribe failed: $e');
+      return null;
+    }
+  }
+
+  StreamController<String>? _opens;
+
+  @override
+  Stream<String> get pushOpens {
+    final existing = _opens;
+    if (existing != null) return existing.stream;
+    final c = _opens = StreamController<String>.broadcast();
+    if (_pushSupported) {
+      web.window.navigator.serviceWorker.addEventListener(
+        'message',
+        (web.MessageEvent e) {
+          final data = e.data.dartify();
+          if (data is Map && data['type'] == 'push-open' && data['url'] is String) c.add(data['url'] as String);
+        }.toJS,
+      );
+    }
+    return c.stream;
+  }
 
   /// Flutter 웹은 앱이 쌓은 기록마다 state에 serialCount(첫 기록 0)를 붙인다.
   /// 0보다 크면 앱 안에 이전 화면이 있다. 주소를 바로 열었으면 0이다.

@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../app/theme.dart';
+import '../../core/push.dart';
 import '../../core/models/account.dart';
 import '../../core/session.dart';
 import '../../core/settings.dart';
@@ -43,6 +44,12 @@ class SettingsPage extends ConsumerWidget {
   }
 }
 
+/// [알림 받기]: 허용을 묻고 결과를 스낵바로 알린다 (D-370).
+Future<void> enablePush(BuildContext context, WidgetRef ref) async {
+  final status = await ref.read(pushProvider.notifier).enable();
+  if (context.mounted) showMessage(context, pushStatusText(status));
+}
+
 /// "준비 중인 기능입니다" 안내 창. 서버를 부르지 않는다.
 Future<void> showNotReady(BuildContext context, String feature) => showDialog<void>(
   context: context,
@@ -62,6 +69,7 @@ class _SettingsBody extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     void notReady(String feature) => showNotReady(context, feature);
     final size = ref.watch(textSizeProvider);
+    final push = ref.watch(pushProvider);
     void selectSize(TextSize? s) {
       if (s != null) ref.read(textSizeProvider.notifier).select(s);
     }
@@ -138,6 +146,18 @@ class _SettingsBody extends ConsumerWidget {
                       _SizeOption(label: s.label, value: s, selected: s == size, onTap: () => selectSize(s)),
                   ],
                 ),
+              ),
+            ),
+          ]),
+          _Section('알림', [
+            // 분석 완료 웹 푸시 (D-358, D-370). 허용하지 않았을 때만 [알림 받기]를 둔다
+            KeyValueRow(
+              label: '분석 완료 알림',
+              value: _ValueWithAction(
+                value: SmallText(pushStatusText(push)),
+                action: push == PushStatus.off
+                    ? _SmallPill(label: '알림 받기', onPressed: () => enablePush(context, ref))
+                    : const SizedBox.shrink(),
               ),
             ),
           ]),
