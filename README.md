@@ -4,7 +4,7 @@
 
 사용자가 지정한 차량·파손 위치를 바탕으로 후보를 선별하고, VLM이 검토 순서를 정합니다. 사용자는 의심 장면을 고정하고 업로드 원본에서의 시간 위치를 확인할 수 있습니다. 최종 사건 판단은 사용자가 합니다.
 
-> **현재 상태 — 2026-11-08:** 백엔드 API와 로컬 가짜 워커, 백엔드 EC2 설치·배포 스크립트, 프론트 화면이 있어 GPU·AWS 없이 업로드부터 결과 조회까지 로컬에서 실행할 수 있습니다. 프론트는 예시 데이터로 화면만 보는 데모 모드와 백엔드에 연결하는 모드(`USE_BACKEND=true`)가 있습니다. Terraform으로 보안 그룹·SQS·S3와 백엔드 EC2를 만들었고, GPU EC2와 IAM 역할은 아직 없습니다. 실제 분석을 하는 `pipeline/`(GPU 워커)과 KPI 평가는 아직 없습니다.
+> **현재 상태 — 2026-11-28:** 백엔드 API, 프론트 화면, 실제 분석을 하는 `pipeline/` 워커가 있습니다. 워커는 정지 장면 → 후보 탐지 → VLM 점수·순위 → 비식별화 클립까지 처리합니다. 로컬 모드(폴더 큐·로컬 DB)에서는 실제 VLM 호출로 처음부터 끝까지 돌려 봤습니다. AWS 모드(SQS·S3)는 코드와 단위 테스트만 있고, GPU EC2에 설치해 돌려 보는 통합 검증은 진행 중입니다. 후보 탐지 정확도(빛·반사)와 비식별화 세부 값은 아직 다듬는 중이고, KPI 평가는 입력 자료만 준비했습니다.
 
 ## 주요 기능
 
@@ -87,26 +87,30 @@ flowchart LR
 |---|---|
 | 웹 | Flutter Web, Dart |
 | API | Python 3.12, FastAPI |
-| 영상 처리 | YOLO 계열, ByteTrack, OpenCV, FFmpeg |
-| VLM | AWS Bedrock 기반 2단계 평가 |
+| 영상 처리 | YOLO11m-seg(Ultralytics), ByteTrack(`trackers`), OpenCV MOG2, FFmpeg |
+| 비식별화 | UrbanAnonymizer(D-FINE-X 1408) 얼굴·번호판 탐지 → 블러 |
+| VLM | 학교 LLM API(OpenAI 호환, Bedrock 모델) |
 | DB | PostgreSQL |
 | 작업·저장·컴퓨팅 | AWS SQS, S3, EC2 |
 | Python 환경 | uv, 백엔드·파이프라인별 독립 환경 |
 | 인프라·자동화 | Terraform, GitHub Actions |
 
-세부 탐지 모델·버전과 일부 개발 도구는 담당자 확정 대상입니다. 선택 상태는 [기술 스택](docs/design/03-tech-stack.md)과 [분석 파이프라인](docs/design/06-pipeline.md)을 따릅니다.
+비식별화 모델과 VLM 모델은 아직 확정이 아닙니다. 선택 상태는 [기술 스택](docs/design/03-tech-stack.md)과 [분석 파이프라인](docs/design/06-pipeline.md)을 따릅니다.
 
 ## 저장소 구성
 
 ```text
 parking_lot_detection/
 ├── README.md
+├── LICENSE               AGPL-3.0
 ├── docs/
 │   ├── PRD.md            목적·범위·우선순위
 │   ├── SRS.md            상세 요구사항·완료 조건
 │   └── design/           아키텍처·API·DB·분석·개발 설계 (01~11장)
 ├── backend/              FastAPI, Alembic 마이그레이션, 로컬 가짜 워커(local/), EC2 설치·갱신 스크립트(deploy/)
 ├── frontend/             Flutter Web 앱
+├── pipeline/             분석 패키지(src/pipeline/), GPU 워커, GPU 설치 스크립트·서비스(deploy/)
+├── evaluation/           KPI 평가 입력 자료와 입력 도구
 ├── infra/                Terraform
 ├── .github/workflows/    CI(ci.yml), 백엔드 수동 배포(deploy.yml)
 └── fixtures/             공유 테스트 자료 위치; 현재 .gitkeep만 있음
@@ -117,8 +121,8 @@ parking_lot_detection/
 | `frontend/` | 팀원 1 | 있음 |
 | `backend/` | 팀원 2 | 있음 |
 | `infra/`, `.github/workflows/` | 팀원 2 | 있음 |
-| `pipeline/` | 팀장 | 예정: 분석 패키지와 GPU 워커 진입점 |
-| `evaluation/` | 팀장 | 예정: 실제 pipeline을 재사용하는 KPI 평가 |
+| `pipeline/` | 팀장 | 있음: 분석 패키지와 GPU 워커(`pipeline.worker.main`) |
+| `evaluation/` | 팀장 | 일부: KPI 입력 자료만 있음, 평가 스크립트는 예정 |
 | `local_storage/` | 각 담당자 | 로컬 실행 중 생기는 파일; Git 제외 |
 
 ## 개발 환경 준비
@@ -133,12 +137,12 @@ parking_lot_detection/
 | 비전 | Python 3.12·uv, FFmpeg, 확정된 모델·가중치와 해당 실행 환경 |
 | AWS 배포 담당 | 승인된 학교 AWS 계정 권한, Terraform·배포 설정, EC2 접속 수단 |
 
-백엔드는 Python 3.12(`backend/.python-version`)와 PostgreSQL 16(`backend/compose.yaml`)을 씁니다. 프론트는 Flutter 3.38 이상입니다(D-164). 파이프라인은 백엔드와 따로 `pyproject.toml`·`uv.lock`을 둘 계획입니다.
+백엔드는 Python 3.12(`backend/.python-version`)와 PostgreSQL 16(`backend/compose.yaml`)을 씁니다. 프론트는 Flutter 3.38 이상입니다(D-164). 파이프라인은 백엔드와 따로 `pipeline/pyproject.toml`·`uv.lock`을 둡니다. 모델 가중치는 Git에 올리지 않고, GPU에서는 `pipeline/deploy/install.sh`가 내려받습니다.
 
 ### 환경변수와 비밀값
 
 - 백엔드 설정 형식은 `backend/.env.example`에 있습니다. 이 파일을 `backend/.env`로 복사해 쓰고, `LOCAL_URL_SECRET`은 PC마다 새로 만들어 채웁니다.
-- 프론트는 `--dart-define=USE_BACKEND=true`를 주면 백엔드에 연결합니다. 이 값을 주지 않으면 데모 모드로 뜹니다. 파이프라인 설정은 팀장이 정합니다.
+- 프론트는 `--dart-define=USE_BACKEND=true`를 주면 백엔드에 연결합니다. 이 값을 주지 않으면 데모 모드로 뜹니다. 파이프라인 설정 이름은 `pipeline/.env.example`에 있습니다(`APP_MODE`가 `local`이면 폴더 큐, `aws`이면 SQS·S3).
 - 기본 로컬 서비스 개발은 AWS 자격 증명·GPU EC2·Bedrock 실호출 없이 가능하도록 구현합니다.
 - AWS 서버는 IAM 역할로 AWS에 접근합니다. DB 인증정보는 별도 설정이 필요합니다. 액세스 키·DB 비밀번호·개인 `.env`를 Git에 올리지 않습니다.
 - 로컬에서는 Flutter 개발 서버(8080)가 `/api/` 요청을 백엔드(8000)로 넘깁니다. 그래서 `/api`에는 CORS 설정이 없습니다(D-164).
@@ -173,7 +177,7 @@ API 서버를 띄울 때 `--host 0.0.0.0`을 붙이지 않습니다. 붙이면 �
 4. 새 영상 업로드·재접속·분석 재시도 시 기존 결과와 확인 진행이 유지되는지 확인합니다.
 5. 열람기한 전후의 접근 차단과 안내를 확인합니다.
 
-가짜 결과로 서비스 흐름을 검증하는 것과 실제 AI 성능을 측정하는 것은 구분합니다. 백엔드 테스트는 `backend/`에서 `uv run pytest`로 돌립니다(10장). 공유 샘플 영상은 아직 `fixtures/`에 없습니다.
+가짜 결과로 서비스 흐름을 검증하는 것과 실제 AI 성능을 측정하는 것은 구분합니다. 백엔드 테스트는 `backend/`에서, 파이프라인 테스트는 `pipeline/`에서 `uv run pytest`로 돌립니다(10장). 로컬 모드에서 가짜 워커 대신 실제 워커를 돌릴 수도 있습니다. 둘은 같은 큐를 보므로 함께 켜지 않습니다. 공유 샘플 영상은 아직 `fixtures/`에 없습니다.
 
 ### 실제 분석 평가 목표
 
@@ -189,11 +193,11 @@ API 서버를 띄울 때 `--host 0.0.0.0`을 붙이지 않습니다. 붙이면 �
 
 ## 웹 배포와 CI
 
-백엔드 배포 워크플로와 EC2 설치·갱신 스크립트는 있습니다. GPU 워커 배포는 `pipeline/`과 함께 만들 예정입니다.
+백엔드 배포 워크플로와 EC2 설치·갱신 스크립트, GPU 설치 스크립트가 있습니다. GPU에 실제로 설치해 돌려 보는 검증은 진행 중입니다.
 
 - **백엔드 EC2:** Flutter Web 빌드 결과·FastAPI·PostgreSQL을 운영합니다. 처음에는 `backend/deploy/install.sh`로 설치합니다. 켜진 서버는 Actions의 **Deploy backend**(`deploy.yml`)를 수동으로 실행해 갱신합니다. EIP를 쓰지 않아 켤 때마다 퍼블릭 IP가 바뀌므로, 실행할 때 그때의 IP를 입력합니다(D-12). 서버 `.env`는 이 워크플로가 Secrets 값으로 다시 씁니다.
-- **GPU EC2:** 초기 설치 뒤 워커를 실행하며, 부팅 때 최신 `main`을 받아 갱신하는 방식입니다. GPU 서버의 DB 설정은 최초 준비 시 SSH로 `.env`에 작성합니다.
-- **AWS 연결:** 비공개 S3 버킷 3개, SQS, EC2 역할·네트워크, Bedrock 호출 권한을 담당자가 준비합니다. Terraform(`infra/`)으로 보안 그룹·SQS·S3와 백엔드 EC2를 만들었고, GPU EC2는 아직 없습니다. IAM 역할은 관리자가 만듭니다. 학교 계정에서 추가 권한이 필요하면 멘토 승인 절차를 따릅니다.
+- **GPU EC2:** 처음에 SSH로 `pipeline/deploy/install.sh`를 돌려 코드·의존성·모델 가중치·자동 실행 서비스를 설치하고 `pipeline/.env`를 씁니다. 켜지면 워커가 스스로 시작하고, 할 일이 15분 없으면 스스로 꺼집니다.
+- **AWS 연결:** 비공개 S3 버킷 3개, SQS, EC2 역할·네트워크를 담당자가 준비합니다. VLM은 학교 LLM API 키(`LLM_API_KEY`)로 부릅니다. Terraform(`infra/`)으로 보안 그룹·SQS·S3·CloudFront와 백엔드·GPU EC2를 만듭니다. IAM 역할은 관리자가 만듭니다. 학교 계정에서 추가 권한이 필요하면 멘토 승인 절차를 따릅니다.
 - **CI:** `main`에 푸시하면 `ci.yml`이 돕니다. 백엔드 작업(ruff 검사, 임시 PostgreSQL을 쓰는 pytest)과 프론트 작업(`flutter analyze`, `flutter test`, Web 빌드)이 있습니다. 프론트 작업이 모두 통과하면 빌드 결과를 Release `web-latest`의 `web.tar.gz`로 교체하고, 서버 갱신 스크립트가 이 파일을 받습니다(D-154). 비전 기본 검사는 담당자가 명령을 넘기면 추가합니다. 실제 AWS 연동·모델 추론·AI KPI는 별도로 확인합니다.
 - **배포 전:** 팀 내 푸시를 잠시 멈추고 최신 `main`의 CI 전체 성공을 확인한 뒤 배포합니다. 배포 후 실제 업로드 → 분석 → 결과 조회를 확인합니다.
 
@@ -216,3 +220,22 @@ API 서버를 띄울 때 `--host 0.0.0.0`을 붙이지 않습니다. 붙이면 �
 팀장은 기획·비전·VLM·AWS 구조, 팀원 1은 프론트, 팀원 2는 백엔드·Terraform·CI/CD를 담당합니다. 현재 협업 규칙은 `main` 직접 푸시, force push 금지입니다. API·DB·작업 메시지 등 공통 계약 변경은 관련 담당자에게 공유합니다.
 
 문서 본문에 이전 설명이 남아 있을 때는 상단 변경 공지와 최신 결정 기록을 함께 확인합니다. README는 프로젝트 진입 안내이며, 세부 계약은 SRS와 해당 설계 문서를 기준으로 합니다.
+
+## 라이선스
+
+이 저장소의 코드는 [GNU AGPL-3.0](LICENSE)을 따릅니다. 분석 코드가 AGPL-3.0인 Ultralytics를 라이브러리로 불러 쓰기 때문입니다. AGPL-3.0은 네트워크로 서비스를 제공할 때도 이용자에게 소스 코드를 공개하도록 요구합니다.
+
+쓰는 모델과 외부 구성 요소의 라이선스는 아래와 같습니다. 모델 가중치는 이 저장소에 들어 있지 않고, 실행할 때 원래 배포처에서 내려받습니다.
+
+| 구성 요소 | 쓰는 곳 | 라이선스 | 조건 |
+|---|---|---|---|
+| [Ultralytics](https://github.com/ultralytics/ultralytics) 8.4, YOLO11m-seg 가중치 | 차량·사람 탐지, 차 영역 | AGPL-3.0 | 이 저장소도 AGPL-3.0으로 공개합니다 |
+| [UrbanAnonymizer](https://github.com/mkturkcan/urbananonymizer) D-FINE-X 1408 가중치 | 얼굴·번호판 탐지 (비식별화) | CC BY-NC 4.0 | **비상업 용도만** 쓸 수 있고 출처를 밝혀야 합니다. 저장소 안의 D-FINE·RT-DETR 코드는 Apache 2.0입니다. 저자 스크립트에는 라이선스 표시가 없습니다 |
+| [trackers](https://github.com/roboflow/trackers) 2.6.1 | ByteTrack 추적 | Apache 2.0 | |
+| [supervision](https://github.com/roboflow/supervision) 0.31 | 탐지 결과 처리 | MIT | |
+| [OpenCV](https://opencv.org/) (`opencv-python`) | MOG2 움직임 분석, 영상 처리 | Apache 2.0 (패키지 MIT) | |
+| [FFmpeg](https://ffmpeg.org/) | 클립 인코딩 (시스템에 설치해 명령으로 부름) | LGPL/GPL (빌드에 따라 다름) | |
+| [Pretendard](https://github.com/orioncactus/pretendard) | 프론트 글꼴 | SIL OFL 1.1 | 라이선스 파일을 [글꼴과 함께](frontend/assets/fonts/pretendard/LICENSE.txt) 둡니다 |
+| 학교 LLM API (Bedrock 모델) | VLM 점수 | 학교·AWS 이용 약관 | 내려받는 코드·모델이 아니라 호출하는 서비스입니다 |
+
+UrbanAnonymizer 가중치가 비상업 조건이라 이 서비스는 학교 프로젝트 시연 용도로만 씁니다. 상업적으로 쓰려면 비식별화 모델을 Apache 2.0인 EgoBlur Gen2나 이를 바탕으로 학습한 모델로 바꾸고, Ultralytics는 AGPL-3.0을 따르거나 상업 라이선스를 받아야 합니다([분석 파이프라인 6.8](docs/design/06-pipeline.md)).
