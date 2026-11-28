@@ -219,6 +219,26 @@ class _DamageInputPageState extends ConsumerState<DamageInputPage> {
     _setError(null);
   }
 
+  /// 찍은 점을 끌어 옮긴다. 점 순서는 그대로라 앞쪽 변·파손 변 번호도 그대로다.
+  /// 끝났을 때 네 점이 꼬였으면 끌기 전 자리로 되돌린다.
+  List<Pt>? _cornersBeforeDrag;
+
+  void _dragCorner(int index, Pt p) {
+    _cornersBeforeDrag ??= _corners;
+    setState(() => _corners = [for (var i = 0; i < _corners.length; i++) i == index ? p : _corners[i]]);
+  }
+
+  void _dragCornerEnd() {
+    final before = _cornersBeforeDrag;
+    _cornersBeforeDrag = null;
+    if (_corners.length == 4 && isTwisted(_corners) && before != null) {
+      setState(() => _corners = before);
+      _setError('모서리를 차 둘레를 따라 차례로 찍어주세요.');
+      return;
+    }
+    _setError(null);
+  }
+
   // ⑤ 앞쪽 변. 하나만 고르고, 다른 변을 누르면 그 변으로 바뀐다 (D-212)
   void _tapFront(int edge) {
     setState(() => _frontEdge = edge);
@@ -368,15 +388,15 @@ class _DamageInputPageState extends ConsumerState<DamageInputPage> {
 
   /// 단계 제목과 보조 안내 (07장 2.6 문구에서 번호를 뺐다. 번호는 단계 표시줄에 있다).
   (String, String?) get _instruction => switch (_step) {
-    InputStep.vehicle => ('본인 차량을 눌러 선택해주세요', null),
+    InputStep.vehicle => ('본인 차량을 눌러 선택해주세요', '마우스를 갖다대면 노란색으로 변합니다. 차량이 나뉘어 칠해진 경우 큰 부분을 선택해주세요.'),
     InputStep.visibility => ('파손 부위가 이 장면에 보이나요?', null),
     InputStep.damage =>
       _visible == true
-          ? ('파손 부위를 드래그해 주세요', '가려진 부위는 짐작해서 그려도 됩니다.')
-          : ('보이지 않는 파손이 있을 위치를 작은 사각형으로 드래그해주세요', '가려진 부위는 짐작해서 그려도 됩니다.'),
-    InputStep.corners => ('차가 바닥에 닿는 네 모서리를 차례로 눌러주세요', '가려진 모서리는 짐작해서 찍어도 됩니다.'),
-    InputStep.front => ('차의 앞쪽 변을 눌러주세요', '앞쪽이 잘 안 보이면 뒤쪽 변을 눌러도 됩니다.'),
-    InputStep.edges => ('파손이 있는 쪽 변을 눌러주세요', '모서리 파손이면 이웃한 두 변을 누르세요.'),
+          ? ('파손 부위를 드래그해 주세요', '가려진 부위는 짐작해서 그려도 됩니다. 사진/파손 부위 버튼을 통해 원하는 것을 드래그할 수 있습니다.')
+          : ('보이지 않는 파손이 있을 위치를 작은 사각형으로 드래그해주세요', '가려진 부위는 짐작해서 그려도 됩니다. 사진/파손 부위 버튼을 통해 원하는 것을 드래그할 수 있습니다.'),
+    InputStep.corners => ('차가 바닥에 닿는 네 모서리를 차례로 눌러주세요', '가려진 모서리는 짐작해서 찍어도 됩니다. 점을 드래그하면 이동시킬 수 있습니다.'),
+    InputStep.front => ('차의 앞쪽 변을 눌러주세요', '차량 앞쪽이 보이지 않는다면 뒤쪽 변을 눌러주세요.'),
+    InputStep.edges => ('파손이 있는 쪽 변을 눌러주세요', '모서리 파손이라면 이웃한 두 변을 눌러주세요.'),
     InputStep.extras => ('파손 사진과 설명을 남겨주세요', '선택 사항입니다. 비워 두고 다음으로 넘어가도 됩니다.'),
     InputStep.confirm => ('입력한 내용을 확인해주세요', '저장한 뒤에는 고칠 수 없습니다.'),
   };
@@ -428,6 +448,8 @@ class _DamageInputPageState extends ConsumerState<DamageInputPage> {
         InputStep.edges => _tapEdge,
         _ => null,
       },
+      onPointDrag: _step == InputStep.corners ? _dragCorner : null,
+      onPointDragEnd: _step == InputStep.corners ? _dragCornerEnd : null,
     );
   }
 
