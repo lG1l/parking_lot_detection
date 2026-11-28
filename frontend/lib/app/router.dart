@@ -2,6 +2,7 @@ import 'package:go_router/go_router.dart';
 
 import '../features/admin_upload/admin_upload_page.dart';
 import '../features/auth/login_page.dart';
+import '../features/auth/signup_page.dart';
 import '../features/auth/start_page.dart';
 import '../features/candidates/candidates_page.dart';
 import '../features/cases/case_link_page.dart';
@@ -23,6 +24,9 @@ GoRouter createRouter({String initialLocation = '/'}) => GoRouter(
   routes: [
     GoRoute(path: '/', builder: (_, _) => const StartPage()),
     GoRoute(path: '/login', builder: (_, _) => const LoginPage()),
+    // 회원가입 (D-356). 카카오 콜백(36번)이 실패하면 `?error=<code>`를 붙여 이 주소로 돌려보낸다.
+    // 주소를 바꾸면 백엔드 `app/kakao.py`의 SIGNUP_PAGE도 같이 바꾼다
+    GoRoute(path: '/signup', builder: (_, state) => SignupPage(error: state.uri.queryParameters['error'])),
     // 두 계정: 로그인 뒤 첫 화면 이용 안내 (D-235)
     GoRoute(path: '/info', builder: (_, _) => const InfoPage()),
     GoRoute(path: '/videos', builder: (_, _) => const VideoListPage()),

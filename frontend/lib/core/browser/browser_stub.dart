@@ -24,6 +24,9 @@ class _UnsupportedBrowser implements Browser {
   void log(String message) {}
 
   @override
+  void goTo(String url) {}
+
+  @override
   bool historyBack() => false;
 
   @override

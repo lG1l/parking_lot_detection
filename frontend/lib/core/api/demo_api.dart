@@ -222,6 +222,19 @@ class DemoApi extends Api {
     return _me = Me(id: victim ? 2 : 1, loginId: loginId, name: loginId, role: victim ? 'victim' : 'admin');
   }
 
+  /// 데모: 카카오 인증 없이 바로 가입·로그인한 것으로 보고 `/`로 보낸다. 다시 열면 이용 안내가 뜬다.
+  @override
+  Future<String> signupStart({
+    required String loginId,
+    required String password,
+    required String name,
+    required String role,
+  }) async {
+    await _wait();
+    _me = Me(id: role == 'victim' ? 2 : 1, loginId: loginId, name: name, role: role);
+    return '/';
+  }
+
   @override
   Future<void> logout() async => _me = null;
 

@@ -34,6 +34,9 @@ abstract class Browser {
   /// 개발 중 확인용 콘솔 출력 (07장 2.4 403 처리).
   void log(String message);
 
+  /// 지금 탭을 [url]로 옮긴다. 카카오 인증 화면으로 갈 때 쓴다 (D-356).
+  void goTo(String url);
+
   /// 앱 안에 이전 기록이 있으면 브라우저 뒤로 가기를 하고 true. 없으면 false (D-185).
   bool historyBack();
 
@@ -77,6 +80,9 @@ class DemoBrowser implements Browser {
 
   @override
   void log(String message) => _real.log(message);
+
+  @override
+  void goTo(String url) => _real.goTo(url);
 
   @override
   bool historyBack() => _real.historyBack();

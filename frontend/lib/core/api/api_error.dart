@@ -20,6 +20,8 @@ String errorMessage(String code) {
       return '로그인이 필요합니다.';
     case 'LOGIN_FAILED':
       return '아이디 또는 비밀번호가 올바르지 않습니다.';
+    case 'TOO_MANY_ATTEMPTS':
+      return '시도가 너무 많습니다. 잠시 후 다시 시도해 주세요.';
     case 'VIDEO_NOT_FOUND':
       return '영상을 찾을 수 없습니다.';
     case 'CLIP_NOT_FOUND':

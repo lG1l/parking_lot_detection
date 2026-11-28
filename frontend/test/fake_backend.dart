@@ -108,6 +108,12 @@ class FakeBrowser implements Browser {
   @override
   void log(String message) {}
 
+  /// [goTo]로 옮겨 간 주소들.
+  final visited = <String>[];
+
+  @override
+  void goTo(String url) => visited.add(url);
+
   @override
   bool historyBack() => false;
 

@@ -21,6 +21,22 @@ class Api {
   Future<void> logout() => _c.post('/api/auth/logout'); // 2
   Future<Me> me() async => Me.fromJson(await _c.get('/api/auth/me')); // 3
 
+  /// 가입 시작. 돌려주는 카카오 인증 주소로 같은 탭에서 옮긴다 (D-356).
+  Future<String> signupStart({
+    required String loginId,
+    required String password,
+    required String name,
+    required String role,
+  }) async {
+    final j = await _c.post('/api/auth/signup/start', {
+      'login_id': loginId,
+      'password': password,
+      'name': name,
+      'role': role,
+    }); // 35
+    return (j as Map<String, dynamic>)['authorize_url'] as String;
+  }
+
   // 사건·업로드 (5.4). 관리자 계정만 부른다 (D-204)
   Future<({String loginId, String maskedName})> lookupInvitee(String loginId) async {
     final j = await _c.get('/api/users/lookup', query: {'login_id': loginId}); // 24
