@@ -100,4 +100,46 @@ void main() {
     await pumpApp(tester, FakeBackend({}), '/signup?error=KAKAO_ALREADY_USED');
     expect(find.text(signupErrorMessage('KAKAO_ALREADY_USED')), findsOneWidget);
   });
+
+  test('가입 표시는 같은 아이디이고 15분 안일 때만 믿는다 (D-371)', () {
+    final now = DateTime(2026, 11, 29, 12);
+    expect(isFreshSignup(signupPendingValue('parkadmin1', now), 'parkadmin1', now.add(const Duration(minutes: 3))), isTrue);
+    expect(isFreshSignup(signupPendingValue('parkadmin1', now), 'other', now), isFalse);
+    expect(isFreshSignup(signupPendingValue('parkadmin1', now), 'parkadmin1', now.add(const Duration(minutes: 16))), isFalse);
+    expect(isFreshSignup('', 'parkadmin1', now), isFalse);
+    expect(isFreshSignup(null, 'parkadmin1', now), isFalse);
+  });
+
+  testWidgets('카카오 가입을 마치고 돌아오면 이용 안내에서 환영 창을 한 번 띄운다 (D-371)', (tester) async {
+    final browser = FakeBrowser(local: {signupPendingKey: signupPendingValue('parking_admin', DateTime.now())});
+    await pumpApp(tester, FakeBackend({}), '/', browser: browser);
+    expect(find.text(welcomeTitle), findsOneWidget);
+    expect(find.textContaining('환영합니다, parking_admin님!'), findsOneWidget);
+    expect(browser.local[signupPendingKey], ''); // 표시는 한 번 쓰고 지운다
+    await tester.tap(find.widgetWithText(FilledButton, '시작하기'));
+    await settle(tester);
+    expect(find.text(welcomeTitle), findsNothing);
+  });
+
+  testWidgets('다른 계정으로 로그인돼 있거나 표시가 없으면 환영 창이 없다', (tester) async {
+    final browser = FakeBrowser(local: {signupPendingKey: signupPendingValue('someone', DateTime.now())});
+    await pumpApp(tester, FakeBackend({}), '/', browser: browser);
+    expect(find.text(welcomeTitle), findsNothing);
+  });
+
+  testWidgets('비밀번호와 비밀번호 확인은 눈 아이콘으로 따로 보기·숨기기 한다', (tester) async {
+    await pumpApp(tester, FakeBackend({}), '/signup');
+    TextField field(String label) => tester.widget<TextField>(
+      find.descendant(of: find.widgetWithText(UnderlineField, label), matching: find.byType(TextField)),
+    );
+    expect(field('비밀번호').obscureText, isTrue);
+    expect(field('비밀번호 확인').obscureText, isTrue);
+    await tester.tap(find.byTooltip('비밀번호 확인 보기'));
+    await tester.pump();
+    expect(field('비밀번호').obscureText, isTrue);
+    expect(field('비밀번호 확인').obscureText, isFalse);
+    await tester.tap(find.byTooltip('비밀번호 보기'));
+    await tester.pump();
+    expect(field('비밀번호').obscureText, isFalse);
+  });
 }

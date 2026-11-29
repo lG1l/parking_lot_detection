@@ -33,6 +33,7 @@ class _SignupPageState extends ConsumerState<SignupPage> {
   String? _role; // 'admin' | 'victim'
   bool _busy = false;
   bool _showPassword = false;
+  bool _showConfirm = false; // 비밀번호 확인 칸은 따로 보기·숨기기
 
   /// [가입]을 한 번 누른 뒤부터 칸마다 안내를 보인다. 처음부터 빨간 글자를 보이지 않는다.
   bool _tried = false;
@@ -47,7 +48,10 @@ class _SignupPageState extends ConsumerState<SignupPage> {
   void initState() {
     super.initState();
     final e = widget.error;
-    if (e != null && e.isNotEmpty) _serverError = signupErrorMessage(e);
+    if (e != null && e.isNotEmpty) {
+      _serverError = signupErrorMessage(e);
+      ref.read(browserProvider).writeLocal(signupPendingKey, ''); // 실패해 돌아왔으면 가입 표시를 지운다
+    }
   }
 
   @override
@@ -80,6 +84,8 @@ class _SignupPageState extends ConsumerState<SignupPage> {
           .read(apiProvider)
           .signupStart(loginId: _id.text, password: _password.text, name: _name.text.trim(), role: _role!); // 35
       if (!mounted) return;
+      // 돌아왔을 때 환영 창을 띄우려고 가입 중이라는 표시를 남긴다 (D-371)
+      ref.read(browserProvider).writeLocal(signupPendingKey, signupPendingValue(_id.text, DateTime.now()));
       // 카카오 인증 화면으로 같은 탭에서 옮긴다. 앱 안 주소(데모)면 라우터로 간다
       if (url.startsWith('http')) {
         ref.read(browserProvider).goTo(url);
@@ -239,7 +245,17 @@ class _SignupPageState extends ConsumerState<SignupPage> {
               ),
             ),
             const SizedBox(height: 6),
-            _field(label: '비밀번호 확인', controller: _confirm, error: _confirmError, obscure: !_showPassword),
+            _field(
+              label: '비밀번호 확인',
+              controller: _confirm,
+              error: _confirmError,
+              obscure: !_showConfirm,
+              suffix: IconButton(
+                icon: Icon(_showConfirm ? Icons.visibility_off : Icons.visibility),
+                tooltip: _showConfirm ? '비밀번호 확인 숨기기' : '비밀번호 확인 보기',
+                onPressed: () => setState(() => _showConfirm = !_showConfirm),
+              ),
+            ),
             if (serverError != null) ...[
               const SizedBox(height: 12),
               Text(serverError, style: const TextStyle(fontSize: 13, color: failColor)),

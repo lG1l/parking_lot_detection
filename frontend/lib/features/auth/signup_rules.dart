@@ -53,3 +53,29 @@ String signupErrorMessage(String code) => switch (code) {
   'VALIDATION_FAILED' => '입력값이 올바르지 않습니다. 다시 확인해 주세요.',
   _ => '일시적인 시스템 오류가 발생했습니다. 잠시 후 다시 시도해 주세요.',
 };
+
+/// 가입 버튼을 누를 때 브라우저에 남기는 표시 ("아이디|시각(ms)"). 카카오 인증 뒤 36번이 `/`로 보내면
+/// 시작 화면이 로그인된 계정과 맞춰 보고 환영 창을 띄운다 (D-371). 백엔드는 가입 완료를 따로 알리지 않는다.
+const signupPendingKey = 'signup_pending';
+
+/// 표시를 믿는 시간. 카카오 대기 행이 10분이라(D-356) 넉넉히 15분.
+const signupPendingWindow = Duration(minutes: 15);
+
+String signupPendingValue(String loginId, DateTime now) => '$loginId|${now.millisecondsSinceEpoch}';
+
+/// 남긴 표시가 지금 로그인한 [loginId]의 방금 가입인지.
+bool isFreshSignup(String? saved, String loginId, DateTime now) {
+  if (saved == null || saved.isEmpty) return false;
+  final i = saved.lastIndexOf('|');
+  if (i <= 0) return false;
+  final at = int.tryParse(saved.substring(i + 1));
+  if (at == null || saved.substring(0, i) != loginId) return false;
+  final age = now.difference(DateTime.fromMillisecondsSinceEpoch(at));
+  return !age.isNegative && age <= signupPendingWindow;
+}
+
+/// 환영 창 문구.
+const welcomeTitle = '회원가입이 완료되었습니다';
+String welcomeBody(String name, {required bool admin}) =>
+    '환영합니다, $name님!\n'
+    '${admin ? '상단 [사건 관계자 연결]에서 피해자 계정을 연결하면 사건이 만들어집니다.' : '관리자가 사건에 초대하면 [채팅]에서 수락할 수 있습니다.'}';

@@ -28,7 +28,8 @@ GoRouter createRouter({String initialLocation = '/'}) => GoRouter(
     // 주소를 바꾸면 백엔드 `app/kakao.py`의 SIGNUP_PAGE도 같이 바꾼다
     GoRoute(path: '/signup', builder: (_, state) => SignupPage(error: state.uri.queryParameters['error'])),
     // 두 계정: 로그인 뒤 첫 화면 이용 안내 (D-235)
-    GoRoute(path: '/info', builder: (_, _) => const InfoPage()),
+    // `?welcome=1`: 카카오 가입을 마치고 처음 들어왔을 때 환영 창 (D-371)
+    GoRoute(path: '/info', builder: (_, state) => InfoPage(welcome: state.uri.queryParameters['welcome'] == '1')),
     GoRoute(path: '/videos', builder: (_, _) => const VideoListPage()),
     // 피해자 계정: 사건 초대 수락 (D-233)
     GoRoute(path: '/notifications', builder: (_, _) => const NotificationsPage()),

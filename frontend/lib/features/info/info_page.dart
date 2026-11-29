@@ -6,6 +6,8 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../app/theme.dart';
 import '../../core/session.dart';
 import '../../core/widgets/common.dart';
+import '../../core/models/account.dart';
+import '../auth/signup_rules.dart';
 
 /// 사용법 한 단계: 카드 제목 · 설명 · 아래 한 줄 메모.
 typedef _Step = ({String title, String text, String note});
@@ -84,12 +86,42 @@ const _accent = cornerColor; // 캔버스의 밝은 파랑 #3D8BFF
 /// 모양은 캔버스 "Info 전체 (레이아웃 + 서비스 정보)"를 따른다 (D-292):
 /// 큰 영문 제목 히어로 · 기능 세 줄 · 소개 문장 · 사용 방법 카드 · 주요 기능 · 안내 · 맨 아래 큰 글자.
 /// 3번(`meProvider`)만 부르고 새 API는 없다.
-class InfoPage extends ConsumerWidget {
-  const InfoPage({super.key});
+class InfoPage extends ConsumerStatefulWidget {
+  const InfoPage({super.key, this.welcome = false});
+
+  /// 가입을 마치고 처음 들어왔으면 환영 창을 한 번 띄운다 (D-371).
+  final bool welcome;
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  ConsumerState<InfoPage> createState() => _InfoPageState();
+}
+
+class _InfoPageState extends ConsumerState<InfoPage> {
+  bool _welcomed = false;
+
+  /// 환영 창. 닫으면 주소에서 `?welcome=1`을 빼 새로고침해도 다시 뜨지 않게 한다.
+  Future<void> _showWelcome(Me me) async {
+    await showDialog<void>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text(welcomeTitle),
+        content: Text(welcomeBody(me.name, admin: me.isAdmin)),
+        actions: [FilledButton(onPressed: () => Navigator.pop(context), child: const Text('시작하기'))],
+      ),
+    );
+    if (mounted) redirectTo(context, '/info');
+  }
+
+  @override
+  Widget build(BuildContext context) {
     final me = ref.watch(meProvider);
+    final m = me.value;
+    if (widget.welcome && !_welcomed && m != null) {
+      _welcomed = true;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _showWelcome(m);
+      });
+    }
     ref.listen(meProvider, (_, next) {
       if (next.hasError) handleCommonError(context, next.error!);
     });
