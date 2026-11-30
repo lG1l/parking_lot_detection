@@ -41,6 +41,7 @@ from pipeline.candidates.s2_motion.channel_b import (
     SHADOW,
     Blob,
     Box,
+    CombinedMog2,
     FrameRecord,
     boxes_for_tracker,
     clean_foreground,
@@ -197,7 +198,7 @@ class DetectResult:
 
 
 def _find_frame_blobs(
-    mog2: cv2.BackgroundSubtractorMOG2, small: np.ndarray, roi: Roi
+    mog2: CombinedMog2, small: np.ndarray, roi: Roi
 ) -> tuple[list[Blob], FramePixels]:
     """줄인 프레임 한 장을 MOG2에 넣고 덩어리를 찾는다 (채널 B).
 

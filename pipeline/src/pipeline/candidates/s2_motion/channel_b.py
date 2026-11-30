@@ -11,7 +11,9 @@ import numpy as np
 
 # 01장 1.6 "채널 B 시작값" (D-195). 임계값과 학습 시간은 시연 영상으로 조정한 값이다 (D-309)
 FOREGROUND_THRESHOLD = 100  # MOG2 varThreshold. 얼마나 달라져야 전경으로 볼지
-BACKGROUND_LEARN_SEC = 30  # 배경 학습 시간. 프레임 수는 샘플링 fps로 환산한다
+# 배경 학습 시간. 짧게·길게 배우는 모델을 하나씩 만들어 함께 쓴다 (CombinedMog2).
+# 프레임 수는 샘플링 fps로 환산한다
+BACKGROUND_LEARN_SECS = (3, 30)
 NOISE_AREA_RATIO = 0.0001  # 줄인 프레임 넓이의 0.01% 미만 덩어리는 노이즈로 버린다
 # 덩어리 상한. 줄인 프레임 넓이의 30% 이상인 덩어리(조명 변화 등)로는 클래스 없는 트랙을 만들지 않는다
 BLOB_MAX_AREA_RATIO = 0.3
@@ -20,8 +22,9 @@ BLOB_MAX_AREA_RATIO = 0.3
 # 덩어리 사이 간격이 줄인 프레임 짧은 변의 1% 안쪽이면 같은 묶음이다 (D-315)
 BLOB_JOIN_GAP_RATIO = 0.01
 
-# 이 시각 전의 전경은 믿지 않는다. 01장 1.6 "MOG2 안정 시간" = 배경 학습 시간 (D-199)
-MOG2_STABLE_SEC = BACKGROUND_LEARN_SEC
+# 이 시각 전의 전경은 믿지 않는다. 01장 1.6 "MOG2 안정 시간" = 가장 긴 배경 학습 시간 (D-199).
+# 길게 배우는 모델까지 배경을 다 배워야 두 모델의 결과를 함께 믿을 수 있다
+MOG2_STABLE_SEC = max(BACKGROUND_LEARN_SECS)
 
 # 움직임 프레임 사이가 이 값(초) 이하면 같은 구간. 01장 1.6 "후보 구간 끊김 간격"을 빌려 쓴다 (D-317)
 RANGE_GAP_SEC = 1.0
@@ -68,12 +71,40 @@ class MotionRange:
     motion_frames: int  # 구간 안에서 ROI 움직임이 있던 프레임 수
 
 
-def create_mog2(sampling_fps: float) -> cv2.BackgroundSubtractorMOG2:
-    """01장 시작값으로 MOG2를 만든다. 학습 시간을 프레임 수로 바꿔 history에 넣는다."""
-    history = round(BACKGROUND_LEARN_SEC * sampling_fps)
-    return cv2.createBackgroundSubtractorMOG2(
-        history=history, varThreshold=FOREGROUND_THRESHOLD, detectShadows=True
-    )
+class CombinedMog2:
+    """학습 시간이 다른 MOG2 여러 개를 같은 프레임에 돌려 결과를 하나로 합친다.
+
+    짧게 배우는 모델은 빛·조명이 바뀐 것을 금방 배경으로 받아들이고, 길게 배우는 모델은
+    잠깐 멈춘 물체를 배경으로 삼지 않는다. 모든 모델이 전경이라고 한 픽셀만 전경으로 두면
+    빛 때문에 생긴 덩어리가 준다.
+    """
+
+    def __init__(self, models: list[cv2.BackgroundSubtractorMOG2]) -> None:
+        self._models = models
+
+    def apply(self, image: np.ndarray) -> np.ndarray:
+        """MOG2 하나의 apply와 같은 모양(0 / 127 그림자 / 255 전경)의 마스크를 돌려준다."""
+        masks = [model.apply(image) for model in self._models]
+        all_foreground = np.all([mask == FOREGROUND for mask in masks], axis=0)
+        # 전경은 아니지만 모든 모델에서 전경이나 그림자인 픽셀은 그림자로 둔다
+        all_nonzero = np.all([mask > 0 for mask in masks], axis=0)
+        combined = np.zeros_like(masks[0])
+        combined[all_nonzero] = SHADOW
+        combined[all_foreground] = FOREGROUND
+        return combined
+
+
+def create_mog2(sampling_fps: float) -> CombinedMog2:
+    """01장 시작값으로 MOG2를 만든다. 학습 시간마다 모델 하나씩, 학습 시간을 프레임 수로 바꿔 history에 넣는다."""
+    models = [
+        cv2.createBackgroundSubtractorMOG2(
+            history=round(learn_sec * sampling_fps),
+            varThreshold=FOREGROUND_THRESHOLD,
+            detectShadows=True,
+        )
+        for learn_sec in BACKGROUND_LEARN_SECS
+    ]
+    return CombinedMog2(models)
 
 
 def clean_foreground(fg_mask: np.ndarray) -> np.ndarray:

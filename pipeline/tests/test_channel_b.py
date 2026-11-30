@@ -3,6 +3,9 @@ import pytest
 
 from pipeline.candidates.s2_motion.channel_b import (
     BLOB_MAX_AREA_RATIO,
+    FOREGROUND,
+    SHADOW,
+    CombinedMog2,
     FrameRecord,
     MotionRange,
     boxes_for_tracker,
@@ -116,3 +119,22 @@ def test_상한_이상인_덩어리가_든_묶음은_넣지_않는다():
     boxes = boxes_for_tracker(blobs, group_blobs(blobs, SHAPE), set(), SHAPE)
 
     assert boxes == [(600, 300, 620, 320)]
+
+
+class _FixedModel:
+    """apply가 늘 같은 마스크를 내는 가짜 MOG2."""
+
+    def __init__(self, mask):
+        self._mask = mask
+
+    def apply(self, image):
+        return self._mask
+
+
+def test_두_모델이_모두_전경인_픽셀만_전경이다():
+    # 픽셀 넷: (전경, 전경) (전경, 그림자) (전경, 배경) (그림자, 그림자)
+    short = np.array([[FOREGROUND, FOREGROUND, FOREGROUND, SHADOW]], np.uint8)
+    long = np.array([[FOREGROUND, SHADOW, 0, SHADOW]], np.uint8)
+    combined = CombinedMog2([_FixedModel(short), _FixedModel(long)]).apply(None)
+    # 하나라도 배경이면 배경, 둘 다 전경이 아니지만 배경도 아니면 그림자
+    assert combined.tolist() == [[FOREGROUND, SHADOW, 0, SHADOW]]
