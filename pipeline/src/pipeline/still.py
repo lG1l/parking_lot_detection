@@ -1,11 +1,12 @@
-"""1단계 정지 장면: 영상의 첫 프레임에서 차량 탐지 목록과 가린 정지 장면 이미지를 만든다 (D-351).
+"""1단계 정지 장면: 영상의 첫 프레임에서 차량 탐지 목록과 가린 정지 장면 이미지를 만든다 (D-351, D-386).
 
 출력 폴더에 파일 셋을 쓴다.
     detections.json  차량 탐지 목록 (04장 still_frames.detections 형식, 0건이면 [])
     0.jpg            얼굴·번호판을 흐린 첫 프레임
     0_check.jpg      확인용. 가리기 전 화면이다. local_storage/ 밖으로 내보내지 않는다 (불변 조건 3)
 
-타일 방식(D-69)과 코덱 검사(D-43)는 미뤘다. 프레임을 통째로 모델에 한 번씩 넣는다.
+프레임을 겹치는 타일로 나눠 모델에 넣는다 (D-386). 차량은 프레임 전체 1회 + 640 타일,
+얼굴·번호판은 정사각형 타일(1920×1080이면 1080×1080 두 장)이다. 코덱 검사(D-43)는 미뤘다.
 
 실행 (pipeline/ 폴더에서):
     uv run python -m pipeline.still <영상> <YOLO 가중치> <비식별화 모델 폴더> <출력 폴더>
@@ -19,11 +20,13 @@ import cv2
 import numpy as np
 
 from pipeline.deidentify.detect import (
+    MODEL_INPUT_SIZE,
     Det,
     DetectError,
     check_model_dir,
     detect_frame,
     load_detector,
+    merge_overlapping,
 )
 from pipeline.deidentify.mask import mask_frame
 
@@ -292,11 +295,25 @@ def draw_check(
     return canvas
 
 
+def detect_faces_plates(detector, image: np.ndarray) -> list[Det]:
+    """프레임을 겹친 정사각형 타일로 나눠 얼굴·번호판을 탐지하고 박스를 합친다 (D-386 마).
+
+    모델은 넣은 그림을 정사각형으로 늘린다. 프레임을 통째로 넣으면 찌그러지므로 정사각형으로
+    잘라 넣는다. 타일 한 변은 프레임 짧은 변과 모델 입력 크기 가운데 작은 값이라 줄어들지 않는다.
+    """
+    height, width = image.shape[:2]
+    boxes: list[Det] = []
+    for tile in tile_rects(width, height, min(width, height, MODEL_INPUT_SIZE)):
+        boxes += detect_frame(detector, image, tile)  # 박스는 프레임 좌표로 온다
+    # 겹친 띠에서는 같은 얼굴·번호판이 두 타일에 나온다. 감싸는 박스로 합쳐 가리는 범위가 줄지 않는다
+    return merge_overlapping(boxes)
+
+
 def run_still(video_path: str, weights_path: str, model_dir: str, out_dir: str) -> None:
     """첫 프레임 1장으로 detections.json·0.jpg·0_check.jpg를 쓴다."""
     image = read_first_frame(video_path)
     height, width = image.shape[:2]
-    whole = (0, 0, width, height)  # 프레임 전체. 타일로 나누지 않는다 (9-1)
+    whole = (0, 0, width, height)  # 프레임 전체. 흐릴 때 박스를 자르는 범위다
 
     # 차량은 가리기 전 프레임에서 탐지한다. 흐린 뒤에 탐지하면 차 경계가 흐려진다 (D-65)
     groups = sort_left_to_right(merge_duplicates(detect_vehicles(weights_path, image)))
@@ -304,7 +321,7 @@ def run_still(video_path: str, weights_path: str, model_dir: str, out_dir: str) 
 
     check_model_dir(model_dir)
     detector, _ = load_detector(model_dir)
-    boxes = detect_frame(detector, image, whole)
+    boxes = detect_faces_plates(detector, image)
 
     masked = image.copy()  # 확인용 이미지는 가리기 전 화면이어야 해서 복사본을 흐린다
     faces, plates, _, _ = mask_frame(masked, boxes, whole)
