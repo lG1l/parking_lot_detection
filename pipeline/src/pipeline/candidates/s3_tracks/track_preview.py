@@ -106,6 +106,7 @@ from pipeline.candidates.s3_tracks.motion_px import (
     moved_in_blob,
     to_gray,
 )
+from pipeline.candidates.s3_tracks.parking_spots import ParkingSpots
 from pipeline.candidates.s3_tracks.yolo_switch import (
     YOLO_BEFORE_SEC,
     Decision,
@@ -215,6 +216,7 @@ def judge_blobs(
     time_sec: float,
     tracks: list[TrackBox],
     history: History,
+    occluded: set[int],
 ) -> tuple[list[str | None], list[Box], list[int | None]]:
     """덩어리마다 붙이기 결과를 정하고, 채널 B 추적기에 넣을 사각형을 고른다.
 
@@ -234,7 +236,7 @@ def judge_blobs(
         for index in group:
             if not blobs[index].touches_roi:
                 continue
-            targets[index] = attach_target(blobs[index], tracks, history)
+            targets[index] = attach_target(blobs[index], tracks, history, occluded)
             if targets[index] is not None:
                 statuses[index] = ATTACHED
                 attached.add(index)
@@ -317,6 +319,7 @@ def track_moved_px(
     changed: np.ndarray,
     roi_in: np.ndarray,
     history: History,
+    occluded: set[int],
     by_bbox: bool,
 ) -> list[int]:
     """채널 A 트랙마다의 움직인 픽셀 수. tracks와 자리가 같다 (D-333 나-1·3).
@@ -328,7 +331,9 @@ def track_moved_px(
     if by_bbox:
         moved = changed & roi_in
         return [
-            0 if is_stopped_vehicle(track, history) else moved_in_bbox(grow_bbox(track.bbox), moved)
+            0
+            if is_stopped_vehicle(track, history, occluded)
+            else moved_in_bbox(grow_bbox(track.bbox), moved)
             for track in tracks
         ]
     counts = dict.fromkeys((track.track_id for track in tracks), 0)
@@ -371,6 +376,7 @@ def detect(
     """영상을 처음부터 끝까지 한 번 읽으며 채널 A·B의 트랙 줄을 파일에 쓴다."""
     mog2 = create_mog2(SAMPLING_FPS)
     history: History = {}
+    parking = ParkingSpots()
     switch = YoloSwitch()
     ring: deque[TimedFrame] = deque(maxlen=RING_FRAMES)
     result = DetectResult(ranges=switch.ranges)
@@ -416,6 +422,8 @@ def detect(
                     base = base_region(polygons, small.shape[:2])
                 # 거슬러 돌린 프레임의 위치도 적어야 켜자마자 멈춘 차를 알아본다 (D-314 결정 4)
                 remember_positions(history, time_sec, tracks)
+                # 주차 자리도 같은 프레임들로 기억한다. 거슬러 돌린 프레임을 빼면 자리가 그만큼 늦게 생긴다
+                parking.update(time_sec, tracks)
                 result.track_ids.update(line["track_id"] for line in lines)
                 # 마지막이 지금 프레임이다. 지금 프레임의 줄은 덩어리 붙이기 뒤에 쓴다
                 if index == len(to_run) - 1:
@@ -427,14 +435,20 @@ def detect(
             # 방금 돌린 프레임은 모두 마지막 구간의 것이다
             result.yolo_frames[-1] += len(to_run)
         # 채널 B는 지금 프레임에만 한다. 거슬러 돌린 프레임에는 채널 A만 돈다 (규칙 1)
-        statuses, boxes, targets = judge_blobs(blobs, small.shape, frame.time_sec, tracks, history)
+        # 이 프레임의 가려진 주차 차. 덩어리마다 다시 계산하지 않게 프레임에 한 번만 만든다 (D-374)
+        occluded = {track.track_id for track in tracks if parking.is_occluded_parked(track, tracks)}
+        statuses, boxes, targets = judge_blobs(
+            blobs, small.shape, frame.time_sec, tracks, history, occluded
+        )
         # MOG2 전경을 믿을 수 없는 프레임: 안정 전이거나 덩어리 상한 이상인 덩어리가 있다 (D-265, D-268)
         by_bbox = not stable or has_oversized_blob(blobs, list(range(len(blobs))), small.shape)
         _add_moved_px(
             current_lines,
             None
             if changed is None
-            else track_moved_px(tracks, blobs, targets, changed, roi_in, history, by_bbox),
+            else track_moved_px(
+                tracks, blobs, targets, changed, roi_in, history, occluded, by_bbox
+            ),
         )
         _add_car_keys(current_lines, [track.bbox for track in tracks], base, my_car, pixels, stable)
         _write_lines(tracks_file, current_lines)

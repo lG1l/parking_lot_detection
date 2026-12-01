@@ -45,7 +45,7 @@ def test_멈춘_차를_빼고_기준_이상_겹치는_사람에_붙인다(person
     # 위치가 한 번만 적힌 차는 멈춘 차다
     remember_positions(history, 10.0, [parked_car, person])
 
-    assert attach_target(_hand_blob(), [parked_car, person], history) == expected
+    assert attach_target(_hand_blob(), [parked_car, person], history, set()) == expected
 
 
 def _moved(cls, move_ratio):
@@ -59,15 +59,30 @@ def _moved(cls, move_ratio):
 
 
 def test_멈춘_차만_붙일_대상에서_뺀다():
-    assert is_stopped_vehicle(*_moved("car", STOPPED_MOVE_RATIO * 0.9))
-    assert not is_stopped_vehicle(*_moved("car", STOPPED_MOVE_RATIO * 1.1))
+    assert is_stopped_vehicle(*_moved("car", STOPPED_MOVE_RATIO * 0.9), set())
+    assert not is_stopped_vehicle(*_moved("car", STOPPED_MOVE_RATIO * 1.1), set())
     # 위치가 하나뿐인 차 (막 확정된 트랙)
     new_car = TrackBox(2, "car", (100.0, 100.0, 200.0, 150.0))
     history = {}
     remember_positions(history, 10.0, [new_car])
-    assert is_stopped_vehicle(new_car, history)
+    assert is_stopped_vehicle(new_car, history, set())
     # 사람은 움직이지 않아도 붙일 대상이다
-    assert not is_stopped_vehicle(*_moved("person", 0.0))
+    assert not is_stopped_vehicle(*_moved("person", 0.0), set())
+
+
+def test_가려진_주차_차는_움직여_보여도_멈춘_차다():
+    # 가려져 사각형이 줄면 중심이 옮겨 가 움직인 차로 보인다. 집합에 든 번호면 멈춘 차로 본다 (D-374)
+    car, history = _moved("car", STOPPED_MOVE_RATIO * 1.1)
+    assert is_stopped_vehicle(car, history, {car.track_id})
+    # 덩어리를 전부 덮어도 붙일 대상에서 빠진다
+    covering, history = TrackBox(1, "car", (50.0, 50.0, 300.0, 200.0)), {}
+    remember_positions(history, 10.0, [TrackBox(1, "car", (150.0, 50.0, 400.0, 200.0))])
+    remember_positions(history, 10.0 + STOPPED_WINDOW_SEC, [covering])
+    assert attach_target(_hand_blob(), [covering], history, set()) == 1
+    assert attach_target(_hand_blob(), [covering], history, {1}) is None
+    # 사람은 집합에 들어 있어도 붙일 대상이다 (가려진 쪽은 차 트랙만이다)
+    person, history = _moved("person", 0.0)
+    assert not is_stopped_vehicle(person, history, {person.track_id})
 
 
 def test_확정된_클래스_없는_트랙만_원본_좌표_줄로_쓴다():

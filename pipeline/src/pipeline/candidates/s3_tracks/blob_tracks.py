@@ -58,10 +58,16 @@ def remember_positions(history: History, time_sec: float, tracks: list[TrackBox]
             del history[track_id]
 
 
-def is_stopped_vehicle(track: TrackBox, history: History) -> bool:
-    """멈춘 차인가. 멈춘 차에는 덩어리를 붙이지 않는다 (문 덩어리가 차에 묻히지 않게, D-197)."""
+def is_stopped_vehicle(track: TrackBox, history: History, occluded: set[int]) -> bool:
+    """멈춘 차인가. 멈춘 차에는 덩어리를 붙이지 않는다 (문 덩어리가 차에 묻히지 않게, D-197).
+
+    occluded는 이 프레임의 "가려진 주차 차" 트랙 번호다 (parking_spots.is_occluded_parked).
+    가려지면 사각형이 줄거나 옆 차로 뛰어 아래의 중심 이동 판정이 풀리므로, 먼저 멈춘 차로 본다 (D-374).
+    """
     if track.cls not in VEHICLE_CLASSES:
         return False
+    if track.track_id in occluded:
+        return True
     positions = history.get(track.track_id, [])
     if len(positions) <= 1:
         # 막 확정된 트랙은 움직였는지 알 수 없다. 틀렸을 때 덜 위험한 멈춘 차로 본다 (D-314 결정 5)
@@ -86,7 +92,9 @@ def overlap_ratio(blob: Blob, bbox: tuple[float, float, float, float]) -> float:
     return float(inside) / blob.area
 
 
-def attach_target(blob: Blob, tracks: list[TrackBox], history: History) -> int | None:
+def attach_target(
+    blob: Blob, tracks: list[TrackBox], history: History, occluded: set[int]
+) -> int | None:
     """덩어리를 붙일 채널 A 트랙의 번호. 붙일 트랙이 없으면 None이다 ((b)로 넘긴다).
 
     멈춘 차를 먼저 빼고, 남은 트랙 중 덩어리가 가장 많이 든 트랙을 고른다 (D-314 결정 3).
@@ -95,7 +103,7 @@ def attach_target(blob: Blob, tracks: list[TrackBox], history: History) -> int |
     best_id, best_ratio = None, 0.0
     # 번호 순으로 보고 더 클 때만 바꾸므로, 비율이 같으면 번호가 작은 트랙이 남는다
     for track in sorted(tracks, key=lambda track: track.track_id):
-        if is_stopped_vehicle(track, history):
+        if is_stopped_vehicle(track, history, occluded):
             continue
         ratio = overlap_ratio(blob, track.bbox)
         if ratio > best_ratio:
