@@ -66,7 +66,7 @@ def run_video(video: Path, size, reduced, channel, detector, model_dir: str, out
     cap = cv2.VideoCapture(str(video))
     if not cap.isOpened():
         fail(f"영상을 열 수 없습니다: {video}")
-    frames = 0
+    frames, last_t, fps = 0, -1.0, cap.get(cv2.CAP_PROP_FPS)
     try:
         with open(tracks_path, "w") as tracks_file, open(boxes_path, "w") as boxes_file:
             while True:
@@ -76,6 +76,9 @@ def run_video(video: Path, size, reduced, channel, detector, model_dir: str, out
                 if image.shape[1::-1] != size:
                     fail(f"{video.name}: 크기가 {size}가 아닙니다")
                 t = cap.get(cv2.CAP_PROP_POS_MSEC) / 1000.0
+                if t <= last_t:  # AGH avi 마지막 두 장은 시각이 0.0으로 나온다. 앞 장 + 1/fps로 둔다
+                    t = last_t + 1 / fps
+                last_t = t
                 if round(t, 4) in analysis:
                     lines, _, _ = process_frame(channel, crop_frame(image, crop), t, crop)
                     for line in lines:
