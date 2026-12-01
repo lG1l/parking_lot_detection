@@ -108,6 +108,35 @@ class FakeBrowser implements Browser {
   @override
   void log(String message) {}
 
+  /// [goTo]로 옮겨 간 주소들.
+  final visited = <String>[];
+
+  /// 알림 권한. 테스트가 바꾼다. [subscribePush]에서 ask면 'default' → [grantOnAsk]에 따라 바뀐다.
+  String permission = 'default';
+  bool grantOnAsk = true;
+  int subscribeCalls = 0;
+  final opens = StreamController<String>.broadcast();
+
+  @override
+  String pushPermission() => permission;
+
+  @override
+  Future<Map<String, dynamic>?> subscribePush(String publicKey, {required bool ask}) async {
+    subscribeCalls++;
+    if (ask && permission == 'default') permission = grantOnAsk ? 'granted' : 'denied';
+    if (permission != 'granted') return null;
+    return {
+      'endpoint': 'https://fcm.googleapis.com/fcm/send/test',
+      'keys': {'p256dh': 'p', 'auth': 'a'},
+    };
+  }
+
+  @override
+  Stream<String> get pushOpens => opens.stream;
+
+  @override
+  void goTo(String url) => visited.add(url);
+
   @override
   bool historyBack() => false;
 

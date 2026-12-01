@@ -44,7 +44,8 @@ class StillOverlay {
 ///
 /// 오른쪽 위 돋보기 [+]·[−]로 사진을 확대한다 (D-293). 표시 영역의 크기는 그대로이고, 그 안에서 사진만
 /// 커져 잘려 보인다. 확대한 상태에서는 드래그로 사진을 옮긴다. 파손 부위를 드래그하는 단계([onDragStart]가
-/// 있을 때)만은 드래그가 사각형 그리기이므로 사진이 옮겨지지 않는다.
+/// 있을 때)는 왼쪽 위 [사진]·[파손 부위] 버튼으로 드래그할 대상을 고른다. 처음은 [파손 부위](사각형 그리기)다.
+/// 바닥 모서리 단계([onPointDrag]가 있을 때)는 찍은 점을 눌러 끌면 그 점이 옮겨진다 (D-368).
 /// 확대·이동 중에도 누른 위치는 (화면 좌표 + 이동량) ÷ (배율 × 확대) = 원본 좌표로 바꿔 넘긴다.
 class StillCanvas extends StatefulWidget {
   const StillCanvas({
@@ -58,6 +59,8 @@ class StillCanvas extends StatefulWidget {
     this.onDragUpdate,
     this.onDragEnd,
     this.onEdgeTap,
+    this.onPointDrag,
+    this.onPointDragEnd,
     this.onImageError,
     this.maxHeight = 560,
   });
@@ -71,6 +74,10 @@ class StillCanvas extends StatefulWidget {
   final void Function(Pt p)? onDragUpdate;
   final VoidCallback? onDragEnd;
   final void Function(int edge)? onEdgeTap;
+
+  /// 찍은 바닥 모서리([StillOverlay.corners])의 [index]번 점을 끌어 [p]로 옮겼다. 끝나면 [onPointDragEnd].
+  final void Function(int index, Pt p)? onPointDrag;
+  final VoidCallback? onPointDragEnd;
   final VoidCallback? onImageError;
   final double maxHeight;
 
@@ -83,6 +90,38 @@ const stillZoomLevels = [1.0, 1.5, 2.0, 3.0, 4.0];
 
 class _StillCanvasState extends State<StillCanvas> {
   static const _edgeHitPx = 10.0;
+
+  /// 찍은 점을 잡을 수 있는 거리(화면 px). 점 지름(10)보다 넉넉히 잡는다.
+  static const _pointHitPx = 14.0;
+
+  /// 파손 부위 단계에서 드래그로 사진을 옮길지([사진]) 사각형을 그릴지([파손 부위]).
+  bool _movePhoto = false;
+
+  /// 끌고 있는 바닥 모서리 번호와, 마우스가 올라가 있는 점 번호.
+  int? _dragPoint;
+  int? _hoverPoint;
+
+  @override
+  void didUpdateWidget(StillCanvas old) {
+    super.didUpdateWidget(old);
+    // 파손 부위 단계에 새로 들어오면 늘 [파손 부위]부터
+    if (old.onDragStart == null && widget.onDragStart != null) _movePhoto = false;
+  }
+
+  /// 확대된 사진 위 좌표 [content] 가까이에 있는 찍은 점 번호. 없으면 null.
+  int? _pointAt(Offset content, double scale) {
+    final corners = widget.overlay.corners;
+    int? best;
+    var bestDist = _pointHitPx;
+    for (var i = 0; i < corners.length; i++) {
+      final d = (Offset(corners[i].x * scale, corners[i].y * scale) - content).distance;
+      if (d <= bestDist) {
+        best = i;
+        bestDist = d;
+      }
+    }
+    return best;
+  }
 
   int get _w => widget.natural.width.round();
   int get _h => widget.natural.height.round();
@@ -157,13 +196,20 @@ class _StillCanvasState extends State<StillCanvas> {
         }
         final zoom = _zoom;
         final scale = baseScale * zoom; // 원본 1px이 확대된 화면에서 몇 px인지
-        final dragging = widget.onDragStart != null;
-        final canPan = zoom > 1 && !dragging; // 파손 부위 드래그 단계는 사진을 옮기지 않는다
-        final cursor = dragging
+        final drawStep = widget.onDragStart != null;
+        final dragging = drawStep && !_movePhoto; // 파손 부위 단계에서 [파손 부위]를 골랐다
+        final canPan = zoom > 1 && !dragging;
+        final points = widget.onPointDrag != null; // 바닥 모서리 단계: 찍은 점을 끌어 옮긴다
+        final cursor = _dragPoint != null
+            ? SystemMouseCursors.grabbing
+            : points && _hoverPoint != null
+            ? SystemMouseCursors.grab
+            : dragging
             ? SystemMouseCursors.precise
             : canPan
             ? (_panning ? SystemMouseCursors.grabbing : SystemMouseCursors.grab)
             : SystemMouseCursors.click;
+        final anyPan = points || dragging || canPan;
         return Center(
           child: SizedBox.fromSize(
             size: size,
@@ -175,6 +221,10 @@ class _StillCanvasState extends State<StillCanvas> {
                     onHover: (e) {
                       final c = _content(e.localPosition);
                       widget.onHover?.call(c.dx / scale, c.dy / scale);
+                      if (points) {
+                        final p = _pointAt(c, scale);
+                        if (p != _hoverPoint) setState(() => _hoverPoint = p);
+                      }
                     },
                     child: GestureDetector(
                       behavior: HitTestBehavior.opaque,
@@ -188,21 +238,44 @@ class _StillCanvasState extends State<StillCanvas> {
                         PointerDeviceKind.invertedStylus,
                       },
                       onTapUp: (e) => _tap(_content(e.localPosition), scale),
-                      onPanStart: dragging
-                          ? (e) => widget.onDragStart!(_pt(_content(e.localPosition), scale))
-                          : canPan
-                          ? (_) => setState(() => _panning = true)
-                          : null,
-                      onPanUpdate: dragging
-                          ? (e) => widget.onDragUpdate?.call(_pt(_content(e.localPosition), scale))
-                          : canPan
-                          ? (e) => setState(() => _pan = _clampPan(_pan - e.delta, size, zoom))
-                          : null,
-                      onPanEnd: dragging
-                          ? (_) => widget.onDragEnd?.call()
-                          : canPan
-                          ? (_) => setState(() => _panning = false)
-                          : null,
+                      // 찍은 점 위에서 시작하면 그 점을 옮기고, 아니면 사각형 그리기나 사진 옮기기
+                      onPanStart: !anyPan
+                          ? null
+                          : (e) {
+                              final c = _content(e.localPosition);
+                              final p = points ? _pointAt(c, scale) : null;
+                              if (p != null) {
+                                setState(() => _dragPoint = p);
+                              } else if (dragging) {
+                                widget.onDragStart!(_pt(c, scale));
+                              } else if (canPan) {
+                                setState(() => _panning = true);
+                              }
+                            },
+                      onPanUpdate: !anyPan
+                          ? null
+                          : (e) {
+                              final p = _dragPoint;
+                              if (p != null) {
+                                widget.onPointDrag!(p, _pt(_content(e.localPosition), scale));
+                              } else if (dragging) {
+                                widget.onDragUpdate?.call(_pt(_content(e.localPosition), scale));
+                              } else if (_panning) {
+                                setState(() => _pan = _clampPan(_pan - e.delta, size, zoom));
+                              }
+                            },
+                      onPanEnd: !anyPan
+                          ? null
+                          : (_) {
+                              if (_dragPoint != null) {
+                                setState(() => _dragPoint = null);
+                                widget.onPointDragEnd?.call();
+                              } else if (dragging) {
+                                widget.onDragEnd?.call();
+                              } else if (_panning) {
+                                setState(() => _panning = false);
+                              }
+                            },
                       child: ClipRect(
                         child: Stack(
                           clipBehavior: Clip.hardEdge,
@@ -234,6 +307,15 @@ class _StillCanvasState extends State<StillCanvas> {
                     ),
                   ),
                 ),
+                if (drawStep)
+                  Positioned(
+                    top: 8,
+                    left: 8,
+                    child: _DragTargetButtons(
+                      movePhoto: _movePhoto,
+                      onChanged: (move) => setState(() => _movePhoto = move),
+                    ),
+                  ),
                 Positioned(
                   top: 8,
                   right: 8,
@@ -248,6 +330,56 @@ class _StillCanvasState extends State<StillCanvas> {
           ),
         );
       },
+    );
+  }
+}
+
+/// 파손 부위 단계에서 사진 왼쪽 위에 두는 [사진]·[파손 부위]. 고른 쪽을 드래그한다.
+/// 돋보기 버튼과 같은 반투명 흰 바탕이다.
+class _DragTargetButtons extends StatelessWidget {
+  const _DragTargetButtons({required this.movePhoto, required this.onChanged});
+
+  final bool movePhoto;
+  final ValueChanged<bool> onChanged;
+
+  @override
+  Widget build(BuildContext context) {
+    Widget button(String label, bool move) {
+      final selected = movePhoto == move;
+      return Semantics(
+        button: true,
+        selected: selected,
+        child: InkWell(
+          borderRadius: BorderRadius.circular(8),
+          onTap: () => onChanged(move),
+          child: Container(
+            constraints: const BoxConstraints(minHeight: 40),
+            padding: const EdgeInsets.symmetric(horizontal: 12),
+            alignment: Alignment.center,
+            decoration: BoxDecoration(
+              color: selected ? inkColor : Colors.transparent,
+              borderRadius: BorderRadius.circular(8),
+            ),
+            child: Text(
+              label,
+              style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: selected ? offWhiteColor : inkColor),
+            ),
+          ),
+        ),
+      );
+    }
+
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        color: offWhiteColor.withValues(alpha: 0.92),
+        borderRadius: BorderRadius.circular(10),
+        border: Border.all(color: lineColor),
+        boxShadow: cardShadow,
+      ),
+      child: Padding(
+        padding: const EdgeInsets.all(4),
+        child: Row(mainAxisSize: MainAxisSize.min, children: [button('사진', true), button('파손 부위', false)]),
+      ),
     );
   }
 }

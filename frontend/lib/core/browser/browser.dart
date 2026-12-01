@@ -34,6 +34,20 @@ abstract class Browser {
   /// 개발 중 확인용 콘솔 출력 (07장 2.4 403 처리).
   void log(String message);
 
+  /// 지금 탭을 [url]로 옮긴다. 카카오 인증 화면으로 갈 때 쓴다 (D-356).
+  void goTo(String url);
+
+  /// 알림 권한: 'granted' · 'denied' · 'default'(아직 묻지 않음) · 'unsupported'(푸시를 못 씀) (D-358).
+  String pushPermission();
+
+  /// 푸시를 구독하고 `PushSubscription.toJSON()`을 돌려준다(40번에 그대로 보낸다).
+  /// [ask]면 먼저 알림 허용을 묻는다. 버튼을 누른 직후에만 [ask]를 켠다(크롬이 그냥 물으면 조용히 막는다).
+  /// 허용되지 않았거나 못 쓰면 null.
+  Future<Map<String, dynamic>?> subscribePush(String publicKey, {required bool ask});
+
+  /// 알림을 눌러 푸시 Service Worker가 열어 달라고 보낸 주소(`/#/videos/7` 같은 전체 주소).
+  Stream<String> get pushOpens;
+
   /// 앱 안에 이전 기록이 있으면 브라우저 뒤로 가기를 하고 true. 없으면 false (D-185).
   bool historyBack();
 
@@ -77,6 +91,24 @@ class DemoBrowser implements Browser {
 
   @override
   void log(String message) => _real.log(message);
+
+  @override
+  void goTo(String url) => _real.goTo(url);
+
+  // 데모: 진짜 푸시 서버 없이 허용·구독을 흉내 낸다
+  String _permission = 'default';
+
+  @override
+  String pushPermission() => _permission;
+
+  @override
+  Future<Map<String, dynamic>?> subscribePush(String publicKey, {required bool ask}) async {
+    if (ask && _permission == 'default') _permission = 'granted';
+    return _permission == 'granted' ? {'endpoint': 'demo://push', 'keys': <String, String>{}} : null;
+  }
+
+  @override
+  Stream<String> get pushOpens => const Stream.empty();
 
   @override
   bool historyBack() => _real.historyBack();

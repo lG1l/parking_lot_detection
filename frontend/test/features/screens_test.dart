@@ -1674,6 +1674,90 @@ void main() {
     await unmount(tester);
   });
 
+  testWidgets('파손 부위 단계는 [사진]·[파손 부위]로 드래그 대상을 고르고, 바닥 모서리는 찍은 점을 끌어 옮긴다 (2.6, D-368)', (tester) async {
+    final backend = FakeBackend({
+      'GET /api/videos/7': (_) => json(video('stage1_done')),
+      'GET /api/videos/7/still': (_) => json({
+        'still_frame_id': 305,
+        't_sec': 0.0,
+        'image_url': 'http://x/0.jpg',
+        'detections': [
+          {
+            'det_id': 1,
+            'bbox': [400, 300, 1200, 800],
+            'polygon': [[400, 300], [1200, 300], [1200, 800], [400, 800]],
+          },
+        ],
+      }),
+    }, role: 'victim');
+    await pumpApp(tester, backend, '/videos/7/input');
+
+    final still = tester.getRect(
+      find.descendant(of: find.byType(StillCanvas), matching: find.byType(GestureDetector)).first,
+    );
+    final scale = still.width / 1920;
+    Offset at(double x, double y) => still.topLeft + Offset(x * scale, y * scale);
+    final next = find.widgetWithText(FilledButton, '다음');
+    Future<void> tapNext() async {
+      await tester.tap(next);
+      await tester.pump();
+    }
+
+    expect(find.descendant(of: find.byType(StillCanvas), matching: find.text('사진')), findsNothing); // 차량 고르기 단계에는 버튼이 없다
+    await tester.tapAt(at(800, 500)); // ① 차량
+    await tester.pump();
+    await tapNext();
+    await tester.tap(find.widgetWithText(OutlinedButton, '보임')); // ②
+    await tester.pump();
+    await tapNext();
+
+    // ③ 2배로 확대하고 [사진]을 고르면 드래그가 사진을 옮기고 사각형은 그려지지 않는다
+    for (var i = 0; i < 2; i++) {
+      await tester.tap(find.byTooltip('사진 확대'));
+      await tester.pump();
+    }
+    await tester.tap(find.descendant(of: find.byType(StillCanvas), matching: find.text('사진')));
+    await tester.pump();
+    await tester.dragFrom(still.center, const Offset(80, 40));
+    await tester.pump();
+    expect(find.text('파손 부위를 드래그해 사각형을 그려 주세요.'), findsOneWidget);
+    expect(tester.widget<FilledButton>(next).onPressed, isNull);
+    // [파손 부위]로 돌아오면 드래그가 사각형을 그린다
+    await tester.tap(find.descendant(of: find.byType(StillCanvas), matching: find.text('파손 부위')));
+    await tester.pump();
+    await tester.dragFrom(still.center, const Offset(60, 40));
+    await tester.pump();
+    expect(find.text('빨간 사각형 1개를 그렸습니다.'), findsOneWidget);
+    for (var i = 0; i < 2; i++) {
+      await tester.tap(find.byTooltip('사진 축소'));
+      await tester.pump();
+    }
+    await tapNext();
+
+    // ④ 네 모서리를 찍고, 아래 두 점을 위로 끌어 옮긴다
+    for (final (x, y) in const [(450.0, 600.0), (1150.0, 600.0), (1150.0, 790.0), (450.0, 790.0)]) {
+      await tester.tapAt(at(x, y));
+      await tester.pump();
+    }
+    await tester.dragFrom(at(1150, 790), Offset(0, -90 * scale));
+    await tester.pump();
+    await tester.dragFrom(at(450, 790), Offset(0, -90 * scale));
+    await tester.pump();
+    expect(find.text('4개 중 4개를 찍었습니다.'), findsOneWidget);
+
+    // 점을 꼬이게 끌면 끌기 전 자리로 돌아간다
+    await tester.dragFrom(at(450, 600), Offset(850 * scale, 50 * scale)); // 점 0을 오른쪽 변 너머로
+    await tester.pump();
+    expect(find.text('모서리를 차 둘레를 따라 차례로 찍어주세요.'), findsOneWidget);
+    await tapNext();
+
+    // ⑤ 옮긴 자리(y = 700)의 변 2가 눌린다
+    await tester.tapAt(at(800, 700));
+    await tester.pump();
+    expect(find.text('앞쪽 변을 골랐습니다.'), findsOneWidget);
+    await unmount(tester);
+  });
+
   testWidgets('돋보기 [+]로 사진만 확대되고 크기는 그대로이며, 드래그로 옮긴 뒤에도 누른 곳이 원본 좌표로 맞는다 (2.6, D-293)', (tester) async {
     final backend = FakeBackend({
       'GET /api/videos/7': (_) => json(video('stage1_done')),

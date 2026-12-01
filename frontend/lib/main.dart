@@ -1,9 +1,12 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import 'app/router.dart';
 import 'app/theme.dart';
+import 'core/browser/browser.dart';
 import 'core/constants.dart';
 import 'core/settings.dart';
 
@@ -23,9 +26,21 @@ class App extends ConsumerStatefulWidget {
 
 class _AppState extends ConsumerState<App> {
   late final _router = createRouter(initialLocation: widget.initialLocation);
+  StreamSubscription<String>? _pushOpens;
+
+  @override
+  void initState() {
+    super.initState();
+    // 알림을 누르면 푸시 Service Worker가 열린 탭에 주소를 보낸다. 해시 경로(`/#/videos/7`)로 옮긴다 (D-358)
+    _pushOpens = ref.read(browserProvider).pushOpens.listen((url) {
+      final fragment = Uri.parse(url).fragment;
+      _router.go(fragment.isEmpty ? '/' : fragment);
+    });
+  }
 
   @override
   void dispose() {
+    _pushOpens?.cancel();
     _router.dispose();
     super.dispose();
   }
