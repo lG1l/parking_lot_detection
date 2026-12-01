@@ -32,6 +32,15 @@ STILL_CLASS_NAMES = ("car", "motorcycle", "bus", "truck")
 STILL_CONF = 0.25
 STILL_YOLO_INPUT_SIZE = 640  # Ultralytics 기본값. 입력 JSON을 만든 도구와 같다 (9-2)
 STILL_MERGE_IOU = 0.3  # 마스크 IoU가 이 이상이면 같은 차의 중복 탐지로 보고 합친다
+# 타일 (01장 1.6, D-386). 멀리 있는 작은 차는 프레임 전체를 줄여 넣으면 빠지므로 잘라서도 넣는다
+STILL_TILE_SIZE = (
+    STILL_YOLO_INPUT_SIZE  # 정지 장면 차량 타일 크기. 타일이 줄지 않고 그대로 들어간다
+)
+TILE_MIN_OVERLAP = 0.2  # 타일 최소 겹침 (타일 한 변에 대한 비율)
+TILE_EDGE_MARGIN_PX = 4  # 타일 가장자리 여유. 잘린 박스가 경계에서 1~2px 안쪽에 끝나는 일이 있다
+# 마스크 겹침 비율 기준. 겹친 넓이 / 작은 마스크 넓이가 이 이상이면 한 대로 합친다.
+# 타일에서 차의 일부만 잡힌 조각은 차 전체 마스크와 IoU가 낮아 IoU만으로는 두 대로 남는다
+STILL_MERGE_OVERLAP_RATIO = 0.5
 
 # 확인용 이미지에 그리는 색 (BGR). 얼굴·번호판은 8-나 확인용 영상과 같다
 _VEHICLE_COLOR = (0, 255, 0)  # 차량 다각형 초록
@@ -41,6 +50,7 @@ _FILL_ALPHA = 0.25  # 다각형을 칠하는 진하기. 차가 비쳐 보여야 
 # 탐지 하나 또는 합친 묶음 하나.
 # {"mask": 참·거짓 그림(높이, 폭), "bbox": [x1, y1, x2, y2], "conf": 0.9, "cls": "car"}
 Vehicle = dict
+Rect = tuple[int, int, int, int]  # (x1, y1, x2, y2). x2·y2는 포함하지 않는다
 
 
 class StillError(Exception):
@@ -57,8 +67,61 @@ def read_first_frame(video_path: str) -> np.ndarray:
     return image
 
 
-def detect_vehicles(weights_path: str, image: np.ndarray) -> list[Vehicle]:
-    """프레임 전체를 YOLO11m-seg에 한 번 넣어 차량 네 종류의 마스크·박스·신뢰도·종류를 얻는다."""
+def tile_starts(length: int, tile_size: int) -> list[int]:
+    """한 변에 놓는 타일들의 시작 자리를 구한다 (D-386 나).
+
+    타일 수는 이웃 타일의 겹침이 최소 겹침 이상이 되는 가장 작은 수다. 첫 타일은 0,
+    마지막 타일은 반대쪽 끝에 맞추고 사이는 고르게 나눈다. 변이 타일보다 짧으면 [0]이다.
+    예: 변 1920, 타일 640 → [0, 427, 853, 1280] (겹침 213).
+    """
+    if length <= tile_size:
+        return [0]
+    span = length - tile_size  # 마지막 타일의 시작 자리
+    # 타일이 count개면 간격은 span / (count - 1)이고 겹침은 타일 크기 - 간격이다
+    count = 2
+    while span > (count - 1) * tile_size * (1 - TILE_MIN_OVERLAP):
+        count += 1
+    # round()는 .5를 짝수 쪽으로 보내므로 0.5를 더해 내림으로 반올림한다
+    return [int(span * number / (count - 1) + 0.5) for number in range(count)]
+
+
+def tile_rects(width: int, height: int, tile_size: int) -> list[Rect]:
+    """프레임을 덮는 겹친 타일 사각형들을 위에서 아래로, 왼쪽에서 오른쪽으로 준다."""
+    return [
+        (x, y, min(x + tile_size, width), min(y + tile_size, height))
+        for y in tile_starts(height, tile_size)
+        for x in tile_starts(width, tile_size)
+    ]
+
+
+def is_cut_box(bbox: list[float], tile: Rect, width: int, height: int) -> bool:
+    """타일 안 좌표의 박스가 타일의 안쪽 경계에 닿아 잘린 차인가 (D-386 다).
+
+    안쪽 경계는 프레임 가장자리가 아닌 변이다. 그 너머에 화면이 더 있으므로 닿은 박스는
+    차의 일부다. 온전한 차는 이웃 타일이나 전체 프레임 탐지에 있다.
+    """
+    x1, y1, x2, y2 = tile
+    tile_w, tile_h = x2 - x1, y2 - y1
+    return (
+        (x1 > 0 and bbox[0] <= TILE_EDGE_MARGIN_PX)
+        or (y1 > 0 and bbox[1] <= TILE_EDGE_MARGIN_PX)
+        or (x2 < width and bbox[2] >= tile_w - TILE_EDGE_MARGIN_PX)
+        or (y2 < height and bbox[3] >= tile_h - TILE_EDGE_MARGIN_PX)
+    )
+
+
+def to_frame(vehicle: Vehicle, tile: Rect, width: int, height: int) -> Vehicle:
+    """타일에서 얻은 탐지의 마스크·박스를 프레임 좌표로 옮긴다."""
+    x1, y1 = tile[:2]
+    mask = np.zeros((height, width), dtype=bool)
+    tile_h, tile_w = vehicle["mask"].shape  # 넣은 타일 크기다. 변이 짧으면 타일보다 작다
+    mask[y1 : y1 + tile_h, x1 : x1 + tile_w] = vehicle["mask"]
+    bx1, by1, bx2, by2 = vehicle["bbox"]
+    return {**vehicle, "mask": mask, "bbox": [bx1 + x1, by1 + y1, bx2 + x1, by2 + y1]}
+
+
+def _open_model(weights_path: str):
+    """YOLO11m-seg를 열고 (모델, 차량 네 종류의 클래스 번호, 장치)를 준다."""
     # 파일이 없으면 Ultralytics가 이름을 보고 스스로 내려받으므로 먼저 막는다
     if not os.path.isfile(weights_path):
         raise StillError(f"YOLO 가중치 파일이 없습니다: {weights_path}")
@@ -74,6 +137,11 @@ def detect_vehicles(weights_path: str, image: np.ndarray) -> list[Vehicle]:
         device = "mps"
     else:
         device = "cpu"
+    return model, class_ids, device
+
+
+def _detect(model, class_ids: list[int], device: str, image: np.ndarray) -> list[Vehicle]:
+    """그림 한 장(프레임 전체 또는 타일)을 모델에 한 번 넣는다. 마스크·박스는 그 그림의 좌표다."""
     result = model(
         image,
         conf=STILL_CONF,
@@ -81,7 +149,7 @@ def detect_vehicles(weights_path: str, image: np.ndarray) -> list[Vehicle]:
         classes=class_ids,
         device=device,
         verbose=False,
-        # 켜야 마스크가 넣은 프레임 크기로 나와 프레임과 픽셀 자리가 맞는다
+        # 켜야 마스크가 넣은 그림 크기로 나와 그림과 픽셀 자리가 맞는다
         retina_masks=True,
     )[0]
     if result.masks is None:
@@ -102,23 +170,57 @@ def detect_vehicles(weights_path: str, image: np.ndarray) -> list[Vehicle]:
     ]
 
 
+def detect_vehicles(weights_path: str, image: np.ndarray) -> list[Vehicle]:
+    """프레임 전체 1회 + 겹친 타일로 차량 네 종류의 마스크·박스·신뢰도·종류를 얻는다 (D-386 가).
+
+    전체 프레임은 타일보다 큰 차를, 타일은 멀리 있는 작은 차를 잡는다. 같은 차가 여러 번
+    나오며, 합치는 것은 merge_duplicates가 한다. 모두 프레임 좌표로 돌려준다.
+    """
+    model, class_ids, device = _open_model(weights_path)
+    vehicles = _detect(model, class_ids, device, image)
+    height, width = image.shape[:2]
+    if width <= STILL_TILE_SIZE and height <= STILL_TILE_SIZE:
+        return vehicles  # 타일이 프레임 전체와 같다
+    for tile in tile_rects(width, height, STILL_TILE_SIZE):
+        x1, y1, x2, y2 = tile
+        # 잘라 낸 조각은 메모리가 이어져 있지 않아 새로 이어 붙인 사본을 넣는다
+        piece = np.ascontiguousarray(image[y1:y2, x1:x2])
+        for vehicle in _detect(model, class_ids, device, piece):
+            if not is_cut_box(vehicle["bbox"], tile, width, height):
+                vehicles.append(to_frame(vehicle, tile, width, height))
+    return vehicles
+
+
 def _mask_iou(a: np.ndarray, b: np.ndarray) -> float:
     """두 마스크가 겹친 칸 수 / 합친 칸 수."""
     union = (a | b).sum()
     return float((a & b).sum() / union) if union else 0.0
 
 
-def merge_duplicates(vehicles: list[Vehicle]) -> list[Vehicle]:
-    """같은 차의 중복 탐지를 한 대로 합친다 (06장 6.3 중복 합치기, D-351 9-3).
+def _mask_overlap_ratio(a: np.ndarray, b: np.ndarray) -> float:
+    """두 마스크가 겹친 칸 수 / 둘 중 작은 마스크의 칸 수. 한쪽이 다른 쪽 안에 다 들어가면 1이다."""
+    smaller = min(a.sum(), b.sum())
+    return float((a & b).sum() / smaller) if smaller else 0.0
 
-    신뢰도가 높은 탐지부터 보며, 이미 만든 묶음의 "합친 마스크"와 IoU를 잰다.
-    기준 이상이면 그 묶음에 넣는다. 종류·conf는 신뢰도가 높은 쪽(묶음을 처음 만든 탐지),
-    bbox는 합집합이다. 박스 IoU는 쓰지 않는다. 박스만 겹친 옆 차가 합쳐지기 때문이다.
+
+def _same_vehicle(a: np.ndarray, b: np.ndarray) -> bool:
+    """두 마스크가 같은 차인가: IoU가 기준 이상이거나 겹침 비율이 기준 이상이다 (D-386 다)."""
+    return (
+        _mask_iou(a, b) >= STILL_MERGE_IOU or _mask_overlap_ratio(a, b) >= STILL_MERGE_OVERLAP_RATIO
+    )
+
+
+def merge_duplicates(vehicles: list[Vehicle]) -> list[Vehicle]:
+    """같은 차의 중복 탐지를 한 대로 합친다 (06장 6.3 중복 합치기, D-351 9-3, D-386 다).
+
+    신뢰도가 높은 탐지부터 보며, 이미 만든 묶음의 "합친 마스크"와 잰다. 마스크 IoU나
+    겹침 비율이 기준 이상이면 그 묶음에 넣는다. 종류·conf는 신뢰도가 높은 쪽(묶음을 처음
+    만든 탐지), bbox는 합집합이다. 박스 IoU는 쓰지 않는다. 박스만 겹친 옆 차가 합쳐지기 때문이다.
     """
     groups: list[Vehicle] = []
     for vehicle in sorted(vehicles, key=lambda v: -v["conf"]):
         for group in groups:
-            if _mask_iou(vehicle["mask"], group["mask"]) >= STILL_MERGE_IOU:
+            if _same_vehicle(vehicle["mask"], group["mask"]):
                 group["mask"] |= vehicle["mask"]
                 a, b = group["bbox"], vehicle["bbox"]
                 group["bbox"] = [min(a[0], b[0]), min(a[1], b[1]), max(a[2], b[2]), max(a[3], b[3])]
