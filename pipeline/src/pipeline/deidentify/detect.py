@@ -46,15 +46,24 @@ _WEIGHTS_ONLY_ENV = "TORCH_FORCE_WEIGHTS_ONLY_LOAD"
 
 # 모델이 주는 클래스 번호 → 탐지 파일에 쓰는 이름
 CLASS_NAMES = {0: "face", 1: "plate"}
-# 클래스별 임계값. 이 점수보다 낮은 박스는 버린다.
+# 클래스별 임계값. 이 점수 이상인 박스는 그 프레임에서 바로 가리고, 트랙을 확정하는 점수로도 쓴다.
 # 얼굴은 저자 기본값 0.1에서 0.2로 올렸다. 0.1~0.2의 박스는 거의 유리창·차 지붕 같은 오탐이었다.
 # 번호판은 저자 기본값 0.2다. 0.1로 내려 봤지만 새로 잡힌 것은 후미등·주차 턱 같은 오탐이었고,
 # 실제 번호판이 다시 잡히는 때만 조금 빨라져 0.2로 되돌렸다.
 # 시작값이고, 값은 측정(19번) 뒤 재검토에서 다시 정한다 (D-346 나-6)
 THRESHOLDS = {"face": 0.2, "plate": 0.2}
+# 탐지 파일에 남기는 가장 낮은 점수 (저자 추적기의 잇기 하한과 같은 값).
+# 이 점수와 임계값 사이의 박스는 혼자서는 가리지 않고, 추적(track.py)이 확정된 트랙에 이어 붙일 때만 가린다
+KEEP_FLOORS = {"face": 0.04, "plate": 0.08}
+# 큰 박스(높이가 이 픽셀 이상)는 이 점수 이상이어야 바로 가린다. 저자 추적기가 트랙을 확정할 때 쓰는
+# 규칙(large_px·large_confirm)과 같은 값이다. 크면서 점수가 낮은 박스는 거의 얼굴·번호판이 아니다
+LARGE_BOX_PX = 60
+LARGE_THRESHOLD = 0.3
 
 # 확인용 영상에 그리는 색 (BGR)
 _COLORS = {"face": (0, 0, 255), "plate": (0, 255, 255)}  # 얼굴 빨강, 번호판 노랑
+# 혼자서는 가리지 않는 박스(낮은 점수, 점수가 낮은 큰 박스)의 색. 눈으로 구분해 낮은 점수에 진짜 얼굴·번호판이 있는지 본다
+_LOW_COLORS = {"face": (255, 0, 255), "plate": (255, 255, 0)}  # 얼굴 자홍, 번호판 청록
 _BORDER_COLOR = (255, 255, 255)  # 보여줄 크롭 경계선 (흰색)
 
 Det = dict  # {"cls": "face" | "plate", "bbox": [x1, y1, x2, y2], "conf": 0.412}
@@ -64,9 +73,21 @@ class DetectError(Exception):
     """모델 폴더에 파일이 없거나 후보 번호가 틀렸을 때."""
 
 
-def to_dets(raw: list[dict], crop: Rect) -> list[Det]:
+def is_low(det: Det) -> bool:
+    """혼자서는 가리지 않는 박스인가 (추적이 확정된 트랙에 이어 붙일 때만 가린다).
+
+    점수가 임계값보다 낮거나, 큰 박스인데 큰 박스 점수보다 낮을 때다.
+    """
+    need = THRESHOLDS[det["cls"]]
+    if det["bbox"][3] - det["bbox"][1] >= LARGE_BOX_PX:
+        need = max(need, LARGE_THRESHOLD)
+    return det["conf"] < need
+
+
+def to_dets(raw: list[dict], crop: Rect, keep_low: bool = False) -> list[Det]:
     """모델이 준 박스(분석 크롭 안의 좌표, 실수)를 탐지 파일에 쓰는 박스(원본 픽셀, 정수)로 바꾼다.
 
+    keep_low가 참이면 혼자서는 가리지 않는 박스도 하한(KEEP_FLOORS)까지 남긴다. 거짓이면 버린다.
     왼쪽·위는 내리고 오른쪽·아래는 올린다. 박스가 줄어들면 얼굴 가장자리가 가려지지 않기 때문이다.
     """
     cx1, cy1, cx2, cy2 = crop
@@ -74,7 +95,7 @@ def to_dets(raw: list[dict], crop: Rect) -> list[Det]:
     dets = []
     for item in raw:
         cls = CLASS_NAMES[item["category_id"]]
-        if item["score"] < THRESHOLDS[cls]:
+        if item["score"] < KEEP_FLOORS[cls]:
             continue
         x1, y1, x2, y2 = item["box"]
         # 크롭 밖으로 나간 부분은 잘라 낸다. 탐지에 넣은 화면 밖은 본 적이 없는 곳이다
@@ -91,7 +112,11 @@ def to_dets(raw: list[dict], crop: Rect) -> list[Det]:
                 "conf": round(float(item["score"]), 3),
             }
         )
-    return merge_overlapping(dets)
+    # 합치기는 바로 가리는 박스끼리만 한다. 낮은 점수 박스까지 합치면 오탐 하나가 박스를 크게 키운다
+    merged = merge_overlapping([det for det in dets if not is_low(det)])
+    if not keep_low:
+        return merged
+    return merged + [det for det in dets if is_low(det)]
 
 
 def _overlaps(a: list[int], b: list[int]) -> bool:
@@ -108,22 +133,38 @@ def merge_overlapping(dets: list[Det]) -> list[Det]:
     merged: list[Det] = []
     for det in dets:
         box, conf = list(det["bbox"]), det["conf"]
+        kept_apart: list[Det] = []  # 합치면 혼자서는 가리지 않는 박스가 되어 따로 둔 박스
         # 합쳐서 커진 박스가 다른 박스와 새로 겹칠 수 있다. 겹치는 것이 없을 때까지 되풀이한다
         while True:
             hit = next(
-                (m for m in merged if m["cls"] == det["cls"] and _overlaps(m["bbox"], box)), None
+                (
+                    m
+                    for m in merged
+                    if m["cls"] == det["cls"]
+                    and _overlaps(m["bbox"], box)
+                    and all(m is not kept for kept in kept_apart)
+                ),
+                None,
             )
             if hit is None:
                 break
-            merged.remove(hit)
             other = hit["bbox"]
-            box = [
-                min(box[0], other[0]),
-                min(box[1], other[1]),
-                max(box[2], other[2]),
-                max(box[3], other[3]),
-            ]
-            conf = max(conf, hit["conf"])
+            union = {
+                "cls": det["cls"],
+                "bbox": [
+                    min(box[0], other[0]),
+                    min(box[1], other[1]),
+                    max(box[2], other[2]),
+                    max(box[3], other[3]),
+                ],
+                "conf": max(conf, hit["conf"]),
+            }
+            # 합쳐서 큰 박스가 되면 큰 박스 점수에 못 미쳐 가림이 사라질 수 있다. 그때는 합치지 않는다
+            if is_low(union):
+                kept_apart.append(hit)
+                continue
+            merged.remove(hit)
+            box, conf = union["bbox"], union["conf"]
         merged.append({"cls": det["cls"], "bbox": box, "conf": conf})
     return merged
 
@@ -184,16 +225,19 @@ def load_detector(model_dir: str):
     return detector, device
 
 
-def detect_frame(detector, image: np.ndarray, crop: Rect) -> list[Det]:
-    """원본 프레임 한 장을 분석 크롭으로 잘라 통째로 모델에 넣는다 (나-3)."""
+def detect_frame(detector, image: np.ndarray, crop: Rect, keep_low: bool = False) -> list[Det]:
+    """원본 프레임 한 장을 분석 크롭으로 잘라 통째로 모델에 넣는다 (나-3).
+
+    keep_low를 주지 않으면 바로 가리는 박스만 돌려준다 (추적이 없는 정지 장면).
+    """
     from PIL import Image
 
     x1, y1, x2, y2 = crop
     # OpenCV 프레임은 색 순서가 BGR이다. 저자 코드는 RGB 사진(PIL)을 받는다
     rgb = cv2.cvtColor(image[y1:y2, x1:x2], cv2.COLOR_BGR2RGB)
-    # 모델에게는 가장 낮은 임계값으로 받고, 클래스별로 거르고 겹친 것을 합치는 것은 to_dets가 한다
-    raw = detector.predict(Image.fromarray(rgb), score_threshold=min(THRESHOLDS.values()))
-    return to_dets(raw, crop)
+    # 모델에게는 가장 낮은 점수로 받고, 클래스별로 거르고 겹친 것을 합치는 것은 to_dets가 한다
+    raw = detector.predict(Image.fromarray(rgb), score_threshold=min(KEEP_FLOORS.values()))
+    return to_dets(raw, crop, keep_low)
 
 
 def draw_preview(image: np.ndarray, dets: list[Det], view: Rect, display: Rect, label: str):
@@ -208,7 +252,7 @@ def draw_preview(image: np.ndarray, dets: list[Det], view: Rect, display: Rect, 
     )
     for det in dets:
         x1, y1, x2, y2 = det["bbox"]
-        color = _COLORS[det["cls"]]
+        color = (_LOW_COLORS if is_low(det) else _COLORS)[det["cls"]]
         cv2.rectangle(frame, (x1 - vx, y1 - vy), (x2 - vx, y2 - vy), color, 1)
         cv2.putText(
             frame,
@@ -271,21 +315,23 @@ def run_detect(
     os.makedirs(out_dir, exist_ok=True)
 
     writers: dict[int, H264Writer] = {}  # 지금 쓰고 있는 확인용 영상 (후보 번호 → ffmpeg)
-    # 후보 번호 → [프레임 수, 얼굴 박스 수, 번호판 박스 수, 박스 없는 프레임 수]
-    stats = {n: [0, 0, 0, 0] for n in numbers}
+    # 후보 번호 → [프레임 수, 얼굴 박스 수, 번호판 박스 수, 박스 없는 프레임 수, 낮은 점수 박스 수]
+    # 얼굴·번호판·박스 없는 프레임은 바로 가리는 박스만 센다
+    stats = {n: [0, 0, 0, 0, 0] for n in numbers}
     frame_count, model_seconds = 0, 0.0
     with open(os.path.join(out_dir, "deid_boxes.jsonl"), "w") as boxes_file:
         for frame in iter_clip_frames(video_path, clips):
             # iter_clip_frames는 넘겨준 목록 안의 순서(1부터)를 준다. 원래 후보 번호로 되돌린다
             frame_numbers = [numbers[i - 1] for i in frame.clip_numbers]
             started = time.perf_counter()
-            dets = detect_frame(detector, frame.image, crop)
+            dets = detect_frame(detector, frame.image, crop, keep_low=True)
             model_seconds += time.perf_counter() - started
             frame_count += 1
             boxes_file.write(make_line(frame.time_sec, dets) + "\n")
 
-            faces = sum(det["cls"] == "face" for det in dets)
-            plates = len(dets) - faces
+            low = sum(is_low(det) for det in dets)
+            faces = sum(det["cls"] == "face" and not is_low(det) for det in dets)
+            plates = len(dets) - low - faces
             for number in [n for n in writers if n not in frame_numbers]:
                 writers.pop(number).close()  # 이 프레임이 안 들어가는 후보는 끝났다
             for number in frame_numbers:
@@ -294,22 +340,23 @@ def run_detect(
                     writers[number] = H264Writer(
                         out_path, size, fps, video_path, all_clips[number - 1]
                     )
-                label = f"c{number:02d} {frame.time_sec:.2f}s face {faces} plate {plates}"
+                label = f"c{number:02d} {frame.time_sec:.2f}s face {faces} plate {plates} low {low}"
                 writers[number].write(draw_preview(frame.image, dets, view, display, label))
                 stat = stats[number]
                 stat[0] += 1
                 stat[1] += faces
                 stat[2] += plates
-                stat[3] += not dets
+                stat[3] += not (faces or plates)
+                stat[4] += low
     for writer in writers.values():
         writer.close()
 
     for number in numbers:
         start, end = all_clips[number - 1]
-        frames, faces, plates, empty = stats[number]
+        frames, faces, plates, empty, low = stats[number]
         print(
             f"후보 {number} · {start:g}~{end:g}초 · {frames}장 · 얼굴 박스 {faces} · "
-            f"번호판 박스 {plates} · 박스 없는 프레임 {empty}"
+            f"번호판 박스 {plates} · 박스 없는 프레임 {empty} · 낮은 점수 박스 {low}"
         )
     if frame_count:
         # 참고값이다. 모델에 넣고 받는 시간만 잰 것이고 영상 읽기·쓰기는 들어 있지 않다

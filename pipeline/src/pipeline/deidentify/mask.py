@@ -14,6 +14,7 @@
 """
 
 import json
+import math
 import os
 import sys
 
@@ -32,12 +33,19 @@ from pipeline.deidentify.clips import (
     iter_clip_frames,
     video_fps,
 )
-from pipeline.deidentify.detect import Det, DetectError, parse_numbers
+from pipeline.deidentify.detect import Det, DetectError, is_low, parse_numbers
 from pipeline.vlm.frames import load_clips
 
-# 모자이크 블러 세기 (01장 1.6, D-347 다-2). 시그마 = 박스 짧은 변 × 이 값. 시작값이다.
-# 박스가 9~379픽셀로 크게 달라 세기를 픽셀로 고정하지 않고 박스 크기에 맞춘다
-MASK_BLUR_SIGMA_RATIO = 0.5
+# 모자이크 블러 세기 (01장 1.6, D-347 다-2). 시그마 = 박스 짧은 변 × 이 값.
+# 박스가 9~379픽셀로 크게 달라 세기를 픽셀로 고정하지 않고 박스 크기에 맞춘다.
+# 처음 값 0.5가 너무 강해 2/3로 낮췄다
+MASK_BLUR_SIGMA_RATIO = 1 / 3
+# 사람 전체를 가리는 박스의 세기. 박스가 커서 얼굴·번호판과 같은 비율이면 주변까지 지나치게 뭉개진다.
+# 얼굴·번호판의 처음 세기(0.5)의 1/3로 한다 (지금 얼굴·번호판 세기의 절반)
+PERSON_BLUR_SIGMA_RATIO = 1 / 6
+# 가릴 박스를 사방으로 키우는 비율. 왼쪽·오른쪽은 박스 폭 × 이 값, 위·아래는 박스 높이 × 이 값만큼 넓힌다.
+# 박스가 얼굴·번호판에 딱 맞아 머리카락·번호판 테두리가 박스 밖에 남기 때문이다
+MASK_BOX_EXPAND_RATIO = 0.1
 
 Box = list[int]  # [x1, y1, x2, y2]
 
@@ -54,7 +62,9 @@ def load_boxes(boxes_path: str) -> dict[float, list[Det]]:
     with open(boxes_path) as boxes_file:
         for line in boxes_file:
             row = json.loads(line)
-            table[row["t"]] = row["dets"]
+            # 탐지 파일을 바로 받았을 때 혼자서는 가리지 않는 박스는 뺀다 (추적이 이어 붙일 때만 가린다).
+            # 추적이 쓴 가릴 박스 파일에는 점수가 없고, 모두 가린다
+            table[row["t"]] = [det for det in row["dets"] if "conf" not in det or not is_low(det)]
     return table
 
 
@@ -84,6 +94,13 @@ def to_display_box(bbox: Box, display: Rect) -> Box | None:
     return [x1, y1, x2, y2]
 
 
+def expand_box(bbox: Box) -> Box:
+    """박스를 사방으로 키운다. 픽셀은 올림해 줄어드는 일이 없게 한다. 화면 밖은 to_display_box가 자른다."""
+    dx = math.ceil((bbox[2] - bbox[0]) * MASK_BOX_EXPAND_RATIO)
+    dy = math.ceil((bbox[3] - bbox[1]) * MASK_BOX_EXPAND_RATIO)
+    return [bbox[0] - dx, bbox[1] - dy, bbox[2] + dx, bbox[3] + dy]
+
+
 def blur_sigma(bbox: Box) -> float:
     """박스를 흐릴 세기(시그마)를 구한다. 크롭으로 자르기 전 박스를 넣는다 (다-2).
 
@@ -104,23 +121,26 @@ def blur_box(image: np.ndarray, box: Box, sigma: float) -> None:
     image[y1:y2, x1:x2] = cv2.GaussianBlur(patch, (0, 0), sigma)
 
 
-def mask_frame(cropped: np.ndarray, dets: list[Det], display: Rect) -> tuple[int, int, int]:
-    """보여줄 크롭으로 자른 화면에서 박스를 모두 흐린다.
+def mask_frame(cropped: np.ndarray, dets: list[Det], display: Rect) -> tuple[int, int, int, int]:
+    """보여줄 크롭으로 자른 화면에서 박스를 모두 흐린다. 박스는 사방으로 키워서 흐린다.
 
-    (흐린 얼굴 박스 수, 흐린 번호판 박스 수, 크롭 밖이라 버린 박스 수)를 돌려준다.
+    흐리는 세기는 키우기 전 박스로 잰다 (세기는 박스 확대와 따로 정한다).
+
+    (흐린 얼굴 박스 수, 흐린 번호판 박스 수, 흐린 사람 전체 박스 수, 크롭 밖이라 버린 박스 수)를 돌려준다.
     """
-    faces = plates = dropped = 0
+    counts = {"face": 0, "plate": 0, "person": 0}
+    dropped = 0
     for det in dets:
-        box = to_display_box(det["bbox"], display)
+        box = to_display_box(expand_box(det["bbox"]), display)
         if box is None:
             dropped += 1
             continue
-        blur_box(cropped, box, blur_sigma(det["bbox"]))
-        if det["cls"] == "face":
-            faces += 1
-        else:
-            plates += 1
-    return faces, plates, dropped
+        sigma = blur_sigma(det["bbox"])
+        if det["cls"] == "person":
+            sigma *= PERSON_BLUR_SIGMA_RATIO / MASK_BLUR_SIGMA_RATIO
+        blur_box(cropped, box, sigma)
+        counts[det["cls"]] += 1
+    return counts["face"], counts["plate"], counts["person"], dropped
 
 
 def run_mask(
@@ -149,8 +169,8 @@ def run_mask(
     os.makedirs(out_dir, exist_ok=True)
 
     writers: dict[int, H264Writer] = {}  # 지금 쓰고 있는 클립 (후보 번호 → ffmpeg)
-    # 후보 번호 → [프레임 수, 흐린 얼굴 박스 수, 흐린 번호판 박스 수, 버린 박스 수]
-    stats = {n: [0, 0, 0, 0] for n in numbers}
+    # 후보 번호 → [프레임 수, 흐린 얼굴 박스 수, 흐린 번호판 박스 수, 흐린 사람 전체 박스 수, 버린 박스 수]
+    stats = {n: [0, 0, 0, 0, 0] for n in numbers}
     for frame in iter_clip_frames(video_path, clips):
         # iter_clip_frames는 넘겨준 목록 안의 순서(1부터)를 준다. 원래 후보 번호로 되돌린다
         frame_numbers = [numbers[i - 1] for i in frame.clip_numbers]
@@ -173,10 +193,10 @@ def run_mask(
 
     for number in numbers:
         start, end = all_clips[number - 1]
-        frames, faces, plates, dropped = stats[number]
+        frames, faces, plates, people, dropped = stats[number]
         print(
             f"후보 {number} · {start:g}~{end:g}초 · {frames}장 · 흐린 얼굴 박스 {faces} · "
-            f"흐린 번호판 박스 {plates} · 크롭 밖이라 버린 박스 {dropped}"
+            f"흐린 번호판 박스 {plates} · 흐린 사람 전체 박스 {people} · 크롭 밖이라 버린 박스 {dropped}"
             f" → {os.path.join(out_dir, f'c{number:02d}.mp4')}"
         )
     print(f"후보 {len(numbers)}개, 클립 크기 {size[0]}×{size[1]}, 초당 {fps:.3f}장")

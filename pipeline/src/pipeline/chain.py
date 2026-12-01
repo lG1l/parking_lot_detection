@@ -46,6 +46,7 @@ DIR_CLIPS = "7_clips"
 CANDIDATES_NAME = "candidates.jsonl"
 DEID_BOXES_NAME = "deid_boxes.jsonl"
 MASK_BOXES_NAME = "mask_boxes.jsonl"
+TRACKS_NAME = "tracks.jsonl"
 
 # 여덟 명령의 진입점이 각자 잡던 오류를 모았다. 이 밖의 오류는 버그라 잡지 않는다
 CHAIN_ERRORS = (
@@ -134,7 +135,8 @@ def run_masking_job(
     # 기존 명령은 후보 번호를 "1,2,3" 꼴의 글로 받는다
     numbers_text = ",".join(str(n) for n in numbers)
     run_detect(video_path, input_path, candidates_path, model_dir, deid_dir, numbers_text)
-    run_track(video_path, model_dir, boxes_path, mask_boxes_path)
+    tracks_path = os.path.join(out_dir, DIR_TRACKS, TRACKS_NAME)
+    run_track(video_path, model_dir, boxes_path, mask_boxes_path, tracks_path)
     run_mask(
         video_path,
         input_path,

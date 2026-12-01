@@ -205,7 +205,7 @@ def run_still(video_path: str, weights_path: str, model_dir: str, out_dir: str) 
     boxes = detect_frame(detector, image, whole)
 
     masked = image.copy()  # 확인용 이미지는 가리기 전 화면이어야 해서 복사본을 흐린다
-    faces, plates, _ = mask_frame(masked, boxes, whole)
+    faces, plates, _, _ = mask_frame(masked, boxes, whole)
     check = draw_check(image, detections, [group["cls"] for group in groups], boxes)
 
     os.makedirs(out_dir, exist_ok=True)

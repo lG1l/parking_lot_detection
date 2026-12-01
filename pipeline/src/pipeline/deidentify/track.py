@@ -4,21 +4,34 @@
 저자 코드(tracker/offline_tracker.py)의 track_video를 그대로 불러, 박스를 앞·뒤 두 방향으로
 잇고 짧은 틈은 보간, 끝은 조금 연장한다. 저자 코드는 고치지 않는다.
 
+틈을 메운 뒤에도 얼굴이 가려지지 않는 사람은, 사람 트랙(2_tracks/tracks.jsonl)의 사람 박스 전체를
+그 프레임의 가릴 박스로 더한다. 얼굴이 다시 잡힌 프레임부터는 더하지 않는다.
+
 박스를 더하기만 한다. 탐지 파일에 있던 박스는 하나도 빠지지 않는다.
 출력 형식은 탐지 파일과 같아서 8-다(mask.py)에 탐지 파일 대신 이 파일을 주면 된다.
 오래 안 잡힌 구간은 메우지 못한다 (차 박스를 따라가며 메우는 방법은 써 보고 뺐다, D-350).
 
 실행 (pipeline/ 폴더에서):
-    uv run python -m pipeline.deidentify.track <영상> <모델 폴더> <deid_boxes.jsonl> <출력 파일>
+    uv run python -m pipeline.deidentify.track
+        <영상> <모델 폴더> <deid_boxes.jsonl> <출력 파일> <tracks.jsonl>
 """
 
 import json
 import os
 import sys
+from bisect import bisect_left
 
 from pipeline.candidates.s1_base.preview import video_size
 from pipeline.deidentify.clips import ClipError, video_fps
-from pipeline.deidentify.detect import THRESHOLDS, Det, DetectError
+from pipeline.deidentify.detect import (
+    KEEP_FLOORS,
+    LARGE_BOX_PX,
+    LARGE_THRESHOLD,
+    THRESHOLDS,
+    Det,
+    DetectError,
+    is_low,
+)
 
 # 저자 코드의 클래스 번호 ↔ 탐지 파일의 이름
 _CATEGORY = {"face": 0, "plate": 1}
@@ -26,8 +39,16 @@ _CLS_NAME = {0: "face", 1: "plate"}
 _TRACKER_DIR = "tracker"
 _TRACKER_SCRIPT = "offline_tracker.py"
 
+# 사람 박스는 분석 프레임(초당 10장)에서만 나온다. 클립 프레임의 박스는 앞·뒤 박스를 이어서 구하는데,
+# 앞·뒤가 이 시간보다 멀면 잇지 않는다 (저자 추적기가 얼굴·번호판 틈을 메우는 한도와 같은 값)
+PERSON_MAX_GAP_SEC = 0.5
+# 얼굴 대신 사람 전체를 가리는 박스의 클래스 이름과 "어떻게 얻었나" 값
+PERSON_CLS = "person"
+PERSON_KIND = "fallback"
+
 Box = list[float]  # [x1, y1, x2, y2] 원본 좌표
 Row = tuple[float, list[Det]]  # 탐지 파일의 한 줄 (프레임 시각, 박스 목록)
+PersonTrack = list[tuple[float, Box]]  # 사람 트랙 한 개: 시각 순서의 (시각, 박스)
 
 
 class TrackError(Exception):
@@ -69,6 +90,63 @@ def to_det(cls: str, box: Box, kind: str, size: tuple[int, int]) -> Det | None:
     return {"cls": cls, "bbox": [x1, y1, x2, y2], "kind": kind}
 
 
+def load_person_tracks(tracks_path: str) -> list[PersonTrack]:
+    """트랙 결과 파일(04장 4.8)에서 사람으로 잡힌 줄만 트랙별로 읽는다.
+
+    트랙의 클래스(D-269)가 아니라 줄마다의 클래스로 본다. 차 트랙에 사람 줄이 섞이는 일이 있고
+    (차에서 내린 사람), 그 사람을 빠뜨리는 것보다 한두 장 더 가리는 쪽이 낫다.
+    """
+    if not os.path.isfile(tracks_path):
+        raise TrackError(f"트랙 결과 파일이 없습니다: {tracks_path}")
+    by_id: dict[int, PersonTrack] = {}
+    with open(tracks_path) as tracks_file:
+        for line in tracks_file:
+            row = json.loads(line)
+            if row.get("cls") == PERSON_CLS:
+                by_id.setdefault(row["track_id"], []).append((row["t"], row["bbox"]))
+    return [sorted(points, key=lambda point: point[0]) for points in by_id.values()]
+
+
+def person_boxes_at(tracks: list[PersonTrack], time_sec: float) -> list[Box]:
+    """이 시각에 화면에 있는 사람 박스들. 트랙의 앞·뒤 박스를 시간 비율대로 이어서 구한다.
+
+    트랙의 처음보다 앞이거나 끝보다 뒤면 박스가 없다. 앞·뒤 박스가 너무 멀어도 없다.
+    """
+    boxes = []
+    for track in tracks:
+        times = [t for t, _ in track]
+        if not times[0] <= time_sec <= times[-1]:
+            continue
+        after = bisect_left(times, time_sec)
+        if times[after] == time_sec:
+            boxes.append(list(track[after][1]))
+            continue
+        (t1, box1), (t2, box2) = track[after - 1], track[after]
+        if t2 - t1 > PERSON_MAX_GAP_SEC:
+            continue
+        ratio = (time_sec - t1) / (t2 - t1)
+        boxes.append([a + (b - a) * ratio for a, b in zip(box1, box2, strict=True)])
+    return boxes
+
+
+def faceless_people(people: list[Box], dets: list[Det]) -> list[Box]:
+    """가릴 얼굴 박스가 안에 하나도 없는 사람 박스만 고른다.
+
+    얼굴 박스는 탐지·틈 보간·끝 연장을 가리지 않는다. 얼굴 박스의 가운데가 사람 박스 안에 있으면
+    그 사람의 얼굴은 가려진 것으로 본다. 프레임마다 따로 보므로 얼굴이 다시 잡힌 프레임부터는 빠진다.
+    """
+    centers = [
+        ((det["bbox"][0] + det["bbox"][2]) / 2, (det["bbox"][1] + det["bbox"][3]) / 2)
+        for det in dets
+        if det["cls"] == "face"
+    ]
+    return [
+        box
+        for box in people
+        if not any(box[0] <= x <= box[2] and box[1] <= y <= box[3] for x, y in centers)
+    ]
+
+
 def load_tracker(model_dir: str):
     """저자 추적 코드(offline_tracker 모듈)를 불러온다.
 
@@ -85,15 +163,32 @@ def load_tracker(model_dir: str):
     return offline_tracker
 
 
+def _tracker_score(det: Det) -> float:
+    """추적기에 넘길 점수. 혼자서는 가리지 않는 박스는 임계값 아래로 낮춘다."""
+    if is_low(det):
+        return min(det["conf"], THRESHOLDS[det["cls"]] - 0.001)
+    return det["conf"]
+
+
 def tracker_inputs(run: list[Row], tracker):
     """묶음 한 개를 저자 추적기가 받는 모양으로 바꾼다: (상수 묶음, {프레임 순서: [(종류, 점수, 박스)]}).
 
     임계값은 우리 탐지 임계값(D-346)을 주고, 나머지 상수(틈 0.5초, 연장 0.25초 등)는 저자 기본값이다.
+    임계값보다 낮은 박스는 탐지 파일에 남긴 하한까지 확정된 트랙에 이어 붙이는 데만 쓰인다.
+    저자 추적기는 임계값 이상이면 크기와 상관없이 그 프레임에서 바로 가린다. 점수가 낮은 큰 박스는
+    점수를 임계값 바로 아래로 낮춰 넘겨 바로 가리지 않게 한다 (트랙에 이어 붙는 것은 그대로다).
     """
     thresholds = {_CATEGORY[name]: value for name, value in THRESHOLDS.items()}
-    params = tracker.TrackerParams(thresholds=thresholds, confirm=dict(thresholds))
+    floors = {_CATEGORY[name]: value for name, value in KEEP_FLOORS.items()}
+    params = tracker.TrackerParams(
+        thresholds=thresholds,
+        confirm=dict(thresholds),
+        floors=floors,
+        large_px=LARGE_BOX_PX,
+        large_confirm=LARGE_THRESHOLD,
+    )
     detections = {
-        i: [(_CATEGORY[det["cls"]], det["conf"], det["bbox"]) for det in dets]
+        i: [(_CATEGORY[det["cls"]], _tracker_score(det), det["bbox"]) for det in dets]
         for i, (_, dets) in enumerate(run)
     }
     return params, detections
@@ -115,39 +210,54 @@ def track_run(run: list[Row], size: tuple[int, int], fps: float, tracker) -> lis
     ]
 
 
-def run_track(video_path: str, model_dir: str, boxes_path: str, out_path: str) -> None:
-    """탐지 파일의 모든 프레임에 대해 가릴 박스 파일을 쓴다."""
+def run_track(
+    video_path: str, model_dir: str, boxes_path: str, out_path: str, tracks_path: str
+) -> None:
+    """탐지 파일의 모든 프레임에 대해 가릴 박스 파일을 쓴다.
+
+    틈을 메운 뒤에도 얼굴 박스가 없는 사람은 그 프레임에서 사람 박스 전체를 가릴 박스로 더한다.
+    """
     size = video_size(video_path)
     fps = video_fps(video_path)
     rows = load_rows(boxes_path)
+    people = load_person_tracks(tracks_path)
     tracker = load_tracker(model_dir)
 
-    counts = {"detected": 0, "interpolated": 0, "extrapolated": 0}
+    counts = {"detected": 0, "interpolated": 0, "extrapolated": 0, PERSON_KIND: 0}
+    person_frames = 0  # 사람 전체를 가린 박스가 하나라도 있는 프레임 수
     os.makedirs(os.path.dirname(out_path) or ".", exist_ok=True)
     with open(out_path, "w") as out_file:
         for run in split_runs(rows, fps):
             tracked = track_run(run, size, fps, tracker)
             for (t, _), frame in zip(run, tracked, strict=True):
                 dets = [det for cls, box, kind in frame if (det := to_det(cls, box, kind, size))]
+                whole = [
+                    det
+                    for box in faceless_people(person_boxes_at(people, t), dets)
+                    if (det := to_det(PERSON_CLS, box, PERSON_KIND, size))
+                ]
+                person_frames += bool(whole)
+                dets += whole
                 for det in dets:
                     counts[det["kind"]] += 1
                 out_file.write(json.dumps({"t": t, "dets": dets}) + "\n")
             print(f"{run[0][0]:g}~{run[-1][0]:g}초 · {len(run)}장")
     print(
         f"그 프레임에서 탐지 {counts['detected']} · 틈 보간 {counts['interpolated']} · "
-        f"끝 연장 {counts['extrapolated']} → {out_path}"
+        f"끝 연장 {counts['extrapolated']} · 사람 전체 {counts[PERSON_KIND]}"
+        f"(프레임 {person_frames}장, 사람 트랙 {len(people)}개) → {out_path}"
     )
 
 
 if __name__ == "__main__":
-    if len(sys.argv) != 5:
+    if len(sys.argv) != 6:
         print(
             "사용법: python -m pipeline.deidentify.track"
-            " <영상> <모델 폴더> <deid_boxes.jsonl> <출력 파일>"
+            " <영상> <모델 폴더> <deid_boxes.jsonl> <출력 파일> <tracks.jsonl>"
         )
         sys.exit(2)
     try:
-        run_track(*sys.argv[1:5])
+        run_track(*sys.argv[1:6])
     except (ClipError, DetectError, TrackError, FileNotFoundError) as e:
         print(f"오류: {e}")
         sys.exit(1)

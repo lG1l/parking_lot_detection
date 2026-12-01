@@ -1,8 +1,18 @@
 """8-다 가리기 (D-347). 영상·모델 없이 돈다."""
 
 import numpy as np
+import pytest
 
-from pipeline.deidentify.mask import blur_box, blur_sigma, boxes_at, load_boxes, to_display_box
+from pipeline.deidentify import mask
+from pipeline.deidentify.mask import (
+    blur_box,
+    blur_sigma,
+    boxes_at,
+    expand_box,
+    load_boxes,
+    mask_frame,
+    to_display_box,
+)
 
 # 보여줄 크롭 (1차_보임_1변, 짝수로 맞춘 값). 크기 924×520
 DISPLAY = (655, 336, 1579, 856)
@@ -21,11 +31,11 @@ def test_box_is_cut_to_display_or_dropped():
     assert to_display_box([600, 400, 655, 430], DISPLAY) is None
 
 
-def test_sigma_is_half_of_short_side_before_cut():
-    assert blur_sigma([100, 100, 162, 120]) == 10.0  # 62×20
-    assert blur_sigma([100, 100, 109, 110]) == 4.5  # 9×10
-    # 걸친 박스도 자르기 전 높이 20으로 잰다
-    assert blur_sigma([640, 330, 670, 350]) == 10.0
+def test_sigma_is_a_third_of_short_side_before_cut():
+    assert blur_sigma([100, 100, 160, 130]) == pytest.approx(10.0)  # 60×30
+    assert blur_sigma([100, 100, 109, 110]) == pytest.approx(3.0)  # 9×10
+    # 걸친 박스도 자르기 전 높이 30으로 잰다
+    assert blur_sigma([640, 330, 670, 360]) == pytest.approx(10.0)
 
 
 def test_blur_changes_only_inside_box():
@@ -54,3 +64,42 @@ def test_boxes_are_found_by_rounded_time(tmp_path):
 
     assert boxes_at(table, 104.40834) == [det]
     assert boxes_at(table, 104.44181) == []
+
+
+def test_box_grows_ten_percent_on_each_side():
+    assert expand_box([100, 100, 140, 150]) == [96, 95, 144, 155]  # 40×50
+    assert expand_box([100, 100, 109, 110]) == [99, 99, 110, 111]  # 9×10, 올림해 1픽셀씩
+
+
+def test_mask_frame_blurs_expanded_box_and_cuts_at_screen_edge():
+    rng = np.random.default_rng(0)
+    image = rng.integers(0, 256, (60, 80, 3), dtype=np.uint8)
+    before = image.copy()
+    # 20×20 박스가 2픽셀씩 커진다. 왼쪽·위는 화면 끝(0)에서 잘린다
+    counts = mask_frame(image, [{"cls": "face", "bbox": [1, 1, 21, 21]}], (0, 0, 80, 60))
+    assert counts == (1, 0, 0, 0)
+    changed = np.argwhere((image != before).any(axis=2))
+    assert changed.min(axis=0).tolist() == [0, 0]
+    assert changed.max(axis=0).tolist() == [22, 22]
+
+
+def test_mask_frame_counts_whole_person_boxes_apart():
+    image = np.zeros((60, 80, 3), dtype=np.uint8)
+    dets = [
+        {"cls": "plate", "bbox": [5, 5, 15, 15]},
+        {"cls": "person", "bbox": [30, 10, 50, 50], "kind": "fallback"},
+    ]
+
+    assert mask_frame(image, dets, (0, 0, 80, 60)) == (0, 1, 1, 0)
+
+
+def test_whole_person_box_is_blurred_at_half_of_face_strength(monkeypatch):
+    sigmas = []
+    monkeypatch.setattr(mask, "blur_box", lambda image, box, sigma: sigmas.append(sigma))
+    image = np.zeros((200, 200, 3), dtype=np.uint8)
+    box = [20, 20, 80, 180]  # 짧은 변 60
+    dets = [{"cls": "face", "bbox": box}, {"cls": "person", "bbox": box, "kind": "fallback"}]
+
+    mask_frame(image, dets, (0, 0, 200, 200))
+
+    assert sigmas == [pytest.approx(20), pytest.approx(10)]
