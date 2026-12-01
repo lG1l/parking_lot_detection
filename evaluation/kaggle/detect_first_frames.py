@@ -1,7 +1,7 @@
 """사고 영상(local_storage/evaluation/accident/)마다 첫 프레임의 차량 탐지 목록을 만들어
-evaluation/kaggle_detections/에 쓴다. 비사고 영상(non_accident/)은 탐지하지 않는다.
+evaluation/kaggle/kaggle_detections/에 쓴다. 비사고 영상(non_accident/)은 탐지하지 않는다.
 
-입력 도구(evaluation/input_tool)가 차량을 고를 때 읽는 파일이다.
+입력 도구(evaluation/kaggle/input_tool)가 차량을 고를 때 읽는 파일이다.
 탐지는 9단계 정지 장면(pipeline.still, D-351)과 같은 함수로 하므로 서비스의 탐지 목록과 같다.
 
 파일 이름 규칙
@@ -11,7 +11,7 @@ evaluation/kaggle_detections/에 쓴다. 비사고 영상(non_accident/)은 탐�
     이미 탐지 목록이 있는 영상은 건너뛴다. 다시 만들려면 그 json을 지우고 돌린다.
 
 실행 (pipeline/ 폴더에서):
-    uv run python ../evaluation/detect_first_frames.py <YOLO 가중치>
+    uv run python ../evaluation/kaggle/detect_first_frames.py <YOLO 가중치>
 """
 
 import json
@@ -28,9 +28,9 @@ from pipeline.still import (
     sort_left_to_right,
 )
 
-ROOT = Path(__file__).resolve().parent.parent
+ROOT = Path(__file__).resolve().parents[2]
 VIDEO_DIR = ROOT / "local_storage" / "evaluation" / "accident"
-OUT_DIR = ROOT / "evaluation" / "kaggle_detections"
+OUT_DIR = Path(__file__).resolve().parent / "kaggle_detections"
 
 
 def find_videos(video_dir: Path) -> dict[str, Path]:
@@ -80,7 +80,7 @@ def main(weights_path: str) -> None:
 
 if __name__ == "__main__":
     if len(sys.argv) != 2:
-        print("사용법: python ../evaluation/detect_first_frames.py <YOLO 가중치>")
+        print("사용법: python ../evaluation/kaggle/detect_first_frames.py <YOLO 가중치>")
         sys.exit(2)
     try:
         main(sys.argv[1])

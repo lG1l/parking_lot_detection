@@ -83,6 +83,8 @@ parking_lot_detection/
 ├── pipeline/            분석 파이프라인 Python 패키지                    (팀장)
 │                        객체탐지·추적, 룰, VLM 점수, 비식별화, 원본 시간 계산
 ├── evaluation/          KPI 평가 스크립트 (pipeline 패키지를 가져다 씀)   (팀장)
+│   ├── kaggle/          후보 검출·VLM 정렬 KPI (Kaggle RC카 공용 입력)
+│   └── deidentify/      비식별화 KPI (ChokePoint·AGH, D-368)
 ├── infra/               Terraform 코드                                 (팀원 2)
 ├── .github/workflows/   CI/CD 워크플로                                  (팀원 2)
 ├── fixtures/            공유 테스트 자료(합성·샘플 영상·이미지·JSON)      (D-122)
