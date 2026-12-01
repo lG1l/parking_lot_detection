@@ -1,6 +1,7 @@
-"""후보 구간을 만드는 계산 (06장 6.5 "후보 구간의 규칙", D-245, D-333).
+"""후보 구간을 만드는 계산 (06장 6.5 "후보 구간의 규칙", D-245, D-333, D-388).
 
 트랙 줄의 moved_px(움직인 픽셀 수)로 그 프레임이 움직인 프레임인지 정한다.
+사람 트랙은 움직임이 없어도 내 차 가까이에 머문 프레임을 후보 구간에 넣는다.
 계산만 한다. 파일을 읽고 쓰는 일은 명령 쪽이 한다.
 """
 
@@ -51,16 +52,40 @@ class Clip:
     motion_ranges: list[Range]
 
 
-def moving_times(lines: list[dict], crop_area: int) -> list[float]:
-    """트랙의 움직인 프레임 시각 목록. lines는 시각 순이다."""
-    return [line["t"] for line in lines if is_moving_line(line, crop_area)]
+# 프레임 하나의 (바닥점이 가려졌는지, 손이 닿는 구역 안인지, bbox가 ROI와 겹치는지)
+StayFlags = tuple[bool, bool, bool]
+
+
+def is_staying_person(is_person: bool, hidden: bool, in_zone: bool, on_roi: bool) -> bool:
+    """움직임이 없어도 후보 구간인 사람 프레임인지 (06장 "움직임이 없어도 후보 구간인 사람 프레임", D-388).
+
+    문콕처럼 사람이 내 차 옆에 서서 문만 열면 움직인 프레임이 없어 접촉 순간이 후보 구간에서 빠진다.
+    바닥점이 보이면 구역 안인지로(A), 가려졌으면 거리를 잴 수 없어 bbox가 ROI와 겹치는지로(B) 본다.
+    """
+    if not is_person:
+        return False
+    return on_roi if hidden else in_zone
+
+
+def range_times(
+    lines: list[dict], crop_area: int, is_person: bool, flags: list[StayFlags]
+) -> list[float]:
+    """트랙에서 후보 구간에 드는 프레임의 시각 목록. lines는 시각 순이고 flags는 lines와 같은 순서다.
+
+    움직인 프레임은 누구든 들고, 사람 트랙은 머문 프레임도 든다 (D-388).
+    """
+    return [
+        line["t"]
+        for line, flag in zip(lines, flags)
+        if is_moving_line(line, crop_area) or is_staying_person(is_person, *flag)
+    ]
 
 
 def track_ranges(times: list[float]) -> list[Range]:
-    """한 트랙의 움직인 프레임 시각을 후보 구간으로 잇는다 (D-333 나-4). times는 시각 순이다.
+    """한 트랙의 후보 구간 프레임 시각을 후보 구간으로 잇는다 (D-333 나-4). times는 시각 순이다.
 
     끊김 간격 이하로 끊긴 프레임은 같은 구간이고, 끊긴 시간도 구간에 든다.
-    움직인 프레임이 하나뿐이면 길이가 0인 구간이다.
+    프레임이 하나뿐이면 길이가 0인 구간이다.
     """
     ranges: list[Range] = []
     for t in times:

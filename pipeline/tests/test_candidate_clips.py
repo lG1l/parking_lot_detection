@@ -1,9 +1,12 @@
 import pytest
 
 from pipeline.candidates.s5_clips.candidate_clips import (
+    MOTION_AREA_RATIO,
+    is_staying_person,
     join_overlapping,
     make_clips,
     merge_near,
+    range_times,
     split_clips,
     track_ranges,
     trim_clip,
@@ -19,6 +22,36 @@ def _approx(ranges):
 
 def test_끊김_간격_이하는_잇고_넘으면_끊는다():
     assert track_ranges([1.0, 1.1, 1.2, 2.1, 5.0]) == [(1.0, 2.1), (5.0, 5.0)]
+
+
+@pytest.mark.parametrize(
+    ("is_person", "hidden", "in_zone", "on_roi", "expected"),
+    [
+        (True, False, True, False, True),  # A: 바닥점이 보이고 구역 안. ROI와는 상관없다
+        (True, True, False, True, True),  # B: 가려졌고 bbox가 ROI와 겹친다. 구역과는 상관없다
+        (True, False, False, True, False),  # 보이는데 구역 밖이면 ROI와 겹쳐도 안 든다
+        (True, True, True, False, False),  # 가려졌는데 ROI와 안 겹친다
+        (False, True, True, True, False),  # 차·클래스 없는 트랙에는 쓰지 않는다
+    ],
+)
+def test_머문_사람_프레임_판정(is_person, hidden, in_zone, on_roi, expected):
+    # 06장 6.5 "움직임이 없어도 후보 구간인 사람 프레임"의 표 (D-388)
+    assert is_staying_person(is_person, hidden, in_zone, on_roi) is expected
+
+
+def test_사람_트랙은_움직인_시각과_머문_시각이_한_구간으로_이어진다():
+    crop_area = 100_000
+    moved = crop_area * MOTION_AREA_RATIO  # 움직인 프레임이 되는 가장 작은 값
+    # 10.0·10.1초에만 움직이고 10.2~12.0초는 구역 안에 가만히 있다
+    lines = [{"t": 10.0, "moved_px": moved}, {"t": 10.1, "moved_px": moved}]
+    lines += [{"t": round(10.2 + 0.1 * i, 1), "moved_px": 0} for i in range(19)]
+    flags = [(False, False, False)] * 2 + [(False, True, False)] * 19
+
+    person = track_ranges(range_times(lines, crop_area, True, flags))
+    car = track_ranges(range_times(lines, crop_area, False, flags))
+
+    assert person == [(10.0, 12.0)]
+    assert car == [(10.0, 10.1)]  # 사람이 아니면 지금처럼 움직인 프레임만 든다
 
 
 @pytest.mark.parametrize(

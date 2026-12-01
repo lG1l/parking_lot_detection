@@ -27,14 +27,19 @@ from pipeline.candidates.s4_filter.track_filter import (
     _load_regions,
     _region_at,
     _write_jsonl,
+    floor_point_visible,
     group_tracks,
+    reduced_box,
+    touches_roi,
     track_class,
+    track_frames,
 )
 from pipeline.candidates.s5_clips.candidate_clips import (
     Clip,
     Range,
+    StayFlags,
     make_clips,
-    moving_times,
+    range_times,
     track_ranges,
 )
 from pipeline.candidates.s5_clips.candidate_preview import MomentMark, clock, make_candidate_preview
@@ -51,6 +56,9 @@ CANDIDATES_FILE = "candidates.jsonl"
 REPORT_FILE = "candidate_report.jsonl"
 
 DIST_DIGITS = 2  # 확인용 기록의 거리 자릿수
+
+# 움직임이 없어도 후보 구간이 되는 클래스. 동물은 넣지 않는다 (D-388)
+STAY_CLASS = "person"
 
 
 @dataclass(frozen=True)
@@ -75,6 +83,40 @@ class TrackReport:
 
 def _in_ranges(t: float, ranges: list[Range]) -> bool:
     return any(start <= t <= end for start, end in ranges)
+
+
+def stay_flags(
+    lines: list[dict], cls: str | None, by_time: dict[float, list[dict]], scene: Scene
+) -> list[StayFlags]:
+    """트랙의 줄마다 (바닥점이 가려졌는지, 손이 닿는 구역 안인지, bbox가 ROI와 겹치는지)를 구한다 (D-388).
+
+    계산은 트랙 빼기(5-나)가 쓰는 것을 그대로 쓴다. 판정이 서로 어긋나지 않게 하려는 것이다.
+    """
+    crop = scene.roi.crop
+    flags = []
+    for line, frame in zip(lines, track_frames(lines, cls, by_time, scene)):
+        others = [
+            reduced_box(other["bbox"], crop)
+            for other in by_time[line["t"]]
+            if other["track_id"] != line["track_id"]
+        ]
+        # Frame.visible은 "바닥 지도 밖"도 안 보인 것으로 친다. 그것은 가림이 아니라서 가림은 따로 본다
+        hidden = not floor_point_visible(
+            reduced_box(line["bbox"], crop), others, _region_at(scene, line["t"]), crop.reduced_size
+        )
+        # 바닥 지도를 믿지 않는 입력은 구역을 계산하지 못한다. 가려진 프레임의 ROI 겹침만 남는다
+        in_zone = scene.trusted and frame.visible and frame.in_zone
+        flags.append((hidden, in_zone, touches_roi([line], scene.roi)))
+    return flags
+
+
+def track_range_times(
+    lines: list[dict], crop_area: int, by_time: dict[float, list[dict]], scene: Scene
+) -> list[float]:
+    """트랙 하나에서 후보 구간에 드는 프레임의 시각 목록."""
+    cls = track_class([line.get("cls") for line in lines])
+    flags = stay_flags(lines, cls, by_time, scene)
+    return range_times(lines, crop_area, cls == STAY_CLASS, flags)
 
 
 def measure_track(
@@ -189,7 +231,8 @@ def run_candidate_list(
     width, height = roi.crop.reduced_size
     crop_area = width * height  # moved_px는 줄인 분석 프레임의 픽셀 수다
     ranges_by_track = {
-        i: track_ranges(moving_times(lines, crop_area)) for i, lines in tracks.items()
+        i: track_ranges(track_range_times(lines, crop_area, by_time, scene))
+        for i, lines in tracks.items()
     }
     ranges_by_track = {i: ranges for i, ranges in ranges_by_track.items() if ranges}
     clips = make_clips(ranges_by_track, duration)
