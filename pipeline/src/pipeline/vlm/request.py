@@ -23,9 +23,6 @@ SCORE_MAX = 100
 # VLM temperature (01장 1.6)
 TEMPERATURE = 0
 
-# 최대 출력 토큰. 근거가 1~2문장이라 넉넉한 시작값이다 (D-343 나-8)
-MAX_OUTPUT_TOKENS = 1024
-
 # 점수 제출 도구의 이름
 TOOL_NAME = "submit_score"
 
@@ -165,7 +162,6 @@ def build_request(
     return {
         "model": MODEL,
         "temperature": TEMPERATURE,
-        "max_tokens": MAX_OUTPUT_TOKENS,
         "messages": [
             {"role": "system", "content": SYSTEM_PROMPT},
             {"role": "user", "content": content},

@@ -538,7 +538,7 @@ CloudShell은 AWS 콘솔 안에서 여는 리눅스 터미널이다. 로그인�
 | 모델 이름 | `model`에 별칭을 넣는다. 가이드 목록: `bedrock-gpt-6-luna`, `bedrock-haiku`(Claude Haiku 5.5), `bedrock-gpt-oss-20b`, `bedrock-gpt-5.6-luna`, `bedrock-gpt-6.1-sol`, `bedrock-claude-sonnet-5`, `bedrock-gpt-5.6-terra`, `bedrock-gpt-5.4`, `bedrock-gpt-oss-120b`, `bedrock-claude-opus-5`, `bedrock-claude-opus-4-8`, `bedrock-gpt-5.6-sol`, `bedrock-gpt-5.5`. 내 키로 쓸 수 있는 모델은 "내 사용량" 화면에 키로 로그인해 확인한다 |
 | 한도 | 1인 한도(달러)와 교육 전체 총 한도가 있다. 먼저 닿는 쪽에서 호출이 막힌다. 남은 한도는 "내 사용량" 화면에서 본다 |
 | 오류 | 401: 키가 틀렸거나 회수됨 / 400 `Invalid model name`: 이름 오타이거나 열리지 않은 모델 / 422 `budget_exceeded`: 한도 소진 / 429: 너무 빨리 보냄(몇 초 쉬고 다시 보냄) / 500·502·504: 일시 오류(잠시 뒤 다시 시도) |
-| 추론 모델 | GPT-5.x·GPT-6 계열·gpt-oss는 답하기 전에 생각하는 데도 토큰을 쓴다. `max_tokens`를 512 이상으로 준다. GPT 계열은 첫 호출이 1분 넘게 걸릴 수 있다 |
+| 추론 모델 | GPT-5.x·GPT-6 계열·gpt-oss는 답하기 전에 생각하는 데도 토큰을 쓴다. `max_tokens`를 512 이상으로 준다(우리 VLM 호출은 `max_tokens`를 보내지 않는다, D-375). GPT 계열은 첫 호출이 1분 넘게 걸릴 수 있다 |
 | 기록 | 호출 기록(시각·모델·토큰 수)이 남고 요청·응답 내용도 기록될 수 있다. 개인정보를 넣지 말라고 안내한다 |
 | 요금 (가이드 표기) | 입력·출력 100만 토큰당 `bedrock-haiku` $0.11·$0.55(미국 추론 프로파일 기준), GPT-6 Luna $0.11·$0.55, GPT-6.1 Sol $2.20·$11.00. 나머지 모델의 단가는 가이드에 없다 |
 
