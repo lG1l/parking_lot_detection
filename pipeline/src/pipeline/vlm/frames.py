@@ -31,12 +31,8 @@ DENSE_STEP = 3  # 유력 시점 앞뒤: 분석 프레임 3장마다 1장 (1초�
 RANGE_STEP_SEC = 1.0  # 그 밖의 후보 구간: 1초에 1장
 GENERAL_STEP = 20  # 일반 구간: 분석 프레임 20장마다 1장 (2초에 1장)
 
-# 요청에 넣는 사진과 확인용 저장의 JPEG 품질 (D-376). 사진의 긴 변이 LARGE_LONG_SIDE를 넘으면 낮은 품질을 쓴다.
-# 그보다 큰 사진은 가까이 찍혀 사람·차량이 크게 나오므로 품질을 낮춰도 된다고 보고 1920의 1/3로 잡았다.
-# 픽셀 수는 바꾸지 않는다 (줄이지 않는다, D-342 가-4)
+# 요청에 넣는 사진과 확인용 저장의 JPEG 품질 (D-380). 픽셀 수는 바꾸지 않는다 (줄이지 않는다, D-342 가-4)
 JPEG_QUALITY = 95
-JPEG_QUALITY_LARGE = 85
-LARGE_LONG_SIDE = 640
 
 # 안내 프레임의 테두리 (BGR, D-342 가-5)
 MAGENTA = (255, 0, 255)  # 파손 위치 사각형
@@ -131,11 +127,6 @@ def to_crop_bbox(bbox: Bbox, crop_rect: Rect) -> Bbox:
     return (x1, y1, x2, y2)
 
 
-def jpeg_quality(image: np.ndarray) -> int:
-    """사진 한 장의 JPEG 품질. 긴 변이 LARGE_LONG_SIDE를 넘으면 낮은 품질이다 (D-376)."""
-    return JPEG_QUALITY_LARGE if max(image.shape[:2]) > LARGE_LONG_SIDE else JPEG_QUALITY
-
-
 def make_guide(image: np.ndarray, data: AnalysisInput, crop_rect: Rect) -> np.ndarray:
     """크롭한 프레임을 복사해 파손 위치 사각형과 바닥 네 모서리를 그린 안내 프레임을 만든다.
 
@@ -217,7 +208,7 @@ def save_candidate(out_dir: str, candidate: CandidateFrames) -> str:
     folder = os.path.join(out_dir, f"c{candidate.number:02d}")
     os.makedirs(folder, exist_ok=True)
     # 안내 프레임과 판정 프레임은 같은 크롭이라 크기가 같다. 요청에 넣는 것과 같은 품질로 저장한다
-    quality = [cv2.IMWRITE_JPEG_QUALITY, jpeg_quality(candidate.guide)]
+    quality = [cv2.IMWRITE_JPEG_QUALITY, JPEG_QUALITY]
     cv2.imwrite(os.path.join(folder, "guide.jpg"), candidate.guide, quality)
     for frame in candidate.frames:
         # 이름순 = 시간순이 되게 순번을 두 자리로 쓴다

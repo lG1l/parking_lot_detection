@@ -11,7 +11,7 @@ import cv2
 import numpy as np
 
 from pipeline.candidates.s1_base.inputs import AnalysisInput
-from pipeline.vlm.frames import CandidateFrames, Rect, jpeg_quality, to_crop_bbox, to_crop_point
+from pipeline.vlm.frames import JPEG_QUALITY, CandidateFrames, Rect, to_crop_bbox, to_crop_point
 
 # 우선 쓰는 모델. 시연 영상의 후보 전체로 bedrock-gpt-6.1-sol과 견준 뒤 확정한다 (D-374)
 MODEL = "bedrock-gpt-6-luna"
@@ -136,9 +136,8 @@ def image_part(image: np.ndarray) -> dict:
     """BGR 이미지를 메모리에서 JPEG로 압축해 base64 글자로 요청에 넣을 조각을 만든다.
 
     cv2.imencode는 파일을 쓰지 않고 압축한 바이트를 돌려준다. 줄이지 않는다 (D-342 가-4).
-    품질은 사진의 긴 변에 따라 고른다 (D-376).
     """
-    ok, encoded = cv2.imencode(".jpg", image, [cv2.IMWRITE_JPEG_QUALITY, jpeg_quality(image)])
+    ok, encoded = cv2.imencode(".jpg", image, [cv2.IMWRITE_JPEG_QUALITY, JPEG_QUALITY])
     if not ok:
         raise ValueError("프레임을 JPEG로 압축하지 못했다")
     b64 = base64.b64encode(encoded.tobytes()).decode("ascii")

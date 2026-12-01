@@ -1,10 +1,6 @@
-import numpy as np
 import pytest
 
 from pipeline.vlm.frames import (
-    JPEG_QUALITY,
-    JPEG_QUALITY_LARGE,
-    jpeg_quality,
     pick_frames,
     to_crop_bbox,
     to_crop_point,
@@ -81,13 +77,3 @@ def test_원본_좌표를_크롭_안_좌표로_바꾼다():
     crop_rect = (470, 232, 1765, 960)
     assert to_crop_bbox((864, 592, 1027, 659), crop_rect) == (394, 360, 557, 427)
     assert to_crop_point((732, 723), crop_rect) == (262, 491)
-
-
-def test_긴_변이_640을_넘는_사진만_낮은_품질로_압축한다():
-    def image(width, height):
-        return np.zeros((height, width, 3), dtype=np.uint8)
-
-    assert jpeg_quality(image(641, 360)) == JPEG_QUALITY_LARGE
-    assert jpeg_quality(image(360, 641)) == JPEG_QUALITY_LARGE  # 세로가 긴 사진도 긴 변으로 본다
-    assert jpeg_quality(image(640, 360)) == JPEG_QUALITY  # 640은 넘지 않은 것이다
-    assert jpeg_quality(image(320, 180)) == JPEG_QUALITY
