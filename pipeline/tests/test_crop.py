@@ -6,6 +6,7 @@ from pipeline.candidates.s1_base.crop import (
     CropError,
     analysis_crop,
     crop_frame,
+    display_crop,
     to_original,
     to_reduced,
 )
@@ -34,10 +35,21 @@ def test_구석의_보여줄_크롭은_분석_크롭이_안쪽으로_밀려도_�
     assert x1 <= display[0] and y1 <= display[1] and x2 >= display[2] and y2 >= display[3]
 
 
-def test_원본보다_큰_크롭은_멈춘다():
-    # 보여줄 폭 1000 → 분석 폭 1400은 1280 화면보다 크다
+def test_원본보다_큰_분석_크롭은_원본에_들어가는_가장_큰_16대9로_줄인다():
+    # 보여줄 폭 1000 → 분석 폭 1400은 1280 화면보다 크다 → 화면 전체
+    crop = analysis_crop(_display((140, 79, 1140, 641)), (1280, 720))
+    assert crop.rect == (0, 0, 1280, 720)
+    assert crop.reduced_size == (640, 360)
+    # 16:9가 아닌 원본(1280×960)에서는 1280×720이고 보여줄 크롭을 담는다
+    display = (140, 300, 1140, 862)
+    x1, y1, x2, y2 = analysis_crop(_display(display), (1280, 960)).rect
+    assert (x2 - x1, y2 - y1) == (1280, 720)
+    assert x1 <= display[0] and y1 <= display[1] and x2 >= display[2] and y2 >= display[3]
+
+
+def test_원본보다_큰_보여줄_크롭은_멈춘다():
     with pytest.raises(CropError):
-        analysis_crop(_display((140, 79, 1140, 641)), (1280, 720))
+        display_crop((0, 0, 1280, 720), (1280, 720), 0.15)
 
 
 def test_원본_점이_줄인_프레임을_거쳐_돌아온다():

@@ -61,7 +61,7 @@ def _place(
     if width > frame_w or height > frame_h:
         # 보여줄 크롭이 화면에 비해 너무 큰 경우다. 줄이는 규칙은 아직 없다 (D-318 한계)
         raise CropError(
-            f"분석 크롭({width}×{height})이 원본({frame_w}×{frame_h})보다 큽니다. "
+            f"보여줄 크롭({width}×{height})이 원본({frame_w}×{frame_h})보다 큽니다. "
             "차나 파손 영역이 화면에서 너무 큰 경우는 아직 만들지 않았습니다."
         )
     x1 = round(center_x - width / 2)
@@ -82,11 +82,16 @@ def analysis_crop(display: Crop, frame: tuple[int, int]) -> Crop:
     """보여줄 크롭을 폭·높이 ANALYSIS_SCALE배로 키운 16:9 분석 크롭 (D-318). frame은 원본 (폭, 높이).
 
     중심은 보여줄 크롭에 맞추고, 화면 밖으로 나가면 크기를 유지한 채 안쪽으로 민다.
-    분석 크롭이 보여줄 크롭보다 크고 둘 다 화면 안이므로, 밀어도 보여줄 크롭을 담는다 (D-95 포함 관계).
+    원본보다 크면 원본에 들어가는 가장 큰 16:9로 줄인다 (D-400). 16:9 원본에서는 화면 전체다.
+    분석 크롭이 보여줄 크롭보다 작지 않고 둘 다 화면 안이므로, 밀어도 보여줄 크롭을 담는다 (D-95 포함 관계).
     """
     x1, y1, x2, y2 = display.rect
     width = round(display.width * ANALYSIS_SCALE)
     height = _height_for(width)
+    frame_w, frame_h = frame
+    if width > frame_w or height > frame_h:
+        width = min(frame_w, frame_h * 16 // 9)
+        height = _height_for(width)
     rect = _place((x1 + x2) / 2, (y1 + y2) / 2, width, height, frame)
     return Crop(rect, reduced_size_for(width, height))
 
