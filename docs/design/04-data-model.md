@@ -1,5 +1,7 @@
 # 04. 데이터 모델
 
+> **D-371(2026-11-30, 팀장): VLM은 모델 하나로 점수 호출만 한다. `vlm_pass1`은 쓰지 않아 늘 비어 있고, 동점은 `start_sec` 오름차순으로 확정이다.** 테이블·DDL·API·SQS 메시지 형식은 바뀌지 않는다. 4.10 DDL의 주석은 마이그레이션 파일과 같게 그대로 둔다. `vlm_pass1` 컬럼을 지울지는 👤 백엔드 담당자가 정한다.
+>
 > **D-363(2026-11-28, 팀장): 분석 결과 버킷에 이어서 하기용 키 둘을 더한다. 후보 목록 `videos/{video_id}/candidates.jsonl`과 VLM 답 `videos/{video_id}/vlm_answers.jsonl`이다 (4.8, 4.9). GPU 워커만 읽고 쓰고 다른 파일과 함께 지워진다. DDL·API·SQS 메시지 형식·다른 버킷의 키는 바뀌지 않는다.**
 >
 > **D-362(2026-11-27, 팀장): 후보 목록 파일·점수 파일을 `candidates` 테이블에 넣는 방법을 정했다. 워커가 두 파일의 같은 줄을 합쳐 줄 순서대로 한 트랜잭션에서 넣고, 후보 번호는 그 작업의 `candidates`를 `id` 오름차순으로 센 순서로 되찾는다. DDL·API·SQS·S3 키는 바뀌지 않는다 (4.8).**
@@ -417,17 +419,17 @@ ROI 안에서 움직임이 있던 시간대를 자른 클립 하나 (D-245). 2�
 | `track_ids` | integer[] | 후보에 든 트랙 번호 전부. 채널 A·B 트랙이 한 번호 체계를 나눠 쓰며, 영상 안에서 유일하다 (4.8, D-76). 채널 A는 0번부터, 채널 B는 1,000,000번부터 매긴다 (D-257, D-312, D-249, D-281) |
 | `motion_ranges` | jsonb | 후보 구간 목록. 클립 안에서 움직임이 있던 시간대를 합친 `[시작, 끝]` 쌍의 배열. 원본 시간 기준 초. 예 `[[105.0,112.0],[115.0,117.0]]` (D-250, D-281) |
 | `likely_moments` | jsonb | 유력 시점 목록. `{"track_id", "at_sec"}`의 배열. 원본 시간 기준 초. 0개면 `[]`. 예 `[{"track_id":31,"at_sec":108.4}]` (D-250, D-281) |
-| `vlm_pass1` | boolean | 1차 VLM 결과. `true` 통과 · `false` 탈락. 1차 전이거나 1차를 건너뛴 후보는 비어 있다 (D-74, U-32) |
-| `vlm_score` | integer | 0~100. 2차 VLM이 매긴다. 1차에서 탈락하면 0. VLM 호출 전과 2차 파싱 실패는 비어 있다 (D-74, D-93) |
-| `list_kind` | text | 어느 목록인지. `main`(후보군) · `parse_failed`(2차 VLM 파싱 실패). 처음에는 `main`이고, 2차 VLM이 끝내 점수를 내지 못하면 워커가 `parse_failed`로 바꾼다 (D-93, D-99) |
+| `vlm_pass1` | boolean | 쓰지 않는다. 1차 호출을 만들지 않아 늘 비어 있다 (D-371). 옛 뜻은 1차 VLM의 통과·탈락이다 (D-74) |
+| `vlm_score` | integer | 0~100. VLM 점수 호출이 매긴다. VLM 호출 전과 파싱 실패는 비어 있다 (D-93, D-371) |
+| `list_kind` | text | 어느 목록인지. `main`(후보군) · `parse_failed`(VLM 파싱 실패). 처음에는 `main`이고, VLM이 끝내 점수를 내지 못하면 워커가 `parse_failed`로 바꾼다 (D-93, D-99) |
 | `rank` | integer | 목록 안 정렬 결과. 목록마다 1부터. 후보군은 점수순, 파싱 실패 목록은 영상 시간순(`start_sec` 오름차순, D-177) |
 | `batch_no` | integer | 목록 안에서 몇 번째 묶음인지. 목록마다 1부터 |
 | `verdict` | text | `unseen`(아직 안 봄) · `not_found`(못 찾음) · `unavailable`(클립을 끝내 만들지 못해 볼 수 없음. 워커가 적는다, D-109). "찾음"은 여기에 적지 않는다 (D-35) |
 | `verdict_at` | timestamptz | 사용자가 [다음]을 눌러 그 묶음을 "못 찾음"으로 넘긴 시각. 같은 묶음은 모두 같은 값이다 (D-37) |
 | `created_at` | timestamptz | |
 
-- **VLM은 후보를 지우지 않는다.** 점수를 매기기 전후로 행 수가 같다. 1차에서 탈락한 후보도 `vlm_score = 0`으로 남아 정렬 맨 아래에 온다. (불변 조건 4, D-74)
-- **2차 파싱 실패는 0점이 아니다.** 점수가 없을 뿐 사건 가능성이 낮다는 뜻이 아니므로 `vlm_score`를 비워 두고 파싱 실패 목록(`list_kind = 'parse_failed'`)으로 보낸다. 1차 파싱 실패는 통과(`vlm_pass1 = true`)로 보고 2차로 보낸다 (D-93).
+- **VLM은 후보를 지우지 않는다.** 점수를 매기기 전후로 행 수가 같다. 점수가 낮은 후보도 그대로 남아 정렬 아래쪽에 온다. (불변 조건 4, D-371)
+- **파싱 실패는 0점이 아니다.** 점수가 없을 뿐 사건 가능성이 낮다는 뜻이 아니므로 `vlm_score`를 비워 두고 파싱 실패 목록(`list_kind = 'parse_failed'`)으로 보낸다 (D-93).
 - 클립 구간은 후보를 만들 때 정해 `candidates`에만 저장한다. `candidate_clips`에는 두지 않는다. 고정한 사건의 시간이 바뀌지 않도록 후보의 `start_sec`·`end_sec`는 만든 뒤 고치지 않는다. (D-245, D-280)
 - "못 찾음"은 후보마다 따로 받지 않는다. 사용자가 묶음 아래 [다음]을 누르면 그 묶음 후보 전부를 한 번에 `not_found`로 바꾼다. (D-37)
 - 판단(`verdict`)은 클립이 아니라 후보에 붙인다. 클립은 다시 만들 수 있지만 사용자의 판단은 후보 하나에 대한 것이기 때문이다.
@@ -612,7 +614,7 @@ ROI 안에서 움직임이 있던 시간대를 자른 클립 하나 (D-245). 2�
 | 11 | `batch_running` → `ready` | 워커가 한 목록의 묶음 k의 클립을 다 만들었고, 두 목록의 지금 묶음에 클립 `pending`·`running`이 남아 있지 않을 때 (D-168) | 워커 | |
 | 12 | `ready` → `exhausted` | 사용자가 [다음]을 눌렀고(묶음 전체 "못 찾음", D-37) 그 뒤 작업에 `unseen` 후보가 하나도 없을 때. 곧 **두 목록을 모두 다 넘겼을 때**다 (D-99) | 백엔드 | |
 | 14 | `stage2_running` → `exhausted` | 2단계가 끝났는데 룰이 후보를 하나도 만들지 못했을 때 (후보 0건) | 워커 | `stage2_ended_at`. 클립을 만들 것이 없으므로 `ready`를 거치지 않는다 (D-50) |
-| 13 | 어떤 상태 → `failed` | 다음 넷 중 하나 (D-43, D-93, D-94). ① 입력 오류: 코덱 불량·읽기 불가, 영상 길이 0, 원본 S3 객체 없음. 다시 해도 같으므로 바로 ② VLM 파싱 실패율 30% 초과(1차·2차 각각) ③ VLM 장애(스로틀링·5xx·타임아웃)가 총 약 10분 넘게 이어짐 ④ `*_running` 작업의 메시지를 4번째 받음(워커가 3번 죽음, 4.4) | 워커 | `error_message`, `failure_kind`. ①~④를 `failure_kind`에 `input_error`·`vlm_parse_rate`·`vlm_outage`·`worker_died`로 적는다 (D-112). 그 밖의 오류는 `failed`로 보내지 않고 SQS 재전달에 맡긴다 (06장 6.2) |
+| 13 | 어떤 상태 → `failed` | 다음 넷 중 하나 (D-43, D-93, D-94). ① 입력 오류: 코덱 불량·읽기 불가, 영상 길이 0, 원본 S3 객체 없음. 다시 해도 같으므로 바로 ② VLM 파싱 실패율 30% 초과 ③ VLM 장애(스로틀링·5xx·타임아웃)가 총 약 10분 넘게 이어짐 ④ `*_running` 작업의 메시지를 4번째 받음(워커가 3번 죽음, 4.4) | 워커 | `error_message`, `failure_kind`. ①~④를 `failure_kind`에 `input_error`·`vlm_parse_rate`·`vlm_outage`·`worker_died`로 적는다 (D-112). 그 밖의 오류는 `failed`로 보내지 않고 SQS 재전달에 맡긴다 (06장 6.2) |
 | 15 | `batch_running` → `finished` | 다음 묶음을 만드는 동안 사용자가 [확인 끝내기]를 눌렀을 때 (D-79, D-80) | 백엔드 | 9번과 같다. 만들던 묶음은 버려진다. 워커의 전이 11은 `WHERE status = 'batch_running'`이라 0행이 되고, 4.4 규칙대로 메시지를 지우고 끝난다 |
 | 16 | `failed` → `queued`·`stage1_done`·`batch_running`·`ready` | 사용자가 [분석 다시 시도]를 눌렀고 서버가 접수했을 때. 어느 상태로 갈지는 아래 "재시도로 되돌릴 상태" (D-112) | 백엔드 | `user_retry_count` + 1, `failure_kind`·`error_message`를 비운다. 그 상태의 메시지를 SQS에 넣는다 (05장 19번) |
 
@@ -864,7 +866,7 @@ VLM 모듈이 후보마다 받은 점수·근거와 순위를 영상마다 JSONL
 | `start_sec`, `end_sec` | 실수 | 후보 목록 파일의 값 그대로. 줄이 어긋났는지 보는 용도다 |
 | `vlm_score` | 정수 또는 `null` | "VLM 점수 척도" 범위의 점수. 파싱에 끝내 실패하면 `null`이다 (0점을 주지 않는다, D-93) |
 | `list_kind` | 글 | `main`(후보군 목록) 또는 `parse_failed`(파싱 실패 목록) |
-| `rank` | 정수 | 그 목록 안 순위 (1부터). 후보군 목록은 점수 내림차순이고 동점은 **임시로** `start_sec` 오름차순이다 (U-27 미정). 파싱 실패 목록은 `start_sec` 오름차순이다 (D-177) |
+| `rank` | 정수 | 그 목록 안 순위 (1부터). 후보군 목록은 점수 내림차순이고 동점은 `start_sec` 오름차순이다 (D-371). 파싱 실패 목록은 `start_sec` 오름차순이다 (D-177) |
 | `reason` | 글 또는 `null` | 모델이 쓴 근거 그대로. 파싱에 끝내 실패하면 `null`이다. **DB에 넣지 않는다** |
 
 - 후보가 없으면 빈 파일을 쓴다.
@@ -1250,7 +1252,7 @@ CREATE INDEX idx_chat_pair           ON chat_messages (admin_user_id, victim_use
 - 트랙 파일은 JSONL: D-26. 중간 저장 구간당 1개, `track_id`는 영상 안에서 유일: D-76
 - 제외 기록은 분석 결과 버킷의 파일 하나(`tracks/excluded.jsonl`), `track_id`와 규칙 이름 목록: D-331 (U-13의 제외 기록 저장 위치 해결)
 - 후보 목록 파일은 `candidates.jsonl`, 한 줄에 후보 하나, 키는 `candidates` 칸 이름 다섯 개: D-333
-- 점수 파일은 `scores.jsonl`, 줄 순서는 `candidates.jsonl`과 같고 키는 여섯 개(`reason`은 DB에 넣지 않음), 동점은 임시로 `start_sec` 오름차순: D-344
+- 점수 파일은 `scores.jsonl`, 줄 순서는 `candidates.jsonl`과 같고 키는 여섯 개(`reason`은 DB에 넣지 않음), 동점은 `start_sec` 오름차순: D-344 (확정은 D-371)
 - 탐지 파일은 `deid_boxes.jsonl`, 한 줄에 프레임 한 장, 키는 `t`·`dets`(`cls`·`bbox`·`conf`), 박스 없는 프레임도 쓴다, 로컬 파일: D-346
 - DDL 규칙(status에 CHECK를 걸지 않음, FK CASCADE 범위): D-27
 - 관리자는 계정 없이 업로드 전용 일회용 링크로 올린다: D-28 (U-14 해결) → **관리자·피해자 계정과 사건 초대로 대체: D-204**
