@@ -13,7 +13,7 @@ from trackers import ByteTrackTracker
 from pipeline.candidates.s1_base.crop import Crop, to_original
 from pipeline.candidates.s1_base.video import SAMPLING_FPS
 from pipeline.candidates.s2_motion.channel_b import Blob, Box
-from pipeline.candidates.s3_tracks.channel_a import TRACK_CONFIRM_FRAMES, TRACK_START_CONF, TrackBox
+from pipeline.candidates.s3_tracks.channel_a import TRACK_START_CONF, TrackBox
 
 # 01장 1.6 "0단계 필터 시작값"의 덩어리 붙이기 (D-256).
 # 덩어리 픽셀 중 이 비율 이상이 트랙 bbox 안에 있으면 그 트랙의 일부로 본다
@@ -31,6 +31,9 @@ VEHICLE_CLASSES = ("car", "motorcycle", "bicycle", "truck", "bus")
 BLOB_TRACK_ID_OFFSET = 1_000_000
 # 추적기에 넣는 신뢰도. 덩어리에는 신뢰도가 없어 늘 새 트랙을 시작할 수 있는 값으로 준다 (D-257)
 BLOB_TRACK_CONF = 1.0
+# 01장 1.6 "트랙 확정 프레임"의 채널 B 값 (D-389). 분석 프레임 5장(0.5초)을 빠짐없이 이어서 잡혀야 트랙이 된다.
+# 채널 A(3장)보다 길게 둬서, 멈춘 차 위에서 0.5초도 못 가는 덩어리가 트랙이 되지 않게 한다
+BLOB_TRACK_CONFIRM_FRAMES = 5
 
 # 시각을 소수로 다루다 생기는 오차를 흡수하는 값 (초)
 _TIME_EPS = 1e-6
@@ -131,12 +134,12 @@ def attach_target(
 
 
 def open_blob_tracker() -> ByteTrackTracker:
-    """채널 B용 추적기. 채널 A와 번호가 섞이지 않게 따로 만들고 설정은 같게 둔다 (D-257, D-384)."""
+    """채널 B용 추적기. 채널 A와 번호가 섞이지 않게 따로 만든다 (D-257). 확정 프레임만 다르다 (D-389)."""
     return ByteTrackTracker(
         frame_rate=SAMPLING_FPS,
         track_activation_threshold=TRACK_START_CONF,
         high_conf_det_threshold=TRACK_START_CONF,
-        minimum_consecutive_frames=TRACK_CONFIRM_FRAMES,
+        minimum_consecutive_frames=BLOB_TRACK_CONFIRM_FRAMES,
     )
 
 
