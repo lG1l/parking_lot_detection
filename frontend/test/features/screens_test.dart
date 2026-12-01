@@ -715,7 +715,8 @@ void main() {
 
   testWidgets('관리자 이용 안내는 캔버스 Info 전체 구성이고, 창 폭이 바뀌어도 넘치지 않는다 (2.13, D-292)', (tester) async {
     await pumpApp(tester, FakeBackend({}), '/info');
-    for (final text in ['주차장 관리자 안내', 'CANDIDATE', 'SCREENING', 'CCTV', '5단계로 끝나는 사건 처리', '01', '05', '관리·감독 안내']) {
+    // design_venom 시안: 첫 화면 제목 · 입력값 타일 · 정지 장면 · 사용 방법 · 안내
+    for (final text in ['주차장 관리자 안내', '놓친 순간을 다시 찾다', 'CCTV 영상', '정지 장면', '5단계로 끝나는 사건 처리', '01', '05', '관리·감독 안내']) {
       expect(find.text(text), findsWidgets, reason: text);
     }
     expect(find.text('관리자 계정 사용법'), findsOneWidget);

@@ -1,3 +1,5 @@
+import 'dart:ui' show ImageFilter;
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
@@ -119,7 +121,13 @@ class PageFrame extends StatelessWidget {
     this.canLeave,
     this.scrollBody = true,
     this.titleStrong,
+    this.stage = false,
   });
+
+  /// design_venom 시안: 본문을 좌우 여백·최대 폭 없이 창 끝까지 펴고 바탕을 [venomNightColor]로 칠한다.
+  /// 상단 바는 본문 위에 뜨고 메뉴를 흰 유리 알약에 담아 밝은·어두운 구역 어디서나 읽히게 한다.
+  /// 본문이 스스로 폭과 위쪽 여백을 정한다 (이용 안내).
+  final bool stage;
 
   /// 본문 맨 위 제목. 없으면 두지 않는다.
   final String? title;
@@ -181,13 +189,13 @@ class PageFrame extends StatelessWidget {
       body = Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          _TopBar(current: current, canLeave: canLeave),
+          if (!stage) _TopBar(current: current, canLeave: canLeave),
           Expanded(
             child: SingleChildScrollView(
-              padding: EdgeInsets.fromLTRB(side, _bodyTop, side, 40),
+              padding: stage ? EdgeInsets.zero : EdgeInsets.fromLTRB(side, _bodyTop, side, 40),
               child: Center(
                 child: ConstrainedBox(
-                  constraints: BoxConstraints(maxWidth: maxWidth),
+                  constraints: BoxConstraints(maxWidth: stage ? double.infinity : maxWidth),
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
@@ -204,10 +212,13 @@ class PageFrame extends StatelessWidget {
     }
     // 흰 바탕 + 파란 빛 번짐 두 개가 맨 뒤에 깔린다 (D-305)
     return Scaffold(
+      backgroundColor: stage ? venomNightColor : null,
       body: Stack(
         children: [
-          const Positioned.fill(child: PageGlow()),
+          if (!stage) const Positioned.fill(child: PageGlow()),
           body,
+          if (stage)
+            Positioned(left: 0, top: 0, right: 0, child: _TopBar(current: current, canLeave: canLeave, glass: true)),
         ],
       ),
     );
@@ -335,20 +346,48 @@ const pageTitleStyle = TextStyle(fontSize: 26, fontWeight: FontWeight.w600, colo
 const _barHeight = 96.0; // 넓은 화면. 좁은 화면은 _narrowBarHeight
 const _narrowBarHeight = 72.0;
 
+/// 지금 창 폭에서 상단 바 높이.
+double topBarHeight(BuildContext context) =>
+    MediaQuery.sizeOf(context).width < topBarWideWidth ? _narrowBarHeight : _barHeight;
+
 /// 상단 바와 본문 첫 줄(제목 위 작은 글자, 입력 단계 표시줄 등) 사이 간격. 모든 화면이 같다 (D-190).
 const _bodyTop = 8.0;
 const _barPadding = EdgeInsets.symmetric(horizontal: 40);
 
 class _TopBar extends ConsumerWidget {
-  const _TopBar({this.current, this.canLeave});
+  const _TopBar({this.current, this.canLeave, this.glass = false});
 
   final NavItem? current;
   final Future<bool> Function()? canLeave;
+
+  /// 로고·메뉴·"관리자 계정"을 흰 유리 바탕에 담는다. 바탕이 밝든 어둡든 읽힌다 (design_venom 시안).
+  final bool glass;
 
   Future<void> _leave(BuildContext context, VoidCallback go) async {
     final ask = canLeave;
     if (ask != null && !await ask()) return;
     if (context.mounted) go();
+  }
+
+  /// [glass]면 흰 반투명 유리에 담는다. [round]면 동그랗게 (로고).
+  Widget _glassed(Widget child, {bool round = false}) {
+    if (!glass) return child;
+    final radius = BorderRadius.circular(round ? 999 : pillRadius);
+    return ClipRRect(
+      borderRadius: radius,
+      child: BackdropFilter(
+        filter: ImageFilter.blur(sigmaX: 16, sigmaY: 16),
+        child: Container(
+          padding: round ? const EdgeInsets.all(6) : const EdgeInsets.symmetric(horizontal: 14, vertical: 4),
+          decoration: BoxDecoration(
+            borderRadius: radius,
+            color: Colors.white.withValues(alpha: 0.72),
+            border: Border.all(color: Colors.white.withValues(alpha: 0.9)),
+          ),
+          child: child,
+        ),
+      ),
+    );
   }
 
   @override
@@ -394,8 +433,8 @@ class _TopBar extends ConsumerWidget {
       ],
     );
     // 관리자 계정이면 오른쪽에 "관리자 계정"을 보인다 (캔버스). 로그아웃은 [설정]에 있다 (D-291)
-    final account = admin && !isNarrow(context)
-        ? const Text('관리자 계정', style: TextStyle(fontSize: 13, color: subColor))
+    final Widget? account = admin && !isNarrow(context)
+        ? _glassed(const Text('관리자 계정', style: TextStyle(fontSize: 13, color: subColor)))
         : null;
     if (MediaQuery.sizeOf(context).width < topBarWideWidth) {
       // 좁으면 로고 · 메뉴(넘치면 줄여 보임)를 차례로 둔다
@@ -405,9 +444,9 @@ class _TopBar extends ConsumerWidget {
         child: Row(
           spacing: 8,
           children: [
-            const _Logo(size: 36),
+            _glassed(const _Logo(size: 36), round: true),
             Expanded(
-              child: FittedBox(fit: BoxFit.scaleDown, child: nav),
+              child: FittedBox(fit: BoxFit.scaleDown, child: _glassed(nav)),
             ),
           ],
         ),
@@ -418,13 +457,13 @@ class _TopBar extends ConsumerWidget {
       padding: _barPadding,
       child: Row(
         children: [
-          const Expanded(
+          Expanded(
             child: Align(
               alignment: Alignment.centerLeft,
-              child: _Logo(size: 40), // 그림만. 누르지 않는다 (D-190)
+              child: _glassed(const _Logo(size: 40), round: true), // 그림만. 누르지 않는다 (D-190)
             ),
           ),
-          nav,
+          _glassed(nav),
           Expanded(
             child: Align(
               alignment: Alignment.centerRight,

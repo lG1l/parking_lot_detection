@@ -46,6 +46,19 @@ const _dialogRadius = 12.0;
 const cardRadius = 16.0;
 const stillRadius = 24.0; // 정지 장면·영상 상자 (D-305)
 
+// design_venom 시안: 밝은 살구·라벤더에서 짙은 남보라로 넘어가는 스크롤 이야기 (레퍼런스 design_reference/venom.mp4).
+// 아직 info 화면에만 쓴다.
+const venomLilacColor = Color(0xFFF2E8F3); // 밝은 바탕 왼쪽 위
+const venomPeachColor = Color(0xFFFBEDE6); // 밝은 바탕 오른쪽 아래
+const venomInkColor = Color(0xFF1E1B2E); // 밝은 바탕 글자. 약 15:1
+const venomInkSubColor = Color(0xFF5B5670); // 밝은 바탕 보조 글자. 약 6.5:1
+const venomNightColor = Color(0xFF17162A); // 어두운 바탕
+const venomNightTextColor = Color(0xFFEEEAF6); // 어두운 바탕 글자. 약 15:1
+const venomNightSubColor = Color(0xFFA9A3BE); // 어두운 바탕 보조 글자. 약 7.5:1
+const venomAccentColor = Color(0xFF7B3F96); // 강조 보라 (밝은 바탕 글자·버튼). 밝은 바탕과 약 6:1, 흰 글자와 약 8:1
+const venomAccentPinkColor = Color(0xFFB0679C); // 그라데이션 끝 모브
+const venomAccentLightColor = Color(0xFFC59BE0); // 어두운 바탕 위 강조 글자. 약 7.8:1
+
 /// 카드 아래 옅은 그림자 (캔버스 `box-shadow`).
 const cardShadow = [
   BoxShadow(color: Color(0x0F2D3748), offset: Offset(0, 1), blurRadius: 3),
