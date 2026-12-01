@@ -61,10 +61,29 @@ def remember_positions(history: History, time_sec: float, tracks: list[TrackBox]
             del history[track_id]
 
 
+def hold_occluded(
+    last_occluded: dict[int, float], time_sec: float, occluded_now: set[int]
+) -> set[int]:
+    """지금 가려진 주차 차와, 가림이 끝난 지 STOPPED_WINDOW_SEC가 지나지 않은 트랙의 번호 (D-383).
+
+    가림이 끝나도 remember_positions의 기록에는 줄었던 사각형의 중심이 STOPPED_WINDOW_SEC 동안 남는다.
+    그동안은 제자리로 돌아온 사각형이 움직인 것으로 재어지므로, 기록이 비워질 때까지 가려진 주차 차로 둔다.
+    last_occluded는 트랙 번호 → 마지막으로 가려진 시각이다. 프레임은 시간순으로 넣는다.
+    """
+    for track_id in occluded_now:
+        last_occluded[track_id] = time_sec
+    # remember_positions가 위치를 지우는 경계와 같다. 가려진 때의 위치가 남아 있는 동안만 둔다
+    oldest = time_sec - STOPPED_WINDOW_SEC - _TIME_EPS
+    for track_id in list(last_occluded):
+        if last_occluded[track_id] < oldest:
+            del last_occluded[track_id]
+    return set(last_occluded)
+
+
 def is_stopped_vehicle(track: TrackBox, history: History, occluded: set[int]) -> bool:
     """멈춘 차인가. 멈춘 차에는 덩어리를 붙이지 않는다 (문 덩어리가 차에 묻히지 않게, D-197).
 
-    occluded는 이 프레임의 "가려진 주차 차" 트랙 번호다 (parking_spots.is_occluded_parked).
+    occluded는 이 프레임의 "가려진 주차 차" 트랙 번호다 (parking_spots.is_occluded_parked에 hold_occluded를 거친 것).
     가려지면 사각형이 줄거나 옆 차로 뛰어 아래의 중심 이동 판정이 풀리므로, 먼저 멈춘 차로 본다 (D-378).
     """
     if track.cls not in VEHICLE_CLASSES:

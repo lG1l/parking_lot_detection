@@ -74,6 +74,7 @@ from pipeline.candidates.s3_tracks.blob_tracks import (
     attach_target,
     blob_track_boxes,
     blob_track_lines,
+    hold_occluded,
     is_stopped_vehicle,
     open_blob_tracker,
     remember_positions,
@@ -377,6 +378,8 @@ def detect(
     mog2 = create_mog2(SAMPLING_FPS)
     history: History = {}
     parking = ParkingSpots()
+    # 트랙 번호 → 마지막으로 가려진 주차 차였던 시각 (D-383)
+    last_occluded: dict[int, float] = {}
     switch = YoloSwitch()
     ring: deque[TimedFrame] = deque(maxlen=RING_FRAMES)
     result = DetectResult(ranges=switch.ranges)
@@ -398,6 +401,8 @@ def detect(
         # 이 프레임의 확정된 채널 A 트랙. YOLO가 꺼진 프레임에는 없다.
         # ROI 움직임이 있으면 YOLO를 반드시 돌리므로, 붙이기 판정에는 늘 이 프레임의 결과가 있다 (규칙 6)
         tracks: list[TrackBox] = []
+        # 이 프레임의 가려진 주차 차 (D-378). 가림이 끝난 뒤 1초 동안의 트랙도 든다 (D-383)
+        occluded: set[int] = set()
         # 이 프레임의 내 차 영역. YOLO가 꺼진 프레임에는 없다
         my_car: np.ndarray | None = None
         # 이 프레임의 채널 A 줄. 덩어리 붙이기 뒤에 moved_px를 더해 쓴다 (D-333 나-1)
@@ -424,6 +429,17 @@ def detect(
                 remember_positions(history, time_sec, tracks)
                 # 주차 자리도 같은 프레임들로 기억한다. 거슬러 돌린 프레임을 빼면 자리가 그만큼 늦게 생긴다
                 parking.update(time_sec, tracks)
+                # 가려진 주차 차도 같은 프레임들로 본다. 덩어리마다 다시 계산하지 않게 프레임에 한 번만 만든다.
+                # 거슬러 돌린 프레임에서 가려진 것도 적어야 가림 직후의 지금 프레임을 알아본다 (D-383)
+                occluded = hold_occluded(
+                    last_occluded,
+                    time_sec,
+                    {
+                        track.track_id
+                        for track in tracks
+                        if parking.is_occluded_parked(track, tracks)
+                    },
+                )
                 result.track_ids.update(line["track_id"] for line in lines)
                 # 마지막이 지금 프레임이다. 지금 프레임의 줄은 덩어리 붙이기 뒤에 쓴다
                 if index == len(to_run) - 1:
@@ -435,8 +451,6 @@ def detect(
             # 방금 돌린 프레임은 모두 마지막 구간의 것이다
             result.yolo_frames[-1] += len(to_run)
         # 채널 B는 지금 프레임에만 한다. 거슬러 돌린 프레임에는 채널 A만 돈다 (규칙 1)
-        # 이 프레임의 가려진 주차 차. 덩어리마다 다시 계산하지 않게 프레임에 한 번만 만든다 (D-378)
-        occluded = {track.track_id for track in tracks if parking.is_occluded_parked(track, tracks)}
         statuses, boxes, targets = judge_blobs(
             blobs, small.shape, frame.time_sec, tracks, history, occluded
         )

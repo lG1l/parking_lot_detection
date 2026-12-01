@@ -11,6 +11,7 @@ from pipeline.candidates.s3_tracks.blob_tracks import (
     STOPPED_WINDOW_SEC,
     attach_target,
     blob_track_lines,
+    hold_occluded,
     is_stopped_vehicle,
     remember_positions,
 )
@@ -83,6 +84,21 @@ def test_가려진_주차_차는_움직여_보여도_멈춘_차다():
     # 사람은 집합에 들어 있어도 붙일 대상이다 (가려진 쪽은 차 트랙만이다)
     person, history = _moved("person", 0.0)
     assert not is_stopped_vehicle(person, history, {person.track_id})
+
+
+def test_가림이_끝난_뒤_1초_동안도_가려진_주차_차다():
+    # 분석 프레임 간격 0.1초. 3번 트랙이 10.0초까지 가려졌고 그 뒤로는 가려지지 않는다 (D-383)
+    last_occluded = {}
+    assert hold_occluded(last_occluded, 10.0, {3}) == {3}
+    assert hold_occluded(last_occluded, 10.1, set()) == {3}
+    # 마지막 가림에서 딱 STOPPED_WINDOW_SEC 뒤. 위치 기록에 가려진 때의 위치가 아직 남는 프레임이다
+    assert hold_occluded(last_occluded, 10.0 + STOPPED_WINDOW_SEC, set()) == {3}
+    # 그보다 한 프레임 뒤에는 빠진다
+    assert hold_occluded(last_occluded, 10.1 + STOPPED_WINDOW_SEC, set()) == set()
+    # 다시 가려지면 그때부터 다시 센다. 다른 트랙은 따로 센다
+    assert hold_occluded(last_occluded, 12.0, {3}) == {3}
+    assert hold_occluded(last_occluded, 12.5, {8}) == {3, 8}
+    assert hold_occluded(last_occluded, 12.1 + STOPPED_WINDOW_SEC, set()) == {8}
 
 
 def test_확정된_클래스_없는_트랙만_원본_좌표_줄로_쓴다():
