@@ -57,6 +57,18 @@ def iter_analysis_frames(path: str, fps: float = SAMPLING_FPS) -> Iterator[Analy
         cap.release()
 
 
+def iter_analysis_times(path: str, fps: float = SAMPLING_FPS) -> Iterator[float]:
+    """화면을 풀지 않고 분석 프레임의 시각만 차례로 내준다. 순서는 iter_analysis_frames의 index와 같다."""
+    cap = cv2.VideoCapture(path)
+    if not cap.isOpened():
+        raise FileNotFoundError(f"영상을 열 수 없습니다: {path}")
+    try:
+        for _ in select_by_time(_grab_times(cap), fps):
+            yield cap.get(cv2.CAP_PROP_POS_MSEC) / 1000.0
+    finally:
+        cap.release()
+
+
 if __name__ == "__main__":
     import sys
 

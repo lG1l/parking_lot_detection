@@ -1,4 +1,4 @@
-"""후보 클립마다 VLM에 넣을 프레임을 1초에 1장씩 뽑아 분석 크롭으로 자른다 (D-342). 명령의 진입점이다.
+"""후보 클립마다 VLM에 넣을 프레임을 밀도 표대로 뽑아 분석 크롭으로 자른다 (D-342, D-369). 명령의 진입점이다.
 
 실행 (pipeline/ 폴더에서):
     uv run python -m pipeline.vlm.frames <영상> <입력 JSON> <candidates.jsonl> <출력 폴더>
@@ -11,7 +11,8 @@ iter_candidate_frames를 불러 받은 프레임을 바로 요청에 넣는다 (
 import json
 import os
 import sys
-from collections.abc import Iterable, Iterator
+from bisect import bisect_left, bisect_right
+from collections.abc import Iterator
 from dataclasses import dataclass, field
 
 import cv2
@@ -21,14 +22,21 @@ from pipeline.candidates.s1_base.crop import CropError
 from pipeline.candidates.s1_base.inputs import AnalysisInput, Bbox, InputError, Point, load_input
 from pipeline.candidates.s1_base.preview import video_size
 from pipeline.candidates.s1_base.roi import RoiError, build_roi
-from pipeline.candidates.s1_base.video import iter_analysis_frames
+from pipeline.candidates.s1_base.video import iter_analysis_frames, iter_analysis_times
 from pipeline.vlm.frame_sheet import make_sheet
 
-# 프레임 간격 (초). 클립 처음부터 끝까지 통일한다. 임시이고 13-가에서 다시 정한다 (D-342 가-1)
-FRAME_INTERVAL_SEC = 1.0
+# 프레임 밀도 (06장 6.6의 밀도 표, D-369). 바꾸면 request.py 지시문의 [프레임을 뽑은 방법]도 맞춘다
+DENSE_HALF_SEC = 1.0  # 유력 시점 앞뒤로 촘촘히 뽑는 길이 (초)
+DENSE_STEP = 3  # 유력 시점 앞뒤: 분석 프레임 3장마다 1장 (1초에 3장쯤)
+RANGE_STEP_SEC = 1.0  # 그 밖의 후보 구간: 1초에 1장
+GENERAL_STEP = 20  # 일반 구간: 분석 프레임 20장마다 1장 (2초에 1장)
 
-# 확인용 저장의 JPEG 품질 (D-342 가-4)
+# 요청에 넣는 사진과 확인용 저장의 JPEG 품질 (D-372). 사진의 긴 변이 LARGE_LONG_SIDE를 넘으면 낮은 품질을 쓴다.
+# 그보다 큰 사진은 가까이 찍혀 사람·차량이 크게 나오므로 품질을 낮춰도 된다고 보고 1920의 1/3로 잡았다.
+# 픽셀 수는 바꾸지 않는다 (줄이지 않는다, D-342 가-4)
 JPEG_QUALITY = 95
+JPEG_QUALITY_LARGE = 85
+LARGE_LONG_SIDE = 640
 
 # 안내 프레임의 테두리 (BGR, D-342 가-5)
 MAGENTA = (255, 0, 255)  # 파손 위치 사각형
@@ -37,6 +45,8 @@ _GUIDE_LINE = 2
 
 # 시각을 소수로 다루다 생기는 오차를 흡수하는 값 (초)
 _TIME_EPS = 1e-6
+# 후보 목록의 시각은 소수 셋째 자리로 반올림돼 있어, 구간에 드는지 볼 때 이만큼 여유를 둔다 (초)
+_ROUND_TOL = 0.002
 
 Rect = tuple[int, int, int, int]  # x1, y1, x2, y2 (원본 픽셀)
 
@@ -53,43 +63,61 @@ class CandidateFrames:
     number: int  # 후보 번호 (candidates.jsonl의 줄 순서, 1부터)
     start_sec: float
     end_sec: float
-    guide: np.ndarray | None = None  # 안내 프레임. 프레임이 한 장도 없으면 None
+    guide: np.ndarray | None = None  # 안내 프레임 (영상 첫 프레임). 영상에 프레임이 없으면 None
     frames: list[VlmFrame] = field(default_factory=list)
 
 
-class ClipPicker:
-    """클립 하나에서 다음에 고를 목표 시각을 기억한다.
+def _runs(flags: list[bool]) -> list[tuple[int, int]]:
+    """참이 이어진 조각마다 (처음, 끝) 위치를 돌려준다."""
+    out = []
+    start = None
+    for i, flag in enumerate(flags):
+        if flag and start is None:
+            start = i
+        if not flag and start is not None:
+            out.append((start, i - 1))
+            start = None
+    if start is not None:
+        out.append((start, len(flags) - 1))
+    return out
 
-    목표 시각은 start + 0초, 1초, 2초 … 이고 end보다 작은 동안이다 (D-342 가-2).
+
+def pick_frames(frame_times: list[float], candidate: dict) -> list[int]:
+    """분석 프레임 시각 목록(시간순)에서 후보 하나에 넣을 프레임의 위치를 고른다 (06장 6.6 밀도 표).
+
+    candidate는 후보 목록의 한 줄이다 (04장 4.8). 클립은 시작·끝 시각을 모두 포함한다.
     """
+    lo = bisect_left(frame_times, candidate["start_sec"] - _TIME_EPS)
+    hi = bisect_right(frame_times, candidate["end_sec"] + _TIME_EPS)
+    times = frame_times[lo:hi]
+    if not times:
+        return []
+    moments = sorted({m["at_sec"] for m in candidate["likely_moments"]})
+    in_dense = [any(abs(t - m) <= DENSE_HALF_SEC + _ROUND_TOL for m in moments) for t in times]
+    in_range = [
+        any(a - _ROUND_TOL <= t <= b + _ROUND_TOL for a, b in candidate["motion_ranges"])
+        for t in times
+    ]
+    # 유력 시점마다 가장 가까운 프레임
+    moment_at = sorted({min(range(len(times)), key=lambda i: abs(times[i] - m)) for m in moments})
+    picked = set()
 
-    def __init__(self, start_sec: float, end_sec: float):
-        self.start_sec = start_sec
-        self.end_sec = end_sec
-        self._k = 0  # 다음 목표 시각의 순서
-
-    def done(self) -> bool:
-        """더 고를 목표 시각이 없는지."""
-        return self.start_sec + self._k * FRAME_INTERVAL_SEC >= self.end_sec - _TIME_EPS
-
-    def take(self, time_sec: float) -> bool:
-        """이 시각의 프레임을 골라야 하는지. 고르면 다음 목표로 넘어간다.
-
-        목표 시각 이상인 첫 프레임을 고른다. 프레임 번호로 고르면
-        프레임이 빠진 영상에서 시각이 밀리기 때문이다 (D-300과 같은 방식).
-        """
-        target = self.start_sec + self._k * FRAME_INTERVAL_SEC
-        if self.done() or time_sec + _TIME_EPS < target:
-            return False
-        # 프레임 간격이 목표 간격보다 길어 목표를 건너뛰었으면 같이 넘긴다
-        self._k = int((time_sec + _TIME_EPS - self.start_sec) / FRAME_INTERVAL_SEC) + 1
-        return True
-
-
-def pick_times(frame_times: Iterable[float], start_sec: float, end_sec: float) -> list[float]:
-    """분석 프레임 시각 목록에서 클립 하나에 넣을 프레임의 시각을 고른다."""
-    picker = ClipPicker(start_sec, end_sec)
-    return [t for t in frame_times if picker.take(t)]
+    # 유력 시점 앞뒤: 조각마다 첫 유력 시점 프레임에 맞춰 DENSE_STEP장마다 1장
+    for a, b in _runs(in_dense):
+        anchor = next(i for i in moment_at if a <= i <= b)
+        picked.update(i for i in range(a, b + 1) if (i - anchor) % DENSE_STEP == 0)
+    # 그 밖의 후보 구간: 조각마다 첫 프레임부터 1초마다, 목표 시각 이상인 첫 프레임 (D-300과 같은 방식)
+    for a, b in _runs([r and not d for r, d in zip(in_range, in_dense)]):
+        k = 0
+        for i in range(a, b + 1):
+            if times[i] + _TIME_EPS >= times[a] + k * RANGE_STEP_SEC:
+                picked.add(i)
+                # 프레임이 빠져 목표를 건너뛰었으면 같이 넘긴다
+                k = int((times[i] + _TIME_EPS - times[a]) / RANGE_STEP_SEC) + 1
+    # 일반 구간(후보 구간이 아닌 곳): 조각마다 첫 프레임부터 GENERAL_STEP장마다 1장
+    for a, b in _runs([not r for r in in_range]):
+        picked.update(range(a, b + 1, GENERAL_STEP))
+    return [lo + i for i in sorted(picked)]
 
 
 def to_crop_point(point: Point, crop_rect: Rect) -> Point:
@@ -101,6 +129,11 @@ def to_crop_bbox(bbox: Bbox, crop_rect: Rect) -> Bbox:
     x1, y1 = to_crop_point((bbox[0], bbox[1]), crop_rect)
     x2, y2 = to_crop_point((bbox[2], bbox[3]), crop_rect)
     return (x1, y1, x2, y2)
+
+
+def jpeg_quality(image: np.ndarray) -> int:
+    """사진 한 장의 JPEG 품질. 긴 변이 LARGE_LONG_SIDE를 넘으면 낮은 품질이다 (D-372)."""
+    return JPEG_QUALITY_LARGE if max(image.shape[:2]) > LARGE_LONG_SIDE else JPEG_QUALITY
 
 
 def make_guide(image: np.ndarray, data: AnalysisInput, crop_rect: Rect) -> np.ndarray:
@@ -116,50 +149,66 @@ def make_guide(image: np.ndarray, data: AnalysisInput, crop_rect: Rect) -> np.nd
     return guide
 
 
+def load_candidates(candidates_path: str) -> list[dict]:
+    """후보 목록 파일의 줄을 순서대로 읽는다 (04장 4.8)."""
+    with open(candidates_path, encoding="utf-8") as f:
+        return [json.loads(text) for text in f if text.strip()]
+
+
 def load_clips(candidates_path: str) -> list[tuple[float, float]]:
     """후보 목록 파일에서 클립의 (시작, 끝) 시각을 줄 순서대로 읽는다 (04장 4.8)."""
-    clips = []
-    with open(candidates_path, encoding="utf-8") as f:
-        for text in f:
-            if text.strip():
-                line = json.loads(text)
-                clips.append((line["start_sec"], line["end_sec"]))
-    return clips
+    return [(line["start_sec"], line["end_sec"]) for line in load_candidates(candidates_path)]
 
 
 def iter_candidate_frames(
     video_path: str, input_path: str, candidates_path: str
 ) -> Iterator[CandidateFrames]:
-    """영상을 한 번 읽으며 후보마다 안내 프레임과 판정 프레임을 후보 번호순으로 내준다.
+    """후보마다 안내 프레임과 판정 프레임을 후보 번호순으로 내준다.
 
-    한꺼번에 돌려주지 않고 후보가 끝날 때마다 내준다. 줄이지 않은 프레임 수백 장을
-    메모리에 다 쥐고 있지 않기 위해서다.
+    영상을 두 번 읽는다. 먼저 시각만 읽어 후보마다 넣을 프레임을 정하고, 다시 읽으며 그 프레임만 자른다.
+    유력 시점 앞뒤를 고르려면 뒤 프레임의 시각을 미리 알아야 하는데, 클립의 프레임을 모두 쥐고 있으면
+    메모리가 크기 때문이다. 한꺼번에 돌려주지 않고 후보가 끝날 때마다 내주는 것도 같은 이유다.
+    안내 프레임은 영상 첫 프레임이고 모든 후보가 같은 것을 쓴다 (D-369).
     """
     width, height = video_size(video_path)
     data = load_input(input_path, width, height)
     crop_rect = build_roi(data, (width, height)).crop.rect
     x1, y1, x2, y2 = crop_rect
 
-    clips = load_clips(candidates_path)
-    pickers = [ClipPicker(start, end) for start, end in clips]
-    results = [CandidateFrames(i + 1, start, end) for i, (start, end) in enumerate(clips)]
+    candidates = load_candidates(candidates_path)
+    results = [
+        CandidateFrames(i + 1, line["start_sec"], line["end_sec"])
+        for i, line in enumerate(candidates)
+    ]
+    if not results:
+        return
+
+    last_end = max(line["end_sec"] for line in candidates)
+    times = []
+    for time_sec in iter_analysis_times(video_path):
+        if time_sec > last_end + _TIME_EPS:
+            break  # 마지막 클립까지 끝났으면 영상을 더 읽지 않는다
+        times.append(time_sec)
+    picks = [set(pick_frames(times, line)) for line in candidates]
+    last_pick = [max(pick, default=-1) for pick in picks]
     sent = 0  # 이미 내준 후보 수
 
     for frame in iter_analysis_frames(video_path):
-        if sent == len(results):
-            break  # 마지막 클립까지 끝났으면 영상을 더 읽지 않는다
-        for picker, result in zip(pickers[sent:], results[sent:]):
-            if not picker.take(frame.time_sec):
-                continue
-            # 복사하지 않으면 잘라낸 조각이 원본 화면 전체를 메모리에 붙잡아 둔다
-            image = frame.image[y1:y2, x1:x2].copy()
-            if not result.frames:
-                result.guide = make_guide(image, data, crop_rect)
-            result.frames.append(VlmFrame(len(result.frames) + 1, frame.time_sec, image))
-        while sent < len(results) and pickers[sent].done():
+        if frame.index == 0:
+            guide = make_guide(frame.image[y1:y2, x1:x2], data, crop_rect)
+            for result in results:
+                result.guide = guide
+        for pick, result in zip(picks[sent:], results[sent:]):
+            if frame.index in pick:
+                # 복사하지 않으면 잘라낸 조각이 원본 화면 전체를 메모리에 붙잡아 둔다
+                image = frame.image[y1:y2, x1:x2].copy()
+                result.frames.append(VlmFrame(len(result.frames) + 1, frame.time_sec, image))
+        while sent < len(results) and frame.index >= last_pick[sent]:
             yield results[sent]
             sent += 1
-    # 영상이 먼저 끝나면 거기까지 뽑은 것만 내준다
+        if sent == len(results):
+            return
+    # 화면을 풀다가 영상이 먼저 끝나면 거기까지 뽑은 것만 내준다
     yield from results[sent:]
 
 
@@ -167,7 +216,8 @@ def save_candidate(out_dir: str, candidate: CandidateFrames) -> str:
     """후보 하나의 안내 프레임과 판정 프레임을 눈 확인용 이미지로 저장하고 폴더 경로를 돌려준다."""
     folder = os.path.join(out_dir, f"c{candidate.number:02d}")
     os.makedirs(folder, exist_ok=True)
-    quality = [cv2.IMWRITE_JPEG_QUALITY, JPEG_QUALITY]
+    # 안내 프레임과 판정 프레임은 같은 크롭이라 크기가 같다. 요청에 넣는 것과 같은 품질로 저장한다
+    quality = [cv2.IMWRITE_JPEG_QUALITY, jpeg_quality(candidate.guide)]
     cv2.imwrite(os.path.join(folder, "guide.jpg"), candidate.guide, quality)
     for frame in candidate.frames:
         # 이름순 = 시간순이 되게 순번을 두 자리로 쓴다
