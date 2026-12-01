@@ -167,6 +167,7 @@ def test_채팅_형식_요청을_Responses_형식으로_바꾼다():
     request = {
         "model": "gpt-6-luna",
         "temperature": 0,
+        "reasoning_effort": "high",
         "messages": [
             {"role": "system", "content": "지시문"},
             {
@@ -182,6 +183,7 @@ def test_채팅_형식_요청을_Responses_형식으로_바꾼다():
     }
     assert to_responses_request(request) == {
         "model": "gpt-6-luna",
+        "reasoning": {"effort": "high"},
         "instructions": "지시문",
         "input": [
             {

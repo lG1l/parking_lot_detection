@@ -23,6 +23,9 @@ SCORE_MAX = 100
 # VLM temperature (01장 1.6)
 TEMPERATURE = 0
 
+# 추론 세기. 정하지 않으면 보내는 곳의 기본값으로 돌아 점수가 곳마다 달라진다 (2026-12-02 팀장, 결정 번호는 아직 없다)
+REASONING_EFFORT = "high"
+
 # 점수 제출 도구의 이름
 TOOL_NAME = "submit_score"
 
@@ -161,6 +164,7 @@ def build_request(
     return {
         "model": MODEL,
         "temperature": TEMPERATURE,
+        "reasoning_effort": REASONING_EFFORT,
         "messages": [
             {"role": "system", "content": SYSTEM_PROMPT},
             {"role": "user", "content": content},

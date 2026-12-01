@@ -77,6 +77,7 @@ def to_responses_request(request: dict) -> dict:
     ]
     return {
         "model": request["model"],
+        "reasoning": {"effort": request["reasoning_effort"]},
         "instructions": system["content"],
         "input": [{"role": "user", "content": parts}],
         "tools": [{"type": "function", **tool["function"]} for tool in request["tools"]],
