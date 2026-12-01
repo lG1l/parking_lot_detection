@@ -435,7 +435,7 @@ def detect(
             # 방금 돌린 프레임은 모두 마지막 구간의 것이다
             result.yolo_frames[-1] += len(to_run)
         # 채널 B는 지금 프레임에만 한다. 거슬러 돌린 프레임에는 채널 A만 돈다 (규칙 1)
-        # 이 프레임의 가려진 주차 차. 덩어리마다 다시 계산하지 않게 프레임에 한 번만 만든다 (D-374)
+        # 이 프레임의 가려진 주차 차. 덩어리마다 다시 계산하지 않게 프레임에 한 번만 만든다 (D-378)
         occluded = {track.track_id for track in tracks if parking.is_occluded_parked(track, tracks)}
         statuses, boxes, targets = judge_blobs(
             blobs, small.shape, frame.time_sec, tracks, history, occluded

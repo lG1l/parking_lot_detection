@@ -71,7 +71,7 @@ def test_멈춘_차만_붙일_대상에서_뺀다():
 
 
 def test_가려진_주차_차는_움직여_보여도_멈춘_차다():
-    # 가려져 사각형이 줄면 중심이 옮겨 가 움직인 차로 보인다. 집합에 든 번호면 멈춘 차로 본다 (D-374)
+    # 가려져 사각형이 줄면 중심이 옮겨 가 움직인 차로 보인다. 집합에 든 번호면 멈춘 차로 본다 (D-378)
     car, history = _moved("car", STOPPED_MOVE_RATIO * 1.1)
     assert is_stopped_vehicle(car, history, {car.track_id})
     # 덩어리를 전부 덮어도 붙일 대상에서 빠진다

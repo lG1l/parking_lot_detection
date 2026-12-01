@@ -1,4 +1,4 @@
-"""후보 클립마다 VLM에 넣을 프레임을 밀도 표대로 뽑아 분석 크롭으로 자른다 (D-342, D-369). 명령의 진입점이다.
+"""후보 클립마다 VLM에 넣을 프레임을 밀도 표대로 뽑아 분석 크롭으로 자른다 (D-342, D-373). 명령의 진입점이다.
 
 실행 (pipeline/ 폴더에서):
     uv run python -m pipeline.vlm.frames <영상> <입력 JSON> <candidates.jsonl> <출력 폴더>
@@ -25,13 +25,13 @@ from pipeline.candidates.s1_base.roi import RoiError, build_roi
 from pipeline.candidates.s1_base.video import iter_analysis_frames, iter_analysis_times
 from pipeline.vlm.frame_sheet import make_sheet
 
-# 프레임 밀도 (06장 6.6의 밀도 표, D-369). 바꾸면 request.py 지시문의 [프레임을 뽑은 방법]도 맞춘다
+# 프레임 밀도 (06장 6.6의 밀도 표, D-373). 바꾸면 request.py 지시문의 [프레임을 뽑은 방법]도 맞춘다
 DENSE_HALF_SEC = 1.0  # 유력 시점 앞뒤로 촘촘히 뽑는 길이 (초)
 DENSE_STEP = 3  # 유력 시점 앞뒤: 분석 프레임 3장마다 1장 (1초에 3장쯤)
 RANGE_STEP_SEC = 1.0  # 그 밖의 후보 구간: 1초에 1장
 GENERAL_STEP = 20  # 일반 구간: 분석 프레임 20장마다 1장 (2초에 1장)
 
-# 요청에 넣는 사진과 확인용 저장의 JPEG 품질 (D-372). 사진의 긴 변이 LARGE_LONG_SIDE를 넘으면 낮은 품질을 쓴다.
+# 요청에 넣는 사진과 확인용 저장의 JPEG 품질 (D-376). 사진의 긴 변이 LARGE_LONG_SIDE를 넘으면 낮은 품질을 쓴다.
 # 그보다 큰 사진은 가까이 찍혀 사람·차량이 크게 나오므로 품질을 낮춰도 된다고 보고 1920의 1/3로 잡았다.
 # 픽셀 수는 바꾸지 않는다 (줄이지 않는다, D-342 가-4)
 JPEG_QUALITY = 95
@@ -132,7 +132,7 @@ def to_crop_bbox(bbox: Bbox, crop_rect: Rect) -> Bbox:
 
 
 def jpeg_quality(image: np.ndarray) -> int:
-    """사진 한 장의 JPEG 품질. 긴 변이 LARGE_LONG_SIDE를 넘으면 낮은 품질이다 (D-372)."""
+    """사진 한 장의 JPEG 품질. 긴 변이 LARGE_LONG_SIDE를 넘으면 낮은 품질이다 (D-376)."""
     return JPEG_QUALITY_LARGE if max(image.shape[:2]) > LARGE_LONG_SIDE else JPEG_QUALITY
 
 
@@ -168,7 +168,7 @@ def iter_candidate_frames(
     영상을 두 번 읽는다. 먼저 시각만 읽어 후보마다 넣을 프레임을 정하고, 다시 읽으며 그 프레임만 자른다.
     유력 시점 앞뒤를 고르려면 뒤 프레임의 시각을 미리 알아야 하는데, 클립의 프레임을 모두 쥐고 있으면
     메모리가 크기 때문이다. 한꺼번에 돌려주지 않고 후보가 끝날 때마다 내주는 것도 같은 이유다.
-    안내 프레임은 영상 첫 프레임이고 모든 후보가 같은 것을 쓴다 (D-369).
+    안내 프레임은 영상 첫 프레임이고 모든 후보가 같은 것을 쓴다 (D-373).
     """
     width, height = video_size(video_path)
     data = load_input(input_path, width, height)

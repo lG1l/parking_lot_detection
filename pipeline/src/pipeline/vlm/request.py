@@ -13,7 +13,7 @@ import numpy as np
 from pipeline.candidates.s1_base.inputs import AnalysisInput
 from pipeline.vlm.frames import CandidateFrames, Rect, jpeg_quality, to_crop_bbox, to_crop_point
 
-# 우선 쓰는 모델. 시연 영상의 후보 전체로 bedrock-gpt-6.1-sol과 견준 뒤 확정한다 (D-370)
+# 우선 쓰는 모델. 시연 영상의 후보 전체로 bedrock-gpt-6.1-sol과 견준 뒤 확정한다 (D-374)
 MODEL = "bedrock-gpt-6-luna"
 
 # VLM 점수 척도 (01장 1.6)
@@ -26,7 +26,7 @@ TEMPERATURE = 0
 # 점수 제출 도구의 이름
 TOOL_NAME = "submit_score"
 
-# 지시문. 06장 6.6의 "지시문"과 같은 내용이다 (D-369).
+# 지시문. 06장 6.6의 "지시문"과 같은 내용이다 (D-373).
 # [프레임을 뽑은 방법]의 장수는 frames.py의 밀도 상수와 맞춘다
 SYSTEM_PROMPT = f"""\
 너는 주차장 CCTV 영상에서 뽑은 프레임을 보고, 움직이는 물체(사람·차·오토바이·동물 등)가 \
@@ -102,7 +102,7 @@ PHOTO_TEXT = "아래 사진은 사용자가 찍은 파손 사진이다. 파손�
 
 
 def guide_text(data: AnalysisInput, crop_rect: Rect) -> str:
-    """안내 프레임에 그린 두 사각형의 뜻과 크롭 안 좌표, 보임 여부를 알리는 글 (D-342 가-9, D-369)."""
+    """안내 프레임에 그린 두 사각형의 뜻과 크롭 안 좌표, 보임 여부를 알리는 글 (D-342 가-9, D-373)."""
     damage = to_crop_bbox(data.damage_bbox, crop_rect)
     corners = ", ".join(str(to_crop_point(p, crop_rect)) for p in data.floor_corners)
     if data.visible:
@@ -136,7 +136,7 @@ def image_part(image: np.ndarray) -> dict:
     """BGR 이미지를 메모리에서 JPEG로 압축해 base64 글자로 요청에 넣을 조각을 만든다.
 
     cv2.imencode는 파일을 쓰지 않고 압축한 바이트를 돌려준다. 줄이지 않는다 (D-342 가-4).
-    품질은 사진의 긴 변에 따라 고른다 (D-372).
+    품질은 사진의 긴 변에 따라 고른다 (D-376).
     """
     ok, encoded = cv2.imencode(".jpg", image, [cv2.IMWRITE_JPEG_QUALITY, jpeg_quality(image)])
     if not ok:

@@ -62,7 +62,7 @@ def is_stopped_vehicle(track: TrackBox, history: History, occluded: set[int]) ->
     """멈춘 차인가. 멈춘 차에는 덩어리를 붙이지 않는다 (문 덩어리가 차에 묻히지 않게, D-197).
 
     occluded는 이 프레임의 "가려진 주차 차" 트랙 번호다 (parking_spots.is_occluded_parked).
-    가려지면 사각형이 줄거나 옆 차로 뛰어 아래의 중심 이동 판정이 풀리므로, 먼저 멈춘 차로 본다 (D-374).
+    가려지면 사각형이 줄거나 옆 차로 뛰어 아래의 중심 이동 판정이 풀리므로, 먼저 멈춘 차로 본다 (D-378).
     """
     if track.cls not in VEHICLE_CLASSES:
         return False
