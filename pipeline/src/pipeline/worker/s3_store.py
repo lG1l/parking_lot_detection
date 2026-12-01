@@ -57,6 +57,11 @@ def candidates_key(video_id: int) -> str:
     return f"videos/{video_id}/candidates.jsonl"
 
 
+def tracks_key(video_id: int) -> str:
+    """분석 결과 버킷에 두는 트랙 결과 파일의 키. 클립을 만들 때 사람 전체를 가리는 데 쓴다."""
+    return f"videos/{video_id}/tracks.jsonl"
+
+
 def answers_key(video_id: int) -> str:
     """분석 결과 버킷에 두는 VLM 답 파일의 키 (라-9)."""
     return f"videos/{video_id}/vlm_answers.jsonl"
@@ -95,7 +100,7 @@ def upload_masked(store: S3Store | None, storage: Path, key: str) -> None:
 
 
 def upload_resume_file(store: S3Store | None, path: Path, key: str) -> None:
-    """이어서 하기용 파일(후보 목록·VLM 답)을 분석 결과 버킷에 올린다 (라-9)."""
+    """이어서 하기용 파일(후보 목록·트랙 결과·VLM 답)을 분석 결과 버킷에 올린다 (라-9)."""
     if store is None:
         return
     store.client.upload_file(str(path), store.bucket_prefix + ANALYSIS_SUFFIX, key)

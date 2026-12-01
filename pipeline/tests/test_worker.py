@@ -406,6 +406,9 @@ def _resume_setup(monkeypatch, status, candidate_ids):
         path = Path(out_dir) / stage2.DIR_CANDIDATES / stage2.CANDIDATES_NAME
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(json.dumps(_candidate_line(50.0, 60.0)) + "\n")
+        tracks_path = Path(out_dir) / stage2.DIR_TRACKS / stage2.TRACKS_NAME
+        tracks_path.parent.mkdir(parents=True, exist_ok=True)
+        tracks_path.write_text("tracks\n")
 
     def fake_score(video_path, input_path, out_dir, on_answer, use_saved):
         calls.append(f"score(use_saved={use_saved})")
@@ -452,6 +455,8 @@ def test_resume_stage2_from_empty_bucket(tmp_path, monkeypatch):
     assert paths.raw_video_path(tmp_path, RAW_KEY).read_bytes() == b"video"
     uploaded = store.client.get_object(Bucket="p-analysis", Key=s3_store.candidates_key(7))
     assert json.loads(uploaded["Body"].read()) == _candidate_line(50.0, 60.0)
+    uploaded = store.client.get_object(Bucket="p-analysis", Key=s3_store.tracks_key(7))
+    assert uploaded["Body"].read() == b"tracks\n"
 
 
 @mock_aws
@@ -466,6 +471,7 @@ def test_resume_stage2_from_saved_files(tmp_path, monkeypatch):
     answer = json.dumps({"start_sec": 12.0, "end_sec": 22.0, "vlm_score": 7, "reason": "이유"})
     store.client.put_object(Bucket="p-analysis", Key=s3_store.candidates_key(7), Body=candidates)
     store.client.put_object(Bucket="p-analysis", Key=s3_store.answers_key(7), Body=answer + "\n")
+    store.client.put_object(Bucket="p-analysis", Key=s3_store.tracks_key(7), Body=b"tracks\n")
     calls = _resume_setup(monkeypatch, "stage2_running", [])
     mode = s3_store.Mode(store, resume=True)
 
@@ -476,6 +482,7 @@ def test_resume_stage2_from_saved_files(tmp_path, monkeypatch):
     candidates_path = out_dir / stage2.DIR_CANDIDATES / stage2.CANDIDATES_NAME
     assert load_clips(str(candidates_path)) == [(12.0, 22.0), (30.0, 40.0)]
     assert read_answers(str(out_dir / stage2.DIR_SCORES)) == {(12.0, 22.0): (7, "이유")}
+    assert (out_dir / stage2.DIR_TRACKS / stage2.TRACKS_NAME).read_text() == "tracks\n"
     # input.json은 DB의 값으로 다시 쓴다
     assert json.loads((out_dir / stage2.INPUT_NAME).read_text()) == {
         "vehicle": {"v": 1},
@@ -490,12 +497,26 @@ def test_resume_stage2_with_candidate_rows(tmp_path, monkeypatch, status):
     store = _s3_store()
     store.client.put_object(Bucket="p-raw", Key=RAW_KEY, Body=b"video")
     store.client.put_object(Bucket="p-analysis", Key=s3_store.candidates_key(7), Body=b"")
+    store.client.put_object(Bucket="p-analysis", Key=s3_store.tracks_key(7), Body=b"tracks\n")
     calls = _resume_setup(monkeypatch, status, [41, 42])
     mode = s3_store.Mode(store, resume=True)
 
     assert stage2.handle_stage2(None, tmp_path, 42, "w.pt", "models", mode) is True
 
     assert calls == ["reset", "clips", "ready"]
+    tracks_path = paths.job_dir(tmp_path, 42) / stage2.DIR_TRACKS / stage2.TRACKS_NAME
+    assert tracks_path.read_text() == "tracks\n"
+
+
+@mock_aws
+def test_resume_clips_stops_when_tracks_are_nowhere(tmp_path):
+    # 후보 목록은 버킷에 있는데 트랙 결과가 버킷에도 작업 폴더에도 없으면 알려진 오류로 멈춘다
+    store = _s3_store()
+    store.client.put_object(Bucket="p-analysis", Key=s3_store.candidates_key(7), Body=b"")
+    job = SimpleNamespace(video_id=7)
+
+    with pytest.raises(stage2.StoppedError, match="트랙 결과 파일"):
+        stage2.require_candidates(tmp_path, 42, job, s3_store.Mode(store, resume=True))
 
 
 def test_resume_off_keeps_stopped_job(tmp_path, monkeypatch):

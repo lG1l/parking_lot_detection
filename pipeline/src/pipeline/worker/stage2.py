@@ -33,7 +33,9 @@ from pipeline.chain import (
     DIR_CANDIDATES,
     DIR_CLIPS,
     DIR_SCORES,
+    DIR_TRACKS,
     READY_CLIPS,
+    TRACKS_NAME,
     run_analysis_job,
     run_detection_job,
     run_masking_job,
@@ -222,8 +224,19 @@ def prepare_job(storage: Path, job_id: int, job, vehicle: dict, damage: dict, mo
         write_input_json(job_dir(storage, job_id), vehicle, damage)
 
 
+def require_tracks(storage: Path, job_id: int, job, mode: Mode) -> None:
+    """클립을 만들 때 읽는 트랙 결과 파일을 버킷에서 가져온다 (사람 전체 가리기에 쓴다).
+
+    버킷에 없으면 작업 폴더의 것을 쓰고, 거기에도 없으면 알려진 오류로 멈춘다.
+    """
+    path = job_dir(storage, job_id) / DIR_TRACKS / TRACKS_NAME
+    fetched = s3_store.fetch_resume_file(mode.store, s3_store.tracks_key(job.video_id), path)
+    if not fetched and not path.is_file():
+        raise FileNotFoundError(f"트랙 결과 파일이 버킷에도 작업 폴더에도 없습니다: {path}")
+
+
 def require_candidates(storage: Path, job_id: int, job, mode: Mode) -> None:
-    """클립을 만들 때 읽는 후보 목록을 버킷에서 가져온다 (라-13).
+    """클립을 만들 때 읽는 후보 목록과 트랙 결과 파일을 버킷에서 가져온다 (라-13).
 
     버킷에 없으면 작업 폴더의 것을 쓰고, 거기에도 없으면 알려진 오류로 멈춘다.
     """
@@ -234,12 +247,13 @@ def require_candidates(storage: Path, job_id: int, job, mode: Mode) -> None:
         )
         if not fetched and not path.is_file():
             raise FileNotFoundError(f"후보 목록이 버킷에도 작업 폴더에도 없습니다: {path}")
+        require_tracks(storage, job_id, job, mode)
 
 
 def resume_analysis(storage: Path, job_id: int, job, weights_path: str, mode: Mode) -> None:
     """순서 2~3: 버킷에 후보 목록이 있으면 탐지를 건너뛰고, 답이 있는 후보는 VLM을 부르지 않는다.
 
-    후보 목록은 만들자마자, VLM 답은 하나 적을 때마다 분석 결과 버킷에 올린다 (라-9).
+    후보 목록과 트랙 결과 파일은 만들자마자, VLM 답은 하나 적을 때마다 분석 결과 버킷에 올린다 (라-9).
     """
     out_dir = job_dir(storage, job_id)
     video_path = str(raw_video_path(storage, job.s3_key))
@@ -255,8 +269,13 @@ def resume_analysis(storage: Path, job_id: int, job, weights_path: str, mode: Mo
     with stopping_at("분석"):
         if s3_store.fetch_resume_file(mode.store, candidates_key, candidates_path):
             print(f"job {job_id}: 후보 목록을 버킷에서 가져왔다 (탐지를 건너뛴다)", flush=True)
+            require_tracks(storage, job_id, job, mode)
         else:
             run_detection_job(video_path, input_path, weights_path, str(out_dir))
+            # 트랙 결과를 먼저 올린다. 후보 목록이 버킷에 있으면 트랙 결과도 있어야 탐지를 건너뛸 수 있다
+            s3_store.upload_resume_file(
+                mode.store, out_dir / DIR_TRACKS / TRACKS_NAME, s3_store.tracks_key(job.video_id)
+            )
             s3_store.upload_resume_file(mode.store, candidates_path, candidates_key)
         if not s3_store.fetch_resume_file(mode.store, answers_key, answers_path):
             # 버킷에 있는 것이 기준이다. 올리지 못한 채 작업 폴더에만 남은 답은 쓰지 않는다
