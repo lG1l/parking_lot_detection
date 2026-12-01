@@ -1,10 +1,19 @@
 import json
 
+import httpx
 import numpy as np
+import openai
 import pytest
 
 from pipeline.candidates.s1_base.inputs import AnalysisInput
-from pipeline.vlm.call import FormatError, parse_score
+from pipeline.vlm.call import (
+    FALLBACK_MODEL,
+    FormatError,
+    from_responses,
+    parse_score,
+    send_with_fallback,
+    to_responses_request,
+)
 from pipeline.vlm.frames import CandidateFrames, VlmFrame
 from pipeline.vlm.request import SCORE_MAX, SCORE_MIN, TOOL_NAME, build_request, guide_text
 
@@ -108,3 +117,107 @@ def test_정상_응답에서_점수와_근거를_읽는다():
 def test_형식이_틀린_응답은_형식_오류다(response):
     with pytest.raises(FormatError):
         parse_score(response)
+
+
+def _rejected(message: str) -> openai.BadRequestError:
+    response = httpx.Response(400, request=httpx.Request("POST", "https://example.invalid"))
+    return openai.BadRequestError(message, response=response, body=None)
+
+
+def _raising(error: Exception):
+    def send(request: dict) -> dict:
+        raise error
+
+    return send
+
+
+MEDIA_LIMIT = "Error code: 400 - media inputs exceed the remaining encoded media budget"
+
+
+def test_사진_한도로_거절되면_모델_이름만_바꿔_다시_보낸다():
+    sent = []
+
+    def fallback(request: dict) -> dict:
+        sent.append(request)
+        return {"ok": True}
+
+    request = {"model": "bedrock-gpt-6-luna", "messages": ["m"]}
+    assert send_with_fallback(request, _raising(_rejected(MEDIA_LIMIT)), fallback) == {"ok": True}
+    assert sent == [{"model": FALLBACK_MODEL, "messages": ["m"]}]
+    assert request["model"] == "bedrock-gpt-6-luna"  # 원래 요청은 바꾸지 않는다
+
+
+def test_다른_거절이나_다시_보낼_곳이_없으면_오류를_그대로_올린다():
+    def fallback(request: dict) -> dict:
+        raise AssertionError("다시 보내면 안 된다")
+
+    with pytest.raises(openai.BadRequestError):
+        send_with_fallback({}, _raising(_rejected("Error code: 400 - invalid tool")), fallback)
+    with pytest.raises(openai.BadRequestError):
+        send_with_fallback({}, _raising(_rejected(MEDIA_LIMIT)), None)
+
+
+def test_거절이_없으면_다시_보내지_않는다():
+    assert send_with_fallback({}, lambda request: {"ok": 1}, _raising(AssertionError())) == {
+        "ok": 1
+    }
+
+
+def test_채팅_형식_요청을_Responses_형식으로_바꾼다():
+    request = {
+        "model": "gpt-6-luna",
+        "temperature": 0,
+        "messages": [
+            {"role": "system", "content": "지시문"},
+            {
+                "role": "user",
+                "content": [
+                    {"type": "text", "text": "글"},
+                    {"type": "image_url", "image_url": {"url": "data:image/jpeg;base64,AA"}},
+                ],
+            },
+        ],
+        "tools": [{"type": "function", "function": {"name": "submit_score", "parameters": {}}}],
+        "tool_choice": {"type": "function", "function": {"name": "submit_score"}},
+    }
+    assert to_responses_request(request) == {
+        "model": "gpt-6-luna",
+        "instructions": "지시문",
+        "input": [
+            {
+                "role": "user",
+                "content": [
+                    {"type": "input_text", "text": "글"},
+                    {"type": "input_image", "image_url": "data:image/jpeg;base64,AA"},
+                ],
+            }
+        ],
+        "tools": [{"type": "function", "name": "submit_score", "parameters": {}}],
+        "tool_choice": {"type": "function", "name": "submit_score"},
+    }
+
+
+def test_Responses_응답에서_점수와_근거를_꺼낸다():
+    response = {
+        "model": "gpt-6-luna",
+        "output": [
+            {"type": "reasoning"},
+            {
+                "type": "function_call",
+                "name": "submit_score",
+                "arguments": '{"reason": "근거", "score": 70}',
+            },
+        ],
+        "usage": {"input_tokens": 10, "output_tokens": 2},
+    }
+    converted = from_responses(response)
+    assert parse_score(converted) == (70, "근거")
+    assert converted["usage"] == {"prompt_tokens": 10, "completion_tokens": 2}
+
+
+def test_Responses_응답이_잘렸거나_도구_호출이_없으면_형식_오류다():
+    cut = {"output": [], "incomplete_details": {"reason": "max_output_tokens"}}
+    with pytest.raises(FormatError):
+        parse_score(from_responses(cut))
+    with pytest.raises(FormatError):
+        parse_score(from_responses({"output": [{"type": "message"}]}))

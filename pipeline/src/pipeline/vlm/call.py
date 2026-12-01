@@ -4,12 +4,14 @@
     uv run --env-file .env python -m pipeline.vlm.call <영상> <입력 JSON> <candidates.jsonl> <후보 번호>
 
 한 번만 보낸다. 재시도·재호출은 7-다 몫이다 (D-343 나-9). 파일은 만들지 않는다.
-보내는 프레임은 비식별화하지 않은 원본 크롭이라 학교 대체 LLM API로만 보낸다 (불변 조건 3).
+보내는 프레임은 비식별화하지 않은 원본 크롭이다 (불변 조건 3). 학교 대체 LLM API로 보내고,
+사진 한도로 거절된 요청만 팀장의 OpenAI API로 다시 보낸다 (D-385).
 """
 
 import json
 import os
 import sys
+from collections.abc import Callable
 
 import openai
 
@@ -26,6 +28,17 @@ BASE_URL = "https://bedrock.nxtcloud.kr/v1"
 # 키를 읽는 환경변수 이름. 값은 팀장이 pipeline/.env에 직접 넣는다 (D-277)
 KEY_ENV = "LLM_API_KEY"
 
+# 학교 API가 사진 한도로 거절한 요청만 다시 보내는 OpenAI API (D-385). 키가 없으면 다시 보내지 않는다.
+# 모델 이름은 학교 이름에서 bedrock-을 뗀 것이다. OpenAI에서 이 이름이 맞는지는 아직 확인하지 않았다
+FALLBACK_KEY_ENV = "OPENAI_API_KEY"
+FALLBACK_MODEL = "gpt-6-luna"
+
+# 사진 한도 거절(400)의 오류 글에 들어 있는 말 (D-376의 실측)
+MEDIA_LIMIT_TEXT = "media inputs exceed"
+
+# 요청(딕셔너리)을 보내 응답(딕셔너리)을 받는 함수. 테스트에서는 가짜를 넣는다
+Send = Callable[[dict], dict]
+
 
 class CallError(Exception):
     """호출을 시작할 수 없다 (키가 없다, 후보가 없다 등)."""
@@ -33,6 +46,84 @@ class CallError(Exception):
 
 class FormatError(Exception):
     """응답이 점수 제출 도구의 형식을 따르지 않았다 (D-93)."""
+
+
+def send_with_fallback(request: dict, primary: Send, fallback: Send | None) -> dict:
+    """primary로 보내고, 사진 한도로 거절되면 모델 이름만 바꿔 fallback으로 한 번 다시 보낸다 (D-385).
+
+    다른 오류와 fallback이 없을 때의 거절은 그대로 올린다.
+    """
+    try:
+        return primary(request)
+    except openai.BadRequestError as e:
+        if fallback is None or MEDIA_LIMIT_TEXT not in str(e):
+            raise
+        print(f"학교 API가 사진 한도로 거절했다. OpenAI API({FALLBACK_MODEL})로 다시 보낸다")
+        return fallback({**request, "model": FALLBACK_MODEL})
+
+
+def to_responses_request(request: dict) -> dict:
+    """채팅 형식 요청을 OpenAI Responses API 형식으로 바꾼다. 내용은 같고 모양만 다르다.
+
+    OpenAI의 /v1/chat/completions는 이 모델에서 추론을 켠 채로 함수 도구를 받지 않아 /v1/responses로 보낸다.
+    temperature는 넣지 않는다. OpenAI가 이 모델에서 받지 않는다 (400 Unsupported parameter).
+    """
+    system, user = request["messages"]
+    parts = [
+        {"type": "input_text", "text": part["text"]}
+        if part["type"] == "text"
+        else {"type": "input_image", "image_url": part["image_url"]["url"]}
+        for part in user["content"]
+    ]
+    return {
+        "model": request["model"],
+        "instructions": system["content"],
+        "input": [{"role": "user", "content": parts}],
+        "tools": [{"type": "function", **tool["function"]} for tool in request["tools"]],
+        "tool_choice": {"type": "function", "name": request["tool_choice"]["function"]["name"]},
+    }
+
+
+def from_responses(response: dict) -> dict:
+    """Responses API 응답을 parse_score와 출력이 읽는 채팅 형식 응답으로 바꾼다."""
+    calls = [item for item in response.get("output") or [] if item.get("type") == "function_call"]
+    cut = (response.get("incomplete_details") or {}).get("reason") == "max_output_tokens"
+    usage = response.get("usage") or {}
+    return {
+        "model": response.get("model"),
+        "choices": [
+            {
+                "finish_reason": "length" if cut else "tool_calls",
+                "message": {
+                    "tool_calls": [
+                        {"function": {"name": call["name"], "arguments": call["arguments"]}}
+                        for call in calls
+                    ]
+                },
+            }
+        ],
+        "usage": {
+            "prompt_tokens": usage.get("input_tokens"),
+            "completion_tokens": usage.get("output_tokens"),
+        },
+    }
+
+
+def make_send(key: str) -> Send:
+    """학교 API로 보내는 함수를 만든다. 환경변수에 OpenAI 키가 있으면 사진 한도 거절만 그쪽으로 다시 보낸다."""
+    # max_retries=0: SDK가 몰래 다시 보내지 않게 한다 (D-343 나-9, D-344 다-4)
+    school = openai.OpenAI(api_key=key, base_url=BASE_URL, max_retries=0)
+    fallback_key = os.environ.get(FALLBACK_KEY_ENV)
+    own = openai.OpenAI(api_key=fallback_key, max_retries=0) if fallback_key else None
+
+    def create(client: openai.OpenAI) -> Send:
+        return lambda request: client.chat.completions.create(**request).model_dump()
+
+    def create_own(request: dict) -> dict:
+        return from_responses(own.responses.create(**to_responses_request(request)).model_dump())
+
+    fallback = create_own if own else None
+    return lambda request: send_with_fallback(request, create(school), fallback)
 
 
 def parse_score(response: dict) -> tuple[int, str]:
@@ -97,9 +188,7 @@ def run_call(video_path: str, input_path: str, candidates_path: str, number: int
         print("파손 사진은 아직 넣지 않는다")
     request = build_request(candidate, data, crop_rect)
 
-    # max_retries=0: SDK가 몰래 다시 보내지 않게 한다. 한 번만 보낸다 (D-343 나-9)
-    client = openai.OpenAI(api_key=key, base_url=BASE_URL, max_retries=0)
-    response = client.chat.completions.create(**request).model_dump()
+    response = make_send(key)(request)
     score, reason = parse_score(response)
 
     usage = response.get("usage") or {}
@@ -107,7 +196,7 @@ def run_call(video_path: str, input_path: str, candidates_path: str, number: int
         f"후보 {candidate.number} · {candidate.start_sec:g}~{candidate.end_sec:g}초"
         f" · 판정 프레임 {len(candidate.frames)}장"
     )
-    print(f"모델: {MODEL}")
+    print(f"모델: {response.get('model') or MODEL}")
     print(f"점수: {score}")
     print(f"근거: {reason}")
     print(f"토큰: 입력 {usage.get('prompt_tokens')} · 출력 {usage.get('completion_tokens')}")

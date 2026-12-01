@@ -7,7 +7,8 @@
 API 오류가 나면 재시도 없이 멈추고 점수 파일을 쓰지 않는다 (D-344 다-4).
 후보 하나가 끝날 때마다 답 파일(answers.jsonl)에 한 줄을 덧붙인다. "저장된 답 쓰기"를 켜면
 다시 돌 때 답이 있는 후보를 부르지 않는다 (D-363 라-12).
-보내는 프레임은 비식별화하지 않은 원본 크롭이라 학교 대체 LLM API로만 보낸다 (불변 조건 3).
+보내는 프레임은 비식별화하지 않은 원본 크롭이다 (불변 조건 3). 학교 대체 LLM API로 보내고,
+사진 한도로 거절된 요청만 팀장의 OpenAI API로 다시 보낸다 (D-385).
 """
 
 import json
@@ -22,7 +23,15 @@ from pipeline.candidates.s1_base.crop import CropError
 from pipeline.candidates.s1_base.inputs import InputError, load_input
 from pipeline.candidates.s1_base.preview import video_size
 from pipeline.candidates.s1_base.roi import RoiError, build_roi
-from pipeline.vlm.call import BASE_URL, KEY_ENV, CallError, FormatError, has_photo, parse_score
+from pipeline.vlm.call import (
+    KEY_ENV,
+    CallError,
+    FormatError,
+    Send,
+    has_photo,
+    make_send,
+    parse_score,
+)
 from pipeline.vlm.frames import CandidateFrames, iter_candidate_frames, load_clips
 from pipeline.vlm.request import MODEL, build_request, with_format_error
 
@@ -38,9 +47,6 @@ ANSWERS_NAME = "answers.jsonl"
 # list_kind의 값 (04장 candidates)
 LIST_MAIN = "main"  # 점수가 나온 후보군 목록
 LIST_PARSE_FAILED = "parse_failed"  # 끝내 형식이 틀린 파싱 실패 목록
-
-# 요청(딕셔너리)을 보내 응답(딕셔너리)을 받는 함수. 테스트에서는 가짜를 넣는다
-Send = Callable[[dict], dict]
 
 # 답 한 줄을 적은 뒤 부를 함수. 답 파일의 경로를 받는다 (AWS 모드의 워커가 버킷에 올리는 데 쓴다)
 OnAnswer = Callable[[str], None]
@@ -242,11 +248,7 @@ def run_score(
     if has_photo(input_path):
         print("파손 사진은 아직 넣지 않는다")
 
-    # max_retries=0: SDK가 몰래 다시 보내지 않게 한다. 장애가 나면 그대로 멈춘다 (D-344 다-4)
-    client = openai.OpenAI(api_key=key, base_url=BASE_URL, max_retries=0)
-
-    def send(request: dict) -> dict:
-        return client.chat.completions.create(**request).model_dump()
+    send = make_send(key)
 
     print(f"모델: {MODEL} · 후보 {len(clips)}개")
     results = score_candidates(
