@@ -31,11 +31,11 @@ def test_box_is_cut_to_display_or_dropped():
     assert to_display_box([600, 400, 655, 430], DISPLAY) is None
 
 
-def test_sigma_is_a_third_of_short_side_before_cut():
-    assert blur_sigma([100, 100, 160, 130]) == pytest.approx(10.0)  # 60×30
-    assert blur_sigma([100, 100, 109, 110]) == pytest.approx(3.0)  # 9×10
+def test_sigma_is_half_of_short_side_before_cut():
+    assert blur_sigma([100, 100, 160, 130]) == pytest.approx(15.0)  # 60×30
+    assert blur_sigma([100, 100, 109, 110]) == pytest.approx(4.5)  # 9×10
     # 걸친 박스도 자르기 전 높이 30으로 잰다
-    assert blur_sigma([640, 330, 670, 360]) == pytest.approx(10.0)
+    assert blur_sigma([640, 330, 670, 360]) == pytest.approx(15.0)
 
 
 def test_blur_changes_only_inside_box():
@@ -93,7 +93,7 @@ def test_mask_frame_counts_whole_person_boxes_apart():
     assert mask_frame(image, dets, (0, 0, 80, 60)) == (0, 1, 1, 0)
 
 
-def test_whole_person_box_is_blurred_at_half_of_face_strength(monkeypatch):
+def test_whole_person_box_is_blurred_at_two_thirds_of_face_strength(monkeypatch):
     sigmas = []
     monkeypatch.setattr(mask, "blur_box", lambda image, box, sigma: sigmas.append(sigma))
     image = np.zeros((200, 200, 3), dtype=np.uint8)
@@ -102,4 +102,4 @@ def test_whole_person_box_is_blurred_at_half_of_face_strength(monkeypatch):
 
     mask_frame(image, dets, (0, 0, 200, 200))
 
-    assert sigmas == [pytest.approx(20), pytest.approx(10)]
+    assert sigmas == [pytest.approx(30), pytest.approx(20)]
