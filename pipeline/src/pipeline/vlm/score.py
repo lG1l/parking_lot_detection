@@ -1,11 +1,12 @@
-"""후보 모두를 하나씩 불러 점수·근거·순위를 점수 파일(scores.jsonl)에 쓴다 (D-344). 명령의 진입점이다.
+"""후보 모두를 불러 점수·근거·순위를 점수 파일(scores.jsonl)에 쓴다 (D-344). 명령의 진입점이다.
 
 실행 (pipeline/ 폴더에서. --env-file이 .env의 LLM_API_KEY를 환경변수로 넣어 준다):
     uv run --env-file .env python -m pipeline.vlm.score <영상> <입력 JSON> <candidates.jsonl> <출력 폴더>
 
 형식이 틀린 응답은 오류 글을 붙여 다시 부르고, 끝내 실패한 후보는 파싱 실패 목록으로 보낸다 (D-93).
+후보마다 호출 하나이고 여러 후보를 동시에 보낸다 (D-398).
 API 오류가 나면 재시도 없이 멈추고 점수 파일을 쓰지 않는다 (D-344 다-4).
-후보 하나가 끝날 때마다 답 파일(answers.jsonl)에 한 줄을 덧붙인다. "저장된 답 쓰기"를 켜면
+답이 나온 후보는 답 파일(answers.jsonl)에 한 줄씩 덧붙인다. "저장된 답 쓰기"를 켜면
 다시 돌 때 답이 있는 후보를 부르지 않는다 (D-363 라-12).
 보내는 프레임은 비식별화하지 않은 원본 크롭이다 (불변 조건 3). 학교 대체 LLM API로 보내고,
 사진 한도로 거절된 요청만 팀장의 OpenAI API로 다시 보낸다 (D-385).
@@ -15,6 +16,7 @@ import json
 import os
 import sys
 from collections.abc import Callable, Iterable
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 
 import openai
@@ -37,6 +39,9 @@ from pipeline.vlm.request import MODEL, build_request, with_format_error
 
 # VLM 점수 형식 실패 시 최대 호출 수 (01장 1.6). 최초 호출을 포함한다
 MAX_FORMAT_CALLS = 3
+
+# 동시에 보내는 후보 수 (D-398). 학교 API의 한도는 확인하지 않았다
+MAX_CONCURRENT_CALLS = 12
 
 # 점수 파일의 이름 (04장 4.8)
 SCORES_NAME = "scores.jsonl"
@@ -118,10 +123,11 @@ def score_candidates(
     on_answer: OnAnswer | None = None,
     use_saved: bool = False,
 ) -> list[CandidateScore]:
-    """후보를 번호순으로 하나씩 부르고, 하나가 끝날 때마다 답을 적는다 (D-363 라-12).
+    """후보를 동시에 부르고, 답을 후보 번호순으로 적는다 (D-363 라-12, D-398).
 
     use_saved가 참이면 답 파일에 답이 있는 후보는 부르지 않고 그 답을 쓴다.
     거짓이면 앞선 실행의 답 파일을 지우고 모두 부른다 (지난 답이 섞이지 않게).
+    API 오류가 난 후보가 있으면 나머지 후보의 답을 적은 뒤 첫 오류를 올린다.
     """
     os.makedirs(out_dir, exist_ok=True)
     saved = read_answers(out_dir) if use_saved else {}
@@ -130,24 +136,41 @@ def score_candidates(
     if not use_saved and os.path.isfile(os.path.join(out_dir, ANSWERS_NAME)):
         os.remove(os.path.join(out_dir, ANSWERS_NAME))
 
-    results = []
-    # 동시 호출은 하지 않는다 (D-344 다-9)
-    for candidate in candidates:
-        clip = (candidate.start_sec, candidate.end_sec)
-        if clip in saved:
-            score, reason = saved[clip]
-            results.append(CandidateScore(score, reason, 0, 0))
-            continue
-        label = (
-            f"후보 {candidate.number}/{total}"
-            f" · {candidate.start_sec:g}~{candidate.end_sec:g}초"
-            f" · 판정 프레임 {len(candidate.frames)}장"
-        )
-        result = score_candidate(to_request(candidate), send, label)
-        results.append(result)
-        path = append_answer(out_dir, candidate, result)
-        if on_answer is not None:
-            on_answer(path)
+    pending = []  # (후보, 저장된 답 또는 진행 중인 호출)
+    with ThreadPoolExecutor(max_workers=MAX_CONCURRENT_CALLS) as pool:
+        for candidate in candidates:
+            clip = (candidate.start_sec, candidate.end_sec)
+            if clip in saved:
+                pending.append((candidate, CandidateScore(*saved[clip], 0, 0)))
+                continue
+            label = (
+                f"후보 {candidate.number}/{total}"
+                f" · {candidate.start_sec:g}~{candidate.end_sec:g}초"
+                f" · 판정 프레임 {len(candidate.frames)}장"
+            )
+            # 요청은 여기서 만든다. 영상은 이 스레드 하나만 읽는다
+            pending.append(
+                (candidate, pool.submit(score_candidate, to_request(candidate), send, label))
+            )
+
+        results = []
+        first_error = None
+        for candidate, item in pending:
+            if isinstance(item, CandidateScore):
+                results.append(item)
+                continue
+            try:
+                result = item.result()
+            except openai.APIError as e:
+                print(f"후보 {candidate.number}/{total} · API 오류: {type(e).__name__}")
+                first_error = first_error or e
+                continue
+            results.append(result)
+            path = append_answer(out_dir, candidate, result)
+            if on_answer is not None:
+                on_answer(path)
+    if first_error is not None:
+        raise first_error
     return results
 
 

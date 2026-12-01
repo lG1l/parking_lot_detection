@@ -14,7 +14,7 @@
 | 추적 | ByteTrack (`trackers` 2.6.1 고정) | 탐지 결과를 이어 트랙을 만든다. `supervision` 0.31.0부터 ByteTrack이 빠졌다. `opencv-python`을 함께 설치하므로 OpenCV를 직접 빌드하면(D-198) 충돌을 막아야 한다 | 팀장 | D-4, D-196, D-200 |
 | 비식별화 | 사람 탐지 + 번호판 탐지 후 모자이크 (모델은 UrbanAnonymizer D-FINE-X 1408, D-394) | PRD 3.1 | 팀장 | |
 | 영상 처리 | FFmpeg, OpenCV | 디코딩, 청크 분할, 클립 자르기, H.264 인코딩. OpenCV는 기본 pip 패키지로 시작하고, MOG2가 너무 느리면 GPU용으로 직접 빌드한다 | 팀장 | D-198 |
-| VLM | 학교 대체 LLM API (NxtCloud LLM Gateway, OpenAI 호환). 모델은 네 개를 시험해 보고 정한다 (D-274) | PRD 3.4. GPU 워커가 호출한다. 학교가 Bedrock 직접 권한 대신 준다 | 팀장 | D-6, D-14, D-274, D-276 |
+| VLM | 학교 대체 LLM API (NxtCloud LLM Gateway, OpenAI 호환). 모델은 `bedrock-gpt-6.1-sol` 하나다 (D-396. 시연 두 입력을 `bedrock-gpt-6-luna`와 견줘 확정했다) | PRD 3.4. GPU 워커가 호출한다. 학교가 Bedrock 직접 권한 대신 준다 | 팀장 | D-6, D-14, D-276, D-375, D-396 |
 | DB | PostgreSQL 16 (백엔드 EC2에 apt로 직접 설치, 로컬은 Docker `postgres:16`) | 백엔드와 GPU 워커가 함께 접속해야 한다. 추가 비용 없음 | 팀원 2 | D-17, D-144 |
 | 작업 대기열 | AWS SQS 표준 대기열 1개 | 백엔드 → GPU 워커 작업 전달. 재전달 기본 제공, 무료 범위. DLQ는 두지 않는다 | 팀원 2, 팀장 | D-16, D-56 |
 | 파일 저장소 | AWS S3 (비공개) | 업로드·재생 모두 presigned URL로 직접 | 팀장, 팀원 2 | D-9, D-18 |

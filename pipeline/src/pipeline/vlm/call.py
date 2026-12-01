@@ -29,9 +29,9 @@ BASE_URL = "https://bedrock.nxtcloud.kr/v1"
 KEY_ENV = "LLM_API_KEY"
 
 # 학교 API가 사진 한도로 거절한 요청만 다시 보내는 OpenAI API (D-385). 키가 없으면 다시 보내지 않는다.
-# 모델 이름은 학교 이름에서 bedrock-을 뗀 것이다. OpenAI에서 이 이름이 맞는지는 아직 확인하지 않았다
+# 모델 이름은 학교 이름에서 bedrock-을 뗀 것이다 (D-396)
 FALLBACK_KEY_ENV = "OPENAI_API_KEY"
-FALLBACK_MODEL = "gpt-6-luna"
+FALLBACK_MODEL = "gpt-6.1-sol"
 
 # 사진 한도 거절(400)의 오류 글에 들어 있는 말 (D-376의 실측)
 MEDIA_LIMIT_TEXT = "media inputs exceed"
