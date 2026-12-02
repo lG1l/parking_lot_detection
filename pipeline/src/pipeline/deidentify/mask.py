@@ -61,7 +61,7 @@ def load_boxes(boxes_path: str) -> dict[float, list[Det]]:
     with open(boxes_path) as boxes_file:
         for line in boxes_file:
             row = json.loads(line)
-            # 탐지 파일을 바로 받았을 때 혼자서는 가리지 않는 박스는 뺀다 (추적이 이어 붙일 때만 가린다).
+            # 예전 탐지 파일에 남아 있는 낮은 점수 박스는 뺀다 (지금 탐지 파일에는 가리는 박스만 있다).
             # 추적이 쓴 가릴 박스 파일에는 점수가 없고, 모두 가린다
             table[row["t"]] = [det for det in row["dets"] if "conf" not in det or not is_low(det)]
     return table

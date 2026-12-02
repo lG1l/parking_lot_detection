@@ -24,13 +24,11 @@ from bisect import bisect_left
 from pipeline.candidates.s1_base.preview import video_size
 from pipeline.deidentify.clips import ClipError, video_fps
 from pipeline.deidentify.detect import (
-    KEEP_FLOORS,
     LARGE_BOX_PX,
     LARGE_THRESHOLD,
     THRESHOLDS,
     Det,
     DetectError,
-    is_low,
 )
 
 # 저자 코드의 클래스 번호 ↔ 탐지 파일의 이름
@@ -163,32 +161,22 @@ def load_tracker(model_dir: str):
     return offline_tracker
 
 
-def _tracker_score(det: Det) -> float:
-    """추적기에 넘길 점수. 혼자서는 가리지 않는 박스는 임계값 아래로 낮춘다."""
-    if is_low(det):
-        return min(det["conf"], THRESHOLDS[det["cls"]] - 0.001)
-    return det["conf"]
-
-
 def tracker_inputs(run: list[Row], tracker):
     """묶음 한 개를 저자 추적기가 받는 모양으로 바꾼다: (상수 묶음, {프레임 순서: [(종류, 점수, 박스)]}).
 
     임계값은 우리 탐지 임계값(D-346)을 주고, 나머지 상수(틈 0.5초, 연장 0.25초 등)는 저자 기본값이다.
-    임계값보다 낮은 박스는 탐지 파일에 남긴 하한까지 확정된 트랙에 이어 붙이는 데만 쓰인다.
-    저자 추적기는 임계값 이상이면 크기와 상관없이 그 프레임에서 바로 가린다. 점수가 낮은 큰 박스는
-    점수를 임계값 바로 아래로 낮춰 넘겨 바로 가리지 않게 한다 (트랙에 이어 붙는 것은 그대로다).
+    탐지 파일에는 가리는 박스만 있다. 잇기 하한도 임계값과 같게 줘서 더 낮은 박스를 이어 붙이지 않는다.
     """
     thresholds = {_CATEGORY[name]: value for name, value in THRESHOLDS.items()}
-    floors = {_CATEGORY[name]: value for name, value in KEEP_FLOORS.items()}
     params = tracker.TrackerParams(
         thresholds=thresholds,
         confirm=dict(thresholds),
-        floors=floors,
+        floors=dict(thresholds),
         large_px=LARGE_BOX_PX,
         large_confirm=LARGE_THRESHOLD,
     )
     detections = {
-        i: [(_CATEGORY[det["cls"]], _tracker_score(det), det["bbox"]) for det in dets]
+        i: [(_CATEGORY[det["cls"]], det["conf"], det["bbox"]) for det in dets]
         for i, (_, dets) in enumerate(run)
     }
     return params, detections
