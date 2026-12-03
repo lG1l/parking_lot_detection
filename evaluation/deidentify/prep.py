@@ -157,7 +157,11 @@ def prep_chokepoint(only: list[str]):
         jpgs = {int(n[:-4]) for n in os.listdir(folder) if n.endswith(".jpg")}
         with open(os.path.join(folder, "all_file.txt"), encoding="utf-8") as f:
             listed = {int(line.strip()[:-4]) for line in f if line.strip()}
-        if not (set(numbers) == jpgs == listed):
+        bg_path = os.path.join(folder, "bg_img.txt")
+        if os.path.exists(bg_path):  # P2L_S2_C1.1의 all_file.txt에는 배경 이름 0~99가 섞여 있다 (D-417)
+            with open(bg_path, encoding="utf-8") as f:
+                listed -= {int(line.strip()[:-4]) for line in f if line.strip()} - jpgs
+        if not (set(numbers) == jpgs and listed <= jpgs):
             fail(f"{seq}: 정답 XML 프레임, jpg, all_file.txt가 서로 다릅니다")
 
         video_dir = os.path.join(WORK, "chokepoint", "videos")
