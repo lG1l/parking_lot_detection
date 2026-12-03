@@ -4,7 +4,7 @@
     uv run --env-file .env python -m pipeline.vlm.score <영상> <입력 JSON> <candidates.jsonl> <출력 폴더>
 
 형식이 틀린 응답은 오류 글을 붙여 다시 부르고, 끝내 실패한 후보는 파싱 실패 목록으로 보낸다 (D-93).
-후보마다 호출 하나이고 여러 후보를 동시에 보낸다 (D-398).
+후보마다 호출 하나이고 여러 후보를 동시에 보낸다 (D-410).
 API 오류가 나면 재시도 없이 멈추고 점수 파일을 쓰지 않는다 (D-344 다-4).
 답이 나온 후보는 답 파일(answers.jsonl)에 한 줄씩 덧붙인다. "저장된 답 쓰기"를 켜면
 다시 돌 때 답이 있는 후보를 부르지 않는다 (D-363 라-12).
@@ -40,7 +40,7 @@ from pipeline.vlm.request import MODEL, build_request, with_format_error
 # VLM 점수 형식 실패 시 최대 호출 수 (01장 1.6). 최초 호출을 포함한다
 MAX_FORMAT_CALLS = 3
 
-# 동시에 보내는 후보 수 (D-398). 학교 API의 한도는 확인하지 않았다
+# 동시에 보내는 후보 수 (D-410). 학교 API의 한도는 확인하지 않았다
 MAX_CONCURRENT_CALLS = 12
 
 # 점수 파일의 이름 (04장 4.8)
@@ -123,7 +123,7 @@ def score_candidates(
     on_answer: OnAnswer | None = None,
     use_saved: bool = False,
 ) -> list[CandidateScore]:
-    """후보를 동시에 부르고, 답을 후보 번호순으로 적는다 (D-363 라-12, D-398).
+    """후보를 동시에 부르고, 답을 후보 번호순으로 적는다 (D-363 라-12, D-410).
 
     use_saved가 참이면 답 파일에 답이 있는 후보는 부르지 않고 그 답을 쓴다.
     거짓이면 앞선 실행의 답 파일을 지우고 모두 부른다 (지난 답이 섞이지 않게).

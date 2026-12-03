@@ -35,7 +35,7 @@ from pipeline.deidentify.clips import (
 from pipeline.vlm.frames import load_clips
 
 # 모델 입력 크기 (D-FINE-X 1408). 저자 코드가 넣은 그림을 이 크기의 정사각형으로 늘린다.
-# 찌그러지지 않게 detect_frame이 여백을 붙여 정사각형으로 만들어 넣는다 (D-402)
+# 찌그러지지 않게 detect_frame이 여백을 붙여 정사각형으로 만들어 넣는다 (D-414)
 MODEL_INPUT_SIZE = 1408
 # 모델 폴더 안에서 꼭 있어야 하는 파일
 _MODEL_SCRIPT = "scripts/anonymize.py"
@@ -219,7 +219,7 @@ def detect_frame(detector, image: np.ndarray, crop: Rect) -> list[Det]:
     """원본 프레임 한 장을 분석 크롭으로 잘라 통째로 모델에 넣는다 (나-3).
 
     저자 코드는 그림을 정사각형으로 늘린다. 찌그러지지 않게 크롭 아래·오른쪽에 검은 여백을 붙여
-    정사각형으로 만들어 넣는다 (D-402). 여백이 아래·오른쪽이라 모델이 준 좌표는 크롭 좌표 그대로이고,
+    정사각형으로 만들어 넣는다 (D-414). 여백이 아래·오른쪽이라 모델이 준 좌표는 크롭 좌표 그대로이고,
     여백에 걸친 박스는 to_dets가 크롭 안으로 잘라 낸다. 정사각형 크롭(정지 장면 타일)에는 여백이 없다.
     """
     from PIL import Image

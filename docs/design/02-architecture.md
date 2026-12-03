@@ -551,7 +551,7 @@ CloudShell은 AWS 콘솔 안에서 여는 리눅스 터미널이다. 로그인�
 | 기타 GPT (4개) | `bedrock-gpt-5.5`, `bedrock-gpt-5.4`, `bedrock-gpt-oss-120b`, `bedrock-gpt-oss-20b` |
 
 - **2026-11-30: 위 12개 말고 가이드 목록의 `bedrock-gpt-6-luna`, `bedrock-gpt-6.1-sol`도 우리 키로 호출된다 (모두 14개). `bedrock-sonnet`은 수명이 끝나 404가 온다.**
-- VLM 모델은 `bedrock-gpt-6.1-sol` 하나다. 시연 두 입력을 `bedrock-gpt-6-luna`와 견줘 확정했다 (D-375, D-396. D-274의 네 모델 시험은 그만둔다).
+- VLM 모델은 `bedrock-gpt-6.1-sol` 하나다. 시연 두 입력을 `bedrock-gpt-6-luna`와 견줘 확정했다 (D-375, D-408. D-274의 네 모델 시험은 그만둔다).
 
 **가이드에 없어 구현 전에 실제 호출로 확인할 것** ⚠️ (C-18)
 

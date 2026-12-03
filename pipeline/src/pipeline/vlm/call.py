@@ -29,7 +29,7 @@ BASE_URL = "https://bedrock.nxtcloud.kr/v1"
 KEY_ENV = "LLM_API_KEY"
 
 # 학교 API가 사진 한도로 거절한 요청만 다시 보내는 OpenAI API (D-385). 키가 없으면 다시 보내지 않는다.
-# 모델 이름은 학교 이름에서 bedrock-을 뗀 것이다 (D-396)
+# 모델 이름은 학교 이름에서 bedrock-을 뗀 것이다 (D-408)
 FALLBACK_KEY_ENV = "OPENAI_API_KEY"
 FALLBACK_MODEL = "gpt-6.1-sol"
 
