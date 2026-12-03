@@ -34,7 +34,8 @@ from pipeline.deidentify.clips import (
 )
 from pipeline.vlm.frames import load_clips
 
-# 모델 입력 크기 (D-FINE-X 1408). 저자 코드가 화면을 이 크기의 정사각형으로 늘려 넣는다
+# 모델 입력 크기 (D-FINE-X 1408). 저자 코드가 넣은 그림을 이 크기의 정사각형으로 늘린다.
+# 찌그러지지 않게 detect_frame이 여백을 붙여 정사각형으로 만들어 넣는다 (D-402)
 MODEL_INPUT_SIZE = 1408
 # 모델 폴더 안에서 꼭 있어야 하는 파일
 _MODEL_SCRIPT = "scripts/anonymize.py"
@@ -215,14 +216,25 @@ def load_detector(model_dir: str):
 
 
 def detect_frame(detector, image: np.ndarray, crop: Rect) -> list[Det]:
-    """원본 프레임 한 장을 분석 크롭으로 잘라 통째로 모델에 넣는다 (나-3)."""
+    """원본 프레임 한 장을 분석 크롭으로 잘라 통째로 모델에 넣는다 (나-3).
+
+    저자 코드는 그림을 정사각형으로 늘린다. 찌그러지지 않게 크롭 아래·오른쪽에 검은 여백을 붙여
+    정사각형으로 만들어 넣는다 (D-402). 여백이 아래·오른쪽이라 모델이 준 좌표는 크롭 좌표 그대로이고,
+    여백에 걸친 박스는 to_dets가 크롭 안으로 잘라 낸다. 정사각형 크롭(정지 장면 타일)에는 여백이 없다.
+    """
     from PIL import Image
 
     x1, y1, x2, y2 = crop
     # OpenCV 프레임은 색 순서가 BGR이다. 저자 코드는 RGB 사진(PIL)을 받는다
     rgb = cv2.cvtColor(image[y1:y2, x1:x2], cv2.COLOR_BGR2RGB)
+    height, width = rgb.shape[:2]
+    side = max(width, height)
+    # 검은색(0)은 학습 때 여백(RandomZoomOut)을 채운 값과 같다
+    square = cv2.copyMakeBorder(
+        rgb, 0, side - height, 0, side - width, cv2.BORDER_CONSTANT, value=0
+    )
     # 모델에게는 가장 낮은 임계값으로 받고, 클래스별로 거르고 겹친 것을 합치는 것은 to_dets가 한다
-    raw = detector.predict(Image.fromarray(rgb), score_threshold=min(THRESHOLDS.values()))
+    raw = detector.predict(Image.fromarray(square), score_threshold=min(THRESHOLDS.values()))
     return to_dets(raw, crop)
 
 
