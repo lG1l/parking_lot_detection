@@ -114,6 +114,8 @@ def detect(channel: ChannelA, reduced: np.ndarray) -> tuple[sv.Detections, np.nd
         classes=channel.class_ids,
         device=channel.device,
         verbose=False,
+        # 반정밀도(FP16)로 계산한다. cpu에서는 ultralytics가 스스로 끈다
+        half=True,
         # 기본 설정이면 마스크가 모델 입력 크기(패딩 포함 640×384)로 나온다.
         # 켜면 넣은 이미지 크기(640×360)로 나와 줄인 프레임과 픽셀 자리가 맞는다
         retina_masks=True,
