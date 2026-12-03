@@ -26,7 +26,7 @@ ROOT = Path(__file__).resolve().parents[2]
 TOOL_DIR = ROOT / "evaluation" / "deidentify"
 DATA = ROOT / "local_storage" / "evaluation" / "deidentify"
 WORK = DATA / "work"
-SERVICE_COMMIT = "fd9dcfa"  # D-399
+SERVICE_COMMIT = "2d69fc0"  # D-418
 
 # 데이터 → (영상 폴더, 채점할 라벨 수). 라벨 수로 정답을 끝까지 준비했는지 본다
 DATASETS = {
@@ -51,7 +51,7 @@ def git(*args) -> str:
 
 
 def check_commits() -> str:
-    """서비스 코드가 fd9dcfa이고(D-399) 측정 도구가 커밋된 상태인지 본다. 도구 커밋을 돌려준다."""
+    """서비스 코드가 2d69fc0이고(D-418) 측정 도구가 커밋된 상태인지 본다. 도구 커밋을 돌려준다."""
     if subprocess.run(["git", "-C", str(ROOT), "diff", "--quiet", SERVICE_COMMIT, "--", "pipeline/"]).returncode != 0 \
             or git("status", "--porcelain", "--", "pipeline/").strip():
         fail(f"pipeline/이 {SERVICE_COMMIT}과 다르거나 커밋하지 않은 변경이 있습니다")
@@ -167,7 +167,7 @@ def write_report(path: Path, face, plate, service, tool, today, reference: bool)
         "",
         "## 고정한 조건 (9.7, 9.10)",
         "",
-        f"- 서비스 커밋 {service} (`pipeline/`, D-399), 도구 커밋 {tool}, 채점 날짜 {today}",
+        f"- 서비스 커밋 {service} (`pipeline/`, D-418), 도구 커밋 {tool}, 채점 날짜 {today}",
         "- 판정: 가릴 박스를 서비스의 `expand_box`(사방 10%)로 키운 범위로 본다. 얼굴은 두 눈이 모두, 번호판은 네 점 박스의 중심이 "
         "그 안(`x1 ≤ x < x2`)이면 가려진 것이다. 박스의 클래스는 따지지 않는다 (D-88, D-372, D-401).",
         "- 영상 하나를 후보 하나로 보고 분석 크롭을 화면 전체로 둔다. 서비스의 크롭 확대 효과가 빠져 서비스보다 보수적이다 (D-390).",
