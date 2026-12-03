@@ -8,6 +8,7 @@ import '../../app/theme.dart';
 import '../../core/push.dart';
 import '../../core/session.dart';
 import '../../core/widgets/common.dart';
+import 'auth_stage.dart';
 
 /// 2.1 로그인. 아래 [회원가입]으로 가입 화면에 간다 (D-356).
 class LoginPage extends ConsumerStatefulWidget {
@@ -76,13 +77,9 @@ class _LoginPageState extends ConsumerState<LoginPage> {
   @override
   Widget build(BuildContext context) {
     final loginError = _loginError;
-    final narrow = isNarrow(context);
     // 오른쪽: 검은 윗선 + 밑줄 입력칸 둘 + 넓은 알약 버튼 (캔버스 새 컨셉, D-305)
     final form = Container(
       padding: const EdgeInsets.only(top: 8),
-      decoration: const BoxDecoration(
-        border: Border(top: BorderSide(color: inkColor)),
-      ),
       child: AutofillGroup(
         child: Column(
           mainAxisSize: MainAxisSize.min,
@@ -153,42 +150,11 @@ class _LoginPageState extends ConsumerState<LoginPage> {
       ),
     );
     // 왼쪽: 로고 + 큰 제목
-    final heading = Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        Image.asset('assets/images/logo.png', height: 56, semanticLabel: '서비스 로고'),
-        const SizedBox(height: 24),
-        const PageHeading(title: '로그인하고 사건을 확인하세요', strong: '사건'),
-      ],
-    );
-    return Scaffold(
-      body: Stack(
-        children: [
-          const Positioned.fill(child: PageGlow()),
-          Center(
-            child: SingleChildScrollView(
-              padding: EdgeInsets.symmetric(horizontal: narrow ? 16 : 96, vertical: 24),
-              child: ConstrainedBox(
-                constraints: const BoxConstraints(maxWidth: 1200),
-                child: narrow
-                    ? Column(
-                        crossAxisAlignment: CrossAxisAlignment.stretch,
-                        children: [heading, const SizedBox(height: 32), form],
-                      )
-                    : Row(
-                        crossAxisAlignment: CrossAxisAlignment.center,
-                        children: [
-                          Expanded(child: heading),
-                          const SizedBox(width: 96),
-                          SizedBox(width: 440, child: form),
-                        ],
-                      ),
-              ),
-            ),
-          ),
-        ],
-      ),
+    // design_car: 사진 무대 위 흰 제목 + 유리 카드 양식
+    return AuthStage(
+      heading: const AuthHeading(title: '로그인하고 사건을 확인하세요', strong: '사건'),
+      form: form,
+      formWidth: 440,
     );
   }
 }

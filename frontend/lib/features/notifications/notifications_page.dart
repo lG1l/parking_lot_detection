@@ -591,7 +591,7 @@ class _Conversation extends StatelessWidget {
         Container(
           padding: const EdgeInsets.only(bottom: 14),
           decoration: const BoxDecoration(
-            border: Border(bottom: BorderSide(color: inkColor)),
+            border: Border(bottom: BorderSide(color: accentLineColor)),
           ),
           child: Text(
             person.name,
@@ -628,7 +628,7 @@ class _Conversation extends StatelessWidget {
         Container(
           padding: const EdgeInsets.only(top: 12),
           decoration: const BoxDecoration(
-            border: Border(top: BorderSide(color: inkColor)),
+            border: Border(top: BorderSide(color: accentLineColor)),
           ),
           child: _Composer(peer: peer, input: input, sending: sending, onSend: onSend),
         ),
@@ -646,14 +646,12 @@ class _Conversation extends StatelessWidget {
         return switch (m) {
           NoticeAccepted() => _NoticeCard(
             title: acceptedTitle(admin: admin),
-            emoji: acceptedEmoji,
             caseLine: title,
             mine: noticeIsMine(m, admin: admin),
             at: at,
           ),
           NoticeInvite() => _NoticeCard(
             title: inviteTitle(admin: admin),
-            emoji: inviteEmoji,
             caseLine: title,
             mine: noticeIsMine(m, admin: admin),
             at: at,
@@ -662,19 +660,17 @@ class _Conversation extends StatelessWidget {
                 ? _NoticeButton(label: '수락', onPressed: accepting.contains(c.id) ? null : () => onAccept(c))
                 : null,
           ),
-          NoticeStatus(:final video, title: final noticeTitle, :final emoji, :final problem, :final action) =>
-            _NoticeCard(
-              title: noticeTitle,
-              emoji: emoji,
-              problem: problem,
-              caseLine: title, // 작은 글씨는 사건 이름만 (D-297)
-              mine: noticeIsMine(m, admin: admin),
-              at: at,
-              // 카드는 누를 수 없고, 할 일이 남은 알림만 [수락]처럼 버튼으로 그 영상의 상태 화면에 간다 (D-304)
-              footer: action == null
-                  ? null
-                  : _NoticeButton(label: action, onPressed: () => context.go('/videos/${video.videoId}')),
-            ),
+          NoticeStatus(:final video, title: final noticeTitle, :final problem, :final action) => _NoticeCard(
+            title: noticeTitle,
+            problem: problem,
+            caseLine: title, // 작은 글씨는 사건 이름만 (D-297)
+            mine: noticeIsMine(m, admin: admin),
+            at: at,
+            // 카드는 누를 수 없고, 할 일이 남은 알림만 [수락]처럼 버튼으로 그 영상의 상태 화면에 간다 (D-304)
+            footer: action == null
+                ? null
+                : _NoticeButton(label: action, onPressed: () => context.go('/videos/${video.videoId}')),
+          ),
         };
     }
   }
@@ -700,13 +696,12 @@ class _DateDivider extends StatelessWidget {
   );
 }
 
-/// 알림 카드. 제목과 오른쪽 이모지, 아래 작은 글씨로 사건 이름만 적는다.
+/// 알림 카드. 제목과 아래 작은 글씨로 사건 이름만 적는다 (design_car: 이모지·픽토그램 없음).
 /// [problem]이면 제목을 실패 색으로 그린다. [mine]이면(내가 한 일) 오른쪽, 아니면 왼쪽에 둔다 (D-297).
 /// [at]이 있으면 카드 바깥 안쪽 옆에 시각(HH:mm)만 보인다. 카드 자체는 누를 수 없고, 할 일은 [footer] 버튼으로 한다 (D-304).
 class _NoticeCard extends StatelessWidget {
   const _NoticeCard({
     required this.title,
-    required this.emoji,
     required this.caseLine,
     this.problem = false,
     this.footer,
@@ -715,7 +710,6 @@ class _NoticeCard extends StatelessWidget {
   });
 
   final String title;
-  final String emoji;
   final String caseLine;
   final bool mine;
   final bool problem;
@@ -765,7 +759,6 @@ class _NoticeCard extends StatelessWidget {
                     ),
                   ),
                 ),
-                ExcludeSemantics(child: Text(emoji, style: const TextStyle(fontSize: 20, height: 1.2))),
               ],
             ),
             Text(
@@ -815,9 +808,13 @@ class _Bubble extends StatelessWidget {
         constraints: const BoxConstraints(maxWidth: 420),
         child: DecoratedBox(
           decoration: BoxDecoration(
-            color: mine ? pointLightColor : Colors.transparent, // 내 것은 연한 포인트색 (D-297)
+            // 내 것은 흰 바탕 (D-297의 연한 포인트색을 design_car에서 흰색으로: 파스텔 바탕 위에서 잘 보이게)
+            color: mine ? Colors.white : Colors.transparent,
             borderRadius: BorderRadius.circular(cardRadius),
-            border: Border.all(color: mine ? pointLightColor : hairColor),
+            border: Border.all(color: mine ? Colors.white : hairColor),
+            boxShadow: mine
+                ? [BoxShadow(color: inkColor.withValues(alpha: 0.06), blurRadius: 12, offset: const Offset(0, 4))]
+                : null,
           ),
           child: Padding(
             padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),

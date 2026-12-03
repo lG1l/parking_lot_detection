@@ -192,6 +192,8 @@ class PageFrame extends StatelessWidget {
           if (!stage) _TopBar(current: current, canLeave: canLeave),
           Expanded(
             child: SingleChildScrollView(
+              // stage 화면은 마우스 휠 한 칸을 순간이동 대신 짧게 미끄러지듯 움직인다
+              controller: stage ? SmoothWheelController.of(context) : null,
               padding: stage ? EdgeInsets.zero : EdgeInsets.fromLTRB(side, _bodyTop, side, 40),
               child: Center(
                 child: ConstrainedBox(
@@ -218,7 +220,12 @@ class PageFrame extends StatelessWidget {
           if (!stage) const Positioned.fill(child: PageGlow()),
           body,
           if (stage)
-            Positioned(left: 0, top: 0, right: 0, child: _TopBar(current: current, canLeave: canLeave, glass: true)),
+            Positioned(
+              left: 0,
+              top: 0,
+              right: 0,
+              child: _TopBar(current: current, canLeave: canLeave, glass: true),
+            ),
         ],
       ),
     );
@@ -228,33 +235,26 @@ class PageFrame extends StatelessWidget {
       PageHeading(title: title, kicker: eyebrow, notes: eyebrowNotes, strong: titleStrong, actions: actions);
 }
 
-/// 바탕의 파란 빛 번짐 두 개: 오른쪽 위 · 왼쪽 아래 (캔버스 새 컨셉, D-305).
+/// 화면 바탕 (캔버스 새 컨셉 D-305의 빛 번짐을 design_car 시안에서 파스텔 바탕으로 바꿈).
 class PageGlow extends StatelessWidget {
   const PageGlow({super.key});
 
+  // design_car: 이용 안내 주차장 장면과 같은 살구·라벤더 파스텔을 화면 전체에 깐다 (움직이지 않는다)
   @override
-  Widget build(BuildContext context) {
-    Widget glow(double size, Color color) => Container(
-      width: size,
-      height: size,
-      decoration: BoxDecoration(
-        shape: BoxShape.circle,
-        gradient: RadialGradient(colors: [color, color.withValues(alpha: 0)], stops: const [0, 0.7]),
-      ),
-    );
-    return IgnorePointer(
-      child: ExcludeSemantics(
-        child: ClipRect(
-          child: Stack(
-            children: [
-              Positioned(right: -260, top: -260, child: glow(720, glowColorTop)),
-              Positioned(left: -260, bottom: -260, child: glow(640, glowColorBottom)),
-            ],
+  Widget build(BuildContext context) => const IgnorePointer(
+    child: ExcludeSemantics(
+      child: DecoratedBox(
+        decoration: BoxDecoration(
+          gradient: RadialGradient(
+            center: Alignment(-0.6, -0.8),
+            radius: 1.4,
+            colors: [glowColorTop, glowColorMid, glowColorBottom],
+            stops: [0, 0.5, 1],
           ),
         ),
       ),
-    );
-  }
+    ),
+  );
 }
 
 /// 본문 머리: 작은 소제목(있을 때만) + 큰 제목 (캔버스 새 컨셉, D-305). 글자는 07장 그대로 호출하는 쪽이 넘긴다.
@@ -355,7 +355,7 @@ const _bodyTop = 8.0;
 const _barPadding = EdgeInsets.symmetric(horizontal: 40);
 
 class _TopBar extends ConsumerWidget {
-  const _TopBar({this.current, this.canLeave, this.glass = false});
+  const _TopBar({this.current, this.canLeave, this.glass = true}); // design_car: 모든 화면에서 유리 메뉴
 
   final NavItem? current;
   final Future<bool> Function()? canLeave;
@@ -409,7 +409,7 @@ class _TopBar extends ConsumerWidget {
             foregroundColor: selected ? pointColor : subColor,
             // 지금 화면만 굵게 (캔버스 700 → 가까운 800, D-305)
             textStyle: TextStyle(
-              fontFamily: 'Pretendard',
+              fontFamily: appFontFamily,
               fontSize: 16,
               fontWeight: selected ? FontWeight.w800 : FontWeight.w500,
             ),
@@ -437,14 +437,13 @@ class _TopBar extends ConsumerWidget {
         ? _glassed(const Text('관리자 계정', style: TextStyle(fontSize: 13, color: subColor)))
         : null;
     if (MediaQuery.sizeOf(context).width < topBarWideWidth) {
-      // 좁으면 로고 · 메뉴(넘치면 줄여 보임)를 차례로 둔다
+      // 좁으면 메뉴(넘치면 줄여 보임)만 둔다. design 시안: 로고는 없앴다
       return Container(
         height: _narrowBarHeight,
         padding: const EdgeInsets.symmetric(horizontal: 16),
         child: Row(
           spacing: 8,
           children: [
-            _glassed(const _Logo(size: 36), round: true),
             Expanded(
               child: FittedBox(fit: BoxFit.scaleDown, child: _glassed(nav)),
             ),
@@ -457,12 +456,8 @@ class _TopBar extends ConsumerWidget {
       padding: _barPadding,
       child: Row(
         children: [
-          Expanded(
-            child: Align(
-              alignment: Alignment.centerLeft,
-              child: _glassed(const _Logo(size: 40), round: true), // 그림만. 누르지 않는다 (D-190)
-            ),
-          ),
+          // design 시안: 왼쪽 로고는 없앴다. 메뉴가 가운데 오도록 오른쪽과 같은 폭만 비워 둔다
+          const Spacer(),
           _glassed(nav),
           Expanded(
             child: Align(
@@ -481,17 +476,7 @@ class _TopBar extends ConsumerWidget {
   }
 }
 
-class _Logo extends StatelessWidget {
-  const _Logo({required this.size});
-
-  final double size;
-
-  @override
-  Widget build(BuildContext context) =>
-      Image.asset('assets/images/logo.png', width: size, height: size, semanticLabel: '서비스 로고');
-}
-
-/// 구역 틀. 새 컨셉에서는 상자·그림자 없이 위쪽 1px 연한 선으로 구역을 나눈다 (D-305).
+/// 구역 틀. 새 컨셉(D-305)의 위쪽 1px 선을 design_car 시안에서 반투명 흰 유리 카드로 바꿨다.
 /// [border]를 주면 그 테두리의 상자(모서리 16)로 그린다 (예: 고정한 후보).
 class PageCard extends StatelessWidget {
   const PageCard({
@@ -507,12 +492,17 @@ class PageCard extends StatelessWidget {
   /// 상자로 둘러야 할 때 쓸 테두리.
   final BoxBorder? border;
 
+  // design_car: 위쪽 선 대신 반투명 흰 유리 카드 (이용 안내 카드와 같은 느낌). 카드끼리는 16 띄운다
   @override
   Widget build(BuildContext context) => Container(
-    padding: border == null ? padding : const EdgeInsets.all(20),
+    margin: border == null ? const EdgeInsets.only(bottom: 16) : null,
+    padding: border == null ? padding.add(const EdgeInsets.symmetric(horizontal: 22)) : const EdgeInsets.all(20),
     decoration: border == null
-        ? const BoxDecoration(
-            border: Border(top: BorderSide(color: lineColor)),
+        ? BoxDecoration(
+            color: Colors.white.withValues(alpha: 0.62),
+            borderRadius: BorderRadius.circular(24),
+            border: Border.all(color: Colors.white.withValues(alpha: 0.9)),
+            boxShadow: [BoxShadow(color: inkColor.withValues(alpha: 0.05), blurRadius: 24, offset: const Offset(0, 8))],
           )
         : BoxDecoration(borderRadius: BorderRadius.circular(cardRadius), border: border),
     // 안의 목록 줄·버튼 물결이 바탕에 가리지 않게 한다
@@ -551,7 +541,7 @@ class StateCard extends StatelessWidget {
       margin: const EdgeInsets.only(top: 8),
       padding: const EdgeInsets.only(top: 28, bottom: 40),
       decoration: const BoxDecoration(
-        border: Border(top: BorderSide(color: inkColor)),
+        border: Border(top: BorderSide(color: accentLineColor)),
       ),
       child: Align(
         alignment: Alignment.topLeft,
@@ -733,18 +723,18 @@ class SmallText extends StatelessWidget {
       Text(text, style: Theme.of(context).textTheme.bodySmall?.copyWith(color: color));
 }
 
-/// 상태 점 + 글자의 모양 (07장 2.2, D-305). [dot]이 null이면 속이 빈 회색 테두리 점이다.
+/// 상태 점 + 글자의 모양 (07장 2.2, D-305). 점과 글자는 같은 색이다 (design_car). [dot]이 null이면 글자색 테두리의 빈 점이다.
 typedef StatusDotStyle = ({Color? dot, Color text});
 
 /// 상태 글자(07장 2.2)에서 점 모양을 고른다. 모르는 글자는 회색 점이다.
 StatusDotStyle statusDotStyle(String label) => switch (label) {
   '확인 완료' => (dot: pointColor, text: pointColor),
-  // 내가 할 일: 관리자의 업로드 필요·후보 선택 가능, 피해자의 사전 입력 필요. 파란 점
-  '후보 선택 가능' || '업로드 필요' || '사전 입력 필요' => (dot: focusLineColor, text: pointColor),
+  // 내가 할 일: 관리자의 업로드 필요·후보 선택 가능, 피해자의 사전 입력 필요. 점과 글자 모두 진한 분홍
+  '후보 선택 가능' || '업로드 필요' || '사전 입력 필요' => (dot: actionStatusColor, text: actionStatusColor),
   '분석 완료' => (dot: inkColor, text: inkColor), // 피해자 계정의 분석 완료
   '분석 실패' || '업로드 확인 안 됨' => (dot: failChipColor, text: failChipColor),
   '수락 대기 중' || '종료됨' => (dot: null, text: subColor),
-  _ => (dot: progressColor, text: pointColor), // 업로드 중·대기 중·입력 대기 중·분석 중, 그 밖
+  _ => (dot: waitingStatusColor, text: waitingStatusColor), // 업로드 중·대기 중·입력 대기 중·분석 중, 그 밖
 };
 
 /// 상태를 점(7px) + 글자로 보인다. 칩 대신 쓴다 (D-305).
@@ -769,7 +759,7 @@ class StatusDot extends StatelessWidget {
           decoration: BoxDecoration(
             shape: BoxShape.circle,
             color: dot,
-            border: dot == null ? Border.all(color: progressColor, width: 1.5) : null,
+            border: dot == null ? Border.all(color: style.text, width: 1.5) : null,
           ),
         ),
         const SizedBox(width: 8),
@@ -805,7 +795,7 @@ class LineTable extends StatelessWidget {
         Container(
           padding: const EdgeInsets.only(bottom: 12),
           decoration: const BoxDecoration(
-            border: Border(bottom: BorderSide(color: inkColor)),
+            border: Border(bottom: BorderSide(color: accentLineColor)),
           ),
           child: header,
         ),
@@ -842,7 +832,7 @@ class _LineRowState extends State<LineRow> {
         padding: const EdgeInsets.symmetric(vertical: 8),
         decoration: BoxDecoration(
           border: const Border(bottom: BorderSide(color: lineColor)),
-          gradient: _hover ? const LinearGradient(colors: [Color(0x143D8BFF), Color(0x003D8BFF)]) : null,
+          gradient: _hover ? const LinearGradient(colors: [Color(0x1AC92A85), Color(0x00C92A85)]) : null,
         ),
         child: widget.child,
       ),
@@ -905,7 +895,7 @@ class SideSteps extends StatelessWidget {
   @override
   Widget build(BuildContext context) => Container(
     decoration: const BoxDecoration(
-      border: Border(top: BorderSide(color: inkColor)),
+      border: Border(top: BorderSide(color: accentLineColor)),
     ),
     child: Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -983,4 +973,139 @@ class UnderlineField extends StatelessWidget {
       ],
     ),
   );
+}
+
+/// design 시안 화면의 휠 스크롤. 장면(StickyScene)이 화면에 붙어 있는 구간에서는 한 번 쓸어 넘기면(휠 한 번·터치패드 한 번)
+/// 다음 멈춤 지점([ScrollStops])까지 한 장면 넘어가고, 그 동작에 딸려 오는 관성 입력은 흘려보낸다.
+/// 장면 구간 밖(아래쪽 일반 구역)에서는 휠 한 칸씩 짧게 미끄러지듯 움직인다. 끌기·터치·키보드 스크롤은 그대로다.
+/// "동작 줄이기"가 켜져 있으면 원래대로 바로 움직인다.
+class SmoothWheelController extends ScrollController {
+  static final _byContext = Expando<SmoothWheelController>();
+
+  /// 화면(Element)마다 하나씩 만들어 다시 그려도 같은 컨트롤러를 쓴다.
+  static SmoothWheelController of(BuildContext context) => _byContext[context] ??= SmoothWheelController();
+
+  @override
+  ScrollPosition createScrollPosition(ScrollPhysics physics, ScrollContext context, ScrollPosition? oldPosition) =>
+      _SmoothWheelPosition(
+        physics: physics,
+        context: context,
+        oldPosition: oldPosition,
+        initialPixels: initialScrollOffset,
+        keepScrollOffset: keepScrollOffset,
+        debugLabel: debugLabel,
+      );
+}
+
+class _SmoothWheelPosition extends ScrollPositionWithSingleContext {
+  _SmoothWheelPosition({
+    required super.physics,
+    required super.context,
+    super.oldPosition,
+    super.initialPixels,
+    super.keepScrollOffset,
+    super.debugLabel,
+  });
+
+  /// 한 칸 미끄러지는 시간 (멈춤 지점이 멀면 조금 더 길어진다).
+  static const glide = Duration(milliseconds: 700);
+
+  /// 휠 입력 사이가 이보다 짧으면 같은 동작에 딸려 온 입력(관성)으로 본다.
+  static const sameGesture = Duration(milliseconds: 220);
+
+  DateTime _movingUntil = DateTime.fromMillisecondsSinceEpoch(0);
+  DateTime _lastWheel = DateTime.fromMillisecondsSinceEpoch(0);
+  double _lastAbs = 0;
+  double _lastDir = 0;
+
+  @override
+  void pointerScroll(double delta) {
+    final reduce = MediaQuery.maybeDisableAnimationsOf(context.notificationContext!) ?? false;
+    if (reduce) return super.pointerScroll(delta);
+    // 아주 작은 움직임(터치패드 떨림)은 흘려보낸다
+    final now = DateTime.now();
+    if (delta.abs() < 4) return;
+    // 장면(StickyScene) 구간 밖(아래쪽 일반 구역)은 휠 한 칸씩 부드럽게 움직인다
+    if (!ScrollStops.inZone(pixels, viewportDimension)) return _glideBy(delta);
+    // 한 번 쓸어 넘기면 한 장면: 새 동작인지 가린다.
+    // 잠깐 멈췄다 다시 굴렸거나, 방향이 바뀌었거나, 약해지던 관성 중에 다시 세게 쓸었으면 새 동작이다.
+    final abs = delta.abs();
+    final dir = delta.sign;
+    final newGesture =
+        now.difference(_lastWheel) > sameGesture || dir != _lastDir || (abs >= 30 && abs > _lastAbs * 1.5);
+    _lastWheel = now;
+    _lastAbs = abs;
+    _lastDir = dir;
+    // 미끄러지는 중이거나, 방금 동작에 딸려 온 관성이면 흘려보낸다
+    if (now.isBefore(_movingUntil) || !newGesture) return;
+    final next = _nextStop(delta.sign);
+    // 이 방향으로 더 멈출 장면이 없으면 (예: 마지막 장면 다음) 일반 구역처럼 한 칸씩
+    if (next == null) return _glideBy(delta);
+    final to = next.clamp(minScrollExtent, maxScrollExtent);
+    if ((to - pixels).abs() < 1) return;
+    _freeTarget = null;
+    // 먼 멈춤 지점일수록 조금 더 길게 미끄러진다
+    final ratio = ((to - pixels).abs() / viewportDimension).clamp(0.5, 2.0);
+    final duration = Duration(milliseconds: (glide.inMilliseconds * (0.6 + 0.35 * ratio)).round());
+    _movingUntil = now.add(duration);
+    animateTo(to, duration: duration, curve: Curves.easeInOutCubic);
+  }
+
+  /// 휠 방향([dir] +1 아래, -1 위)으로 다음 멈춤 지점. 장면이 알려 준 멈춤 지점([ScrollStops])이
+  /// 화면 높이의 [_reach]배 안에 있으면 거기, 없으면 null (일반 구역처럼 움직인다).
+  double? _nextStop(double dir) {
+    final limit = viewportDimension * _reach;
+    final ahead = [
+      for (final stop in ScrollStops.all)
+        if ((stop - pixels) * dir > 2 && (stop - pixels).abs() <= limit) stop,
+    ]..sort((a, b) => ((a - pixels).abs()).compareTo((b - pixels).abs()));
+    return ahead.isNotEmpty ? ahead.first : null;
+  }
+
+  static const _reach = 2.0;
+
+  /// 일반 구역: 휠 한 칸(약 100px)을 짧게 미끄러지듯. 빠르게 여러 번 굴리면 목표가 쌓여 이어서 미끄러진다.
+  double? _freeTarget;
+
+  void _glideBy(double delta) {
+    final from = (_freeTarget != null && isScrollingNotifier.value) ? _freeTarget! : pixels;
+    final to = (from + delta).clamp(minScrollExtent, maxScrollExtent);
+    if ((to - pixels).abs() < 1) return;
+    _freeTarget = to;
+    animateTo(to, duration: const Duration(milliseconds: 380), curve: Curves.easeOutCubic);
+  }
+}
+
+/// 스크롤이 멈춰야 하는 위치(스크롤 값) 목록. 장면(예: 이용 안내의 StickyScene)이 "여기서 멈춰라"를 알려 두면
+/// [SmoothWheelController]가 휠 한 번에 다음 멈춤 지점까지 이동한다.
+abstract final class ScrollStops {
+  static final _byOwner = <Object, List<double>>{};
+
+  static Iterable<double> get all => _byOwner.values.expand((e) => e);
+
+  static void set(Object owner, List<double> offsets) => _byOwner[owner] = offsets;
+
+  /// 장면이 화면에 붙어 있는 스크롤 구간. 이 구간(과 가까이 붙은 두 장면 사이)에서만 멈춤 지점으로 이동한다.
+  static final _ranges = <Object, (double, double)>{};
+
+  static void setRange(Object owner, double start, double end) => _ranges[owner] = (start, end);
+
+  static bool inZone(double pixels, double viewport) {
+    final ranges = _ranges.values.toList()..sort((a, b) => a.$1.compareTo(b.$1));
+    for (var i = 0; i < ranges.length; i++) {
+      final (start, end) = ranges[i];
+      if (pixels >= start - 1 && pixels <= end + 1) return true;
+      // 바로 이어지는 다음 장면과의 사이 (화면 높이 1.5배 안)
+      if (i + 1 < ranges.length) {
+        final nextStart = ranges[i + 1].$1;
+        if (pixels > end && pixels < nextStart && nextStart - end < viewport * 1.5) return true;
+      }
+    }
+    return false;
+  }
+
+  static void remove(Object owner) {
+    _byOwner.remove(owner);
+    _ranges.remove(owner);
+  }
 }

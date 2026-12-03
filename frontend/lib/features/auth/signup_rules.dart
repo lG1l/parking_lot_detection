@@ -31,7 +31,7 @@ String? passwordError(String password, String loginId) {
 const passwordRule = '2종류 이상 조합이면 10자, 3종류 이상 조합이면 8자 이상 입력하세요';
 
 /// 비밀번호 칸 아래 늘 보이는 규칙 안내.
-const passwordHelp = '영문 대문자·소문자·숫자·특수문자 중 2종류 이상이면 10자, 3종류 이상이면 8자 이상';
+const passwordHelp = '영문 대·소문자, 숫자, 특수문자 중 2종류면 10자, 3종류 이상이면 8자 이상';
 
 String? confirmError(String confirm, String password) {
   if (confirm.isEmpty) return '비밀번호를 한 번 더 입력하세요';
@@ -39,7 +39,7 @@ String? confirmError(String confirm, String password) {
 }
 
 /// 역할을 고를 때 보이는 책임 안내 (08장 8.2).
-const roleNotice = '역할은 사실대로 골라 주세요. 사실과 다르게 골라 생긴 책임은 가입한 사람에게 있습니다.';
+const roleNotice = '사실과 다르게 골라 생긴 책임은 가입한 사람에게 있습니다.';
 
 /// 가입 시작(35번)·카카오 콜백(36번, 주소의 `error=`)이 돌려준 code의 안내.
 String signupErrorMessage(String code) => switch (code) {

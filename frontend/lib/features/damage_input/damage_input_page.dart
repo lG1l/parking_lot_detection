@@ -703,7 +703,7 @@ class _DamageInputPageState extends ConsumerState<DamageInputPage> {
         Container(
           padding: const EdgeInsets.only(bottom: 8),
           decoration: const BoxDecoration(
-            border: Border(bottom: BorderSide(color: inkColor)),
+            border: Border(bottom: BorderSide(color: accentLineColor)),
           ),
           child: const Row(
             children: [

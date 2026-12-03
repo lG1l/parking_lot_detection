@@ -389,7 +389,7 @@ class _AdminUploadPageState extends ConsumerState<AdminUploadPage> {
               height: 12,
               decoration: BoxDecoration(
                 borderRadius: BorderRadius.circular(999),
-                border: Border.all(color: inkColor, width: 1.5),
+                border: Border.all(color: pillColor, width: 1.5),
               ),
               child: ClipRRect(
                 borderRadius: BorderRadius.circular(999),

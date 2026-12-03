@@ -1,4 +1,5 @@
 import 'dart:math' as math;
+import 'dart:ui' show ImageFilter;
 
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -17,14 +18,14 @@ typedef _Step = ({String title, String text, String note});
 // 사용법 문구의 원본은 07장 2.13이다. 화면 흐름이 바뀌면 함께 고친다 (D-235).
 const List<_Step> _adminSteps = [
   (title: '사건 연결', text: '[사건 관계자 연결]에서 피해자 계정 아이디를 입력해 사건에 초대합니다.', note: "수락 전에는 목록에 '수락 대기 중'"),
-  (title: '영상 업로드', text: '위탁계약에 동의하고 CCTV 영상을 올립니다. 피해자가 초대를 수락하기 전에도 올릴 수 있습니다.', note: '업로드가 끝나면 영상 상태 화면으로'),
-  (title: '진행도 확인', text: '[사건 목록]에서 영상을 눌러 진행도를 봅니다. 피해자가 차량과 파손 부위를 입력하면 분석이 시작됩니다.', note: "입력 전에는 '입력 대기 중'"),
   (
-    title: '후보 확인',
-    text: '분석이 끝나면 관리·감독 안내에 동의한 뒤, 피해자와 함께 후보 영상을 확인하고 찾은 장면을 [찾음]으로 고정합니다.',
-    note: '열람은 관리·감독 동의 후에만 가능',
+    title: '영상 업로드',
+    text: '위탁계약에 동의하고 CCTV 영상을 올립니다. 영상의 실제 시각을 입력하면 사고 난 시각을 정확히 확인할 수 있습니다.',
+    note: '업로드가 끝나면 영상 상태 화면으로',
   ),
-  (title: '결과 확인', text: '확인을 끝내면 결과 화면에서 고정한 장면의 원본 영상 기준 시간을 봅니다.', note: '원본 기준 시간과 추정 실제 시각'),
+  (title: '진행도 확인', text: '[사건 목록]에서 진행도를 확인할 수 있습니다. 피해자가 파손 부위를 입력하면 분석이 시작됩니다.', note: "입력 전에는 '입력 대기 중'"),
+  (title: '후보 확인', text: '관리·감독 하에 피해자와 사건 후보를 확인 및 고정합니다.', note: '열람은 관리·감독 동의 후에만 가능'),
+  (title: '결과 확인', text: '결과 화면에서 고정된 장면의 시간을 확인할 수 있습니다.', note: '원본 기준 시간과 추정 실제 시각'),
 ];
 
 const List<_Step> _victimSteps = [
@@ -37,23 +38,17 @@ const List<_Step> _victimSteps = [
 
 typedef _Tip = ({String title, String text});
 
-const List<_Tip> _adminFeatures = [
-  (title: '개인정보 마스킹', text: '사람 얼굴과 번호판이 가려진 장면만 분석에 사용합니다.'),
-  (title: '후보 구간 선별', text: '차량 이동과 파손 입력을 바탕으로 점수가 매겨진 후보를 보여 줍니다.'),
-  (title: '관리자 최종 확인', text: '후보는 관리자가 하나씩 확인하고 결과를 저장합니다.'),
-];
-
-// 피해자 화면은 관리자 일 대신 피해자가 하는 일과 받는 것을 쓴다 (D-306)
-const List<_Tip> _victimFeatures = [
-  (title: '개인정보 마스킹', text: '사람 얼굴과 번호판이 가려진 장면만 분석에 사용합니다.'),
-  (title: '후보 구간 선별', text: '내가 입력한 차량과 파손 부위를 바탕으로 점수가 매겨진 후보를 고릅니다.'),
-  (title: '사건 지점 시간', text: '관리자와 함께 찾은 장면의 시간을 [사건 목록]에서 다시 볼 수 있습니다.'),
+/// 주차장 장면에서 차에 붙는 꼬리표: 서비스가 찾아내는 물피 사건 세 가지 (두 계정 같다).
+const List<_Tip> _incidents = [
+  (title: '던져진 물체', text: '던지거나 떨어진 물건이 내 차에 닿는 순간을 찾아냅니다.'),
+  (title: '문콕', text: '옆 차 문이 열리며 차량에 부딪힌 장면을 찾아 드립니다.'),
+  (title: '차량 충돌', text: '움직이는 차가 들이받은 순간을 찾습니다.'),
 ];
 
 const List<_Tip> _adminTips = [
   (title: '관리·감독 안내', text: '후보 화면에 들어갈 때마다 동의 후 열람합니다.'),
   (title: '열람 기한', text: '기한이 지나면 영상과 후보를 다시 볼 수 없습니다.'),
-  (title: '피해자 계정', text: '목록만 볼 수 있고 후보·결과 화면은 열리지 않습니다.'),
+  (title: '피해자 계정', text: '피해자 계정에서는 시간만 확인 가능합니다. 영상은 관리자 계정에서 확인합니다.'),
 ];
 
 const List<_Tip> _victimTips = [
@@ -121,13 +116,19 @@ class _InfoPageState extends ConsumerState<InfoPage> {
   }
 }
 
-class _InfoBody extends StatelessWidget {
+class _InfoBody extends StatefulWidget {
   const _InfoBody({required this.admin});
 
   final bool admin;
 
   @override
+  State<_InfoBody> createState() => _InfoBodyState();
+}
+
+class _InfoBodyState extends State<_InfoBody> {
+  @override
   Widget build(BuildContext context) {
+    final admin = widget.admin;
     final gap = isNarrow(context) ? 96.0 : 140.0;
     return DefaultTextStyle.merge(
       style: const TextStyle(color: venomNightTextColor),
@@ -168,6 +169,7 @@ class _Inner extends StatelessWidget {
 
 /// 작은 소제목.
 class _Kicker extends StatelessWidget {
+  /// 소제목은 모두 같은 크기(20)다.
   const _Kicker(this.text, {this.light = false});
 
   final String text;
@@ -177,13 +179,27 @@ class _Kicker extends StatelessWidget {
   Widget build(BuildContext context) => Text(
     text,
     style: TextStyle(
-      fontSize: 13,
+      fontSize: 20,
       fontWeight: FontWeight.w600,
       letterSpacing: 0.8,
       color: light ? venomAccentColor : venomAccentLightColor,
     ),
   );
 }
+
+/// 문장마다 한 줄로 보인다. 한 문장 안에서는 줄을 바꾸지 않고, 폭이 모자라면 그 줄만 살짝 작게 줄인다.
+Widget _sentences(List<String> sentences, TextStyle style) => Column(
+  crossAxisAlignment: CrossAxisAlignment.start,
+  mainAxisSize: MainAxisSize.min,
+  children: [
+    for (final line in sentences)
+      FittedBox(
+        fit: BoxFit.scaleDown,
+        alignment: Alignment.centerLeft,
+        child: Text(line, style: style, maxLines: 1, softWrap: false),
+      ),
+  ],
+);
 
 /// 강조 단어에 보라→모브 그라데이션을 입힌 큰 제목.
 Widget _gradientTitle(String plain, String accent, {required double size, required Color color}) => Text.rich(
@@ -238,19 +254,19 @@ class _Callout extends StatelessWidget {
         Expanded(
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
-            spacing: 3,
+            spacing: 4,
             children: [
               Text(
                 title,
                 style: TextStyle(
-                  fontSize: 14,
+                  fontSize: 20,
                   fontWeight: FontWeight.w600,
                   color: light ? venomInkColor : venomNightTextColor,
                 ),
               ),
               Text(
-                text,
-                style: TextStyle(fontSize: 12.5, height: 1.5, color: light ? venomInkSubColor : venomNightSubColor),
+                keepWords(text),
+                style: TextStyle(fontSize: 14, height: 1.55, color: light ? venomInkSubColor : venomNightSubColor),
               ),
             ],
           ),
@@ -310,9 +326,9 @@ Widget _callouts({
         for (final (i, c) in items.indexed)
           Positioned(
             // 왼쪽 꼬리표는 선 시작점 왼편에, 오른쪽 꼬리표는 오른편에 둔다
-            left: anchors[i].dx < targets[i].dx ? anchors[i].dx - 240 : anchors[i].dx + 12,
+            left: anchors[i].dx < targets[i].dx ? anchors[i].dx - 282 : anchors[i].dx + 12,
             top: anchors[i].dy - 16,
-            width: 228,
+            width: 270,
             child: Opacity(
               opacity: progress[i],
               child: _Callout(icon: c.icon, title: c.title, text: c.text, light: light),
@@ -323,167 +339,624 @@ Widget _callouts({
   );
 }
 
-// ───────────────────────── 1. 밝은 첫 화면: 입력값 ─────────────────────────
+// ───────────────────────── 0. 첫 화면 (design_pic) ─────────────────────────
 
-typedef _InputTile = ({String label, IconData icon, Color top, Color bottom});
+/// 첫 화면 글(왼쪽)과 후보 확인 유리판(오른쪽). 배경은 [_PhotoBackdrop]이 깐다.
+/// [exit] 0→1이면 글은 왼쪽으로, 유리판은 오른쪽으로 빠지며 사라진다.
+class _Hero extends StatefulWidget {
+  const _Hero({required this.admin, this.exit = 0});
 
-/// 사용자가 넣는 입력값 다섯 가지 (레퍼런스의 병). 가운데가 [CCTV 영상].
-const List<_InputTile> _inputs = [
-  (label: '녹화 시각', icon: Icons.schedule_rounded, top: Color(0xFF7FA6F2), bottom: Color(0xFF3550B0)),
-  (label: '사건 연결', icon: Icons.link_rounded, top: Color(0xFFF0B07A), bottom: Color(0xFFA85A23)),
-  (label: 'CCTV 영상', icon: Icons.videocam_rounded, top: Color(0xFFC889B5), bottom: Color(0xFF6B3A7E)),
-  (label: '내 차량', icon: Icons.directions_car_rounded, top: Color(0xFF79CDA8), bottom: Color(0xFF1F7A5C)),
-  (label: '파손 부위', icon: Icons.crop_free_rounded, top: Color(0xFFAE97EA), bottom: Color(0xFF5A3FA8)),
-];
+  final bool admin;
+  final double exit;
 
-const _featureIcons = [Icons.blur_on_rounded, Icons.filter_alt_rounded, Icons.verified_user_rounded];
+  @override
+  State<_Hero> createState() => _HeroState();
+}
 
+class _HeroState extends State<_Hero> with SingleTickerProviderStateMixin {
+  late final _intro = AnimationController(vsync: this, duration: const Duration(milliseconds: 1600));
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (reduceMotion(context)) {
+      _intro.value = 1;
+    } else if (_intro.isDismissed) {
+      _intro.forward();
+    }
+  }
+
+  @override
+  void dispose() {
+    _intro.dispose();
+    super.dispose();
+  }
+
+  /// [i]번째 줄이 흐릿한 데서 또렷해지며 떠오른다.
+  Widget _stagger(int i, Widget child) {
+    final a = CurvedAnimation(
+      parent: _intro,
+      curve: Interval(i * 0.1, math.min(1, i * 0.1 + 0.55), curve: Curves.easeOutCubic),
+    );
+    return AnimatedBuilder(
+      animation: a,
+      builder: (context, child) => Opacity(
+        opacity: a.value,
+        child: Transform.translate(
+          offset: Offset(0, 24 * (1 - a.value)),
+          child: a.value > 0.98
+              ? child
+              : ImageFiltered(
+                  imageFilter: ImageFilter.blur(sigmaX: 8 * (1 - a.value), sigmaY: 8 * (1 - a.value)),
+                  child: child,
+                ),
+        ),
+      ),
+      child: child,
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final narrow = isNarrow(context);
+    final wide = MediaQuery.sizeOf(context).width >= 1100;
+    final admin = widget.admin;
+    final text = Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        _stagger(
+          0,
+          Row(
+            mainAxisSize: MainAxisSize.min,
+            spacing: 8,
+            children: [
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                decoration: BoxDecoration(color: picAccentColor, borderRadius: BorderRadius.circular(pillRadius)),
+                child: const Text(
+                  'CCTV',
+                  style: TextStyle(fontSize: 11, fontWeight: FontWeight.w800, color: Colors.white, letterSpacing: 0.4),
+                ),
+              ),
+              Text(
+                admin ? '주차장 관리자 안내' : '사건 관계자 안내',
+                style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w500, color: picTextColor),
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 24),
+        _stagger(
+          1,
+          Text(
+            '몇 시간의 CCTV,\n그 순간만\n골라냅니다',
+            style: TextStyle(
+              fontSize: narrow ? 44 : 76,
+              fontWeight: FontWeight.w700,
+              height: 1.12,
+              letterSpacing: narrow ? -1.4 : -2.6,
+              color: picTextColor,
+            ),
+          ),
+        ),
+        const SizedBox(height: 24),
+        _stagger(
+          2,
+          ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 620),
+            child: _sentences([
+              '주차장 CCTV 영상의 개인정보를 가린 뒤 물피도주 후보 구간을 선별합니다.',
+              admin ? '최종 판단은 관리자가 합니다.' : '후보 영상은 관리자와 함께 확인합니다.',
+            ], TextStyle(fontSize: 15, height: 1.75, color: picTextColor.withValues(alpha: 0.82))),
+          ),
+        ),
+        const SizedBox(height: 32),
+        _stagger(3, _PinkButton(label: '사건 목록으로', onPressed: () => context.go('/videos'))),
+      ],
+    );
+    final exit = Curves.easeInCubic.transform(widget.exit);
+    return Padding(
+      padding: EdgeInsets.fromLTRB(narrow ? 16 : 56, topBarHeight(context) + 24, narrow ? 16 : 56, 64),
+      child: Row(
+        children: [
+          Expanded(
+            child: Opacity(
+              opacity: 1 - exit,
+              child: Transform.translate(
+                offset: Offset(-120 * exit, 0),
+                child: Align(alignment: Alignment.centerLeft, child: text),
+              ),
+            ),
+          ),
+          if (wide) ...[
+            const SizedBox(width: 40),
+            Opacity(
+              opacity: 1 - exit,
+              child: Transform.translate(offset: Offset(120 * exit, 0), child: const _CandidatePanel()),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+}
+
+/// 분홍 알약 버튼. 오른쪽에 흰 동그라미 화살표.
+class _PinkButton extends StatelessWidget {
+  const _PinkButton({required this.label, required this.onPressed});
+
+  final String label;
+  final VoidCallback onPressed;
+
+  @override
+  Widget build(BuildContext context) => FilledButton(
+    onPressed: onPressed,
+    style: FilledButton.styleFrom(
+      backgroundColor: picAccentColor,
+      foregroundColor: Colors.white,
+      padding: const EdgeInsets.fromLTRB(22, 6, 6, 6),
+      minimumSize: const Size(0, 48),
+      shadowColor: picAccentColor,
+      elevation: 8,
+    ),
+    child: Row(
+      mainAxisSize: MainAxisSize.min,
+      spacing: 14,
+      children: [
+        Text(label),
+        Container(
+          width: 34,
+          height: 34,
+          decoration: const BoxDecoration(shape: BoxShape.circle, color: Colors.white),
+          child: const Icon(Icons.arrow_forward_rounded, size: 18, color: picAccentColor),
+        ),
+      ],
+    ),
+  );
+}
+
+/// 오른쪽 유리판: 후보 확인 화면 미리보기. 미끄러져 들어와 머물다 흐려지며 사라지기를 되풀이한다.
+class _CandidatePanel extends StatelessWidget {
+  const _CandidatePanel();
+
+  static const _rows = [
+    (time: '19:12:40', score: 0.42),
+    (time: '19:41:07', score: 0.91),
+    (time: '20:03:15', score: 0.63),
+    (time: '20:27:52', score: 0.88),
+    (time: '20:48:31', score: 0.35),
+  ];
+
+  @override
+  Widget build(BuildContext context) => ExcludeSemantics(
+    child: Ambient(
+      period: const Duration(seconds: 9),
+      builder: (context, t, child) {
+        // 0~0.12 들어옴 · ~0.86 머묾 · ~1 흐려지며 사라짐
+        final enter = Curves.easeOutCubic.transform((t / 0.12).clamp(0.0, 1.0));
+        final leave = Curves.easeInCubic.transform(((t - 0.86) / 0.14).clamp(0.0, 1.0));
+        final shown = enter * (1 - leave);
+        return Opacity(
+          opacity: shown,
+          child: Transform.translate(
+            offset: Offset(60 * (1 - enter) - 20 * leave, 0),
+            child: leave < 0.01
+                ? _panel(t)
+                : ImageFiltered(
+                    imageFilter: ImageFilter.blur(sigmaX: 10 * leave, sigmaY: 10 * leave),
+                    child: _panel(t),
+                  ),
+          ),
+        );
+      },
+    ),
+  );
+
+  Widget _panel(double t) {
+    // 머무는 동안 위에서부터 한 줄씩 훑고, 두 번째 줄(점수 0.91)이 [찾음]으로 고정된다
+    final scan = ((t - 0.15) / 0.5).clamp(0.0, 1.0) * _rows.length;
+    final found = t > 0.5;
+    // 뒤를 흐리는 BackdropFilter는 스크롤할 때 무거워서 빼고, 조금 더 진한 유리로 대신한다
+    return ClipRRect(
+      borderRadius: BorderRadius.circular(18),
+      child: ColoredBox(
+        color: const Color(0xFF16141A).withValues(alpha: 0.35),
+        child: Container(
+          width: 420,
+          padding: const EdgeInsets.all(20),
+          decoration: darkGlass(),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Row(
+                children: [
+                  Container(
+                    width: 8,
+                    height: 8,
+                    decoration: const BoxDecoration(shape: BoxShape.circle, color: picAccentLightColor),
+                  ),
+                  const SizedBox(width: 8),
+                  const Text('후보 확인', style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600)),
+                  const Spacer(),
+                  const Text('CH01.mp4', style: TextStyle(fontSize: 12, color: picSubColor)),
+                ],
+              ),
+              const SizedBox(height: 14),
+              const Divider(height: 1, color: picLineColor),
+              const SizedBox(height: 10),
+              for (final (i, r) in _rows.indexed)
+                _row(index: i, time: r.time, score: r.score, lit: (scan - i).clamp(0.0, 1.0), found: found && i == 1),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _row({
+    required int index,
+    required String time,
+    required double score,
+    required double lit,
+    required bool found,
+  }) {
+    final accent = found ? picAccentLightColor : picTextColor.withValues(alpha: 0.35 + 0.4 * lit);
+    return AnimatedContainer(
+      duration: const Duration(milliseconds: 300),
+      margin: const EdgeInsets.symmetric(vertical: 4),
+      padding: const EdgeInsets.all(10),
+      decoration: BoxDecoration(
+        borderRadius: BorderRadius.circular(12),
+        color: found ? picAccentColor.withValues(alpha: 0.16) : Colors.white.withValues(alpha: 0.03 + 0.03 * lit),
+        border: Border.all(color: found ? picAccentLightColor.withValues(alpha: 0.7) : Colors.transparent),
+      ),
+      child: Row(
+        children: [
+          Container(
+            width: 64,
+            height: 40,
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+            decoration: BoxDecoration(
+              borderRadius: BorderRadius.circular(8),
+              gradient: const LinearGradient(colors: [Color(0xFF2A2430), Color(0xFF1A171D)]),
+            ),
+            child: CustomPaint(painter: BracketPainter(accent)),
+          ),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              spacing: 6,
+              children: [
+                Text(
+                  '후보 ${(index + 1).toString().padLeft(2, '0')}  ·  $time',
+                  style: TextStyle(
+                    fontSize: 12,
+                    fontWeight: FontWeight.w600,
+                    color: picTextColor.withValues(alpha: 0.6 + 0.4 * lit),
+                  ),
+                ),
+                ClipRRect(
+                  borderRadius: BorderRadius.circular(2),
+                  child: SizedBox(
+                    height: 3,
+                    child: Stack(
+                      children: [
+                        const Positioned.fill(child: ColoredBox(color: picLineColor)),
+                        FractionallySizedBox(
+                          widthFactor: score * lit,
+                          child: ColoredBox(color: found ? picAccentLightColor : picSubColor),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(width: 12),
+          if (found)
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+              decoration: BoxDecoration(color: picAccentColor, borderRadius: BorderRadius.circular(pillRadius)),
+              child: const Text(
+                '찾음',
+                style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: Colors.white),
+              ),
+            )
+          else
+            Text(
+              (score * lit).toStringAsFixed(2),
+              style: TextStyle(fontSize: 12, color: picTextColor.withValues(alpha: 0.4 + 0.4 * lit)),
+            ),
+        ],
+      ),
+    );
+  }
+}
+
+// ───────────────────────── 1. 밝은 장면: 주차장 ─────────────────────────
+
+const _incidentIcons = [Icons.sports_baseball_rounded, Icons.sensor_door_rounded, Icons.car_crash_rounded];
+
+/// 첫 화면부터 주차장까지 한 장면. 스크롤하는 동안 화면에 붙어 있다.
+/// 1) 사진 첫 화면 → 왼쪽 글·오른쪽 유리판이 양옆으로 빠지고, 사진이 점점 흐려진다.
+/// 2) 살구·라벤더 바탕에 노란 선 주차 칸 5개가 그려지고, 양옆 4칸에는 회색 차가 이미 서 있다.
+///    3D 차가 멀리서 작게 나타나 앞을 보도록 돌며 커진 뒤, 가운데 빈 칸에 들어가 선다.
+/// 3) design_venom 모션: 주차장이 걷히고 차가 가운데로 떠올라 기능 꼬리표가 붙은 뒤, 빙글 돌며 떨어진다.
 class _InputsScene extends StatelessWidget {
   const _InputsScene({required this.admin});
 
   final bool admin;
 
+  static const _carAspect = TurntableCar.aspect; // 3D 차 프레임 (assets/images/car3d)
+  static const _carFrontShare = 0.37; // 프레임 폭에서 앞모습 차가 차지하는 비율
+  static const _slots = 5;
+  static const _middle = 2; // 내 차가 들어갈 칸
+  /// 양옆 칸에 서 있는 회색 차의 기본 방향 (0 앞모습). 칸 기울기만큼 더 돌린다 (slotAngle).
+  static const _parkedAngles = [0.0, 0.0, 0.0, 0.0, 0.0];
+
   @override
   Widget build(BuildContext context) {
-    final features = admin ? _adminFeatures : _victimFeatures;
     return StickyScene(
-      length: 2.8,
+      length: 4.2,
+      // 멈춤: 첫 화면 · 차가 작게 나타남 · 조금 더 커짐 · 가장 커짐(주차 크기보다 큼)
+      //       · 가운데 칸에 주차(차 5대 모두 선명) · 기능 꼬리표 3개가 다 붙음
+      // 멈춤: 첫 화면 · 차 나타남(≈62%) · 조금 더 커짐(≈80%, 약 59°) · 거의 앞모습(≈94%, 약 18°) · 가장 커짐(앞모습)
+      //       · 칸으로 들어가는 중 · 주차(차 5대 선명)
+      //       · 떠오르는 중 · 가운데로 떠오름 · 꼬리표 1 · 꼬리표 2 · 꼬리표 3 · 완전히 오른쪽을 봄 · 오른쪽으로 떠나는 중
+      stops: const [0, 0.17, 0.20, 0.27, 0.34, 0.40, 0.47, 0.54, 0.61, 0.70, 0.77, 0.84, 0.90, 0.96],
       builder: (context, p, view) {
         final w = view.width;
         final h = view.height;
         final narrow = w < 900;
-        final gather = ramp(0.10, 0.32, p); // 제목이 걷히고 가운데 타일만 남는다
-        final drop = ramp(0.82, 1.0, p); // 가운데 타일이 기울며 떨어진다
-        final dark = ramp(0.88, 1.0, p);
+
+        // 1) 첫 화면이 걷히고 사진이 흐려진다
+        final exit = ramp(0.02, 0.14, p);
+        final blur = ramp(0.08, 0.22, p);
+        // 2) 바탕과 주차장이 떠오르고, 차가 멀리서 커지며 다가와 가운데 칸에 선다
+        final bgIn = ramp(0.16, 0.30, p);
+        final lotIn = ramp(0.20, 0.32, p);
+        final grow = Curves.easeOutCubic.transform(ramp(0.16, 0.34, p));
+        final land = Curves.easeInOutCubic.transform(ramp(0.34, 0.46, p));
+        final titleIn = ramp(0.26, 0.36, p);
+        // 3) design_venom 모션: 남은 구간을 0→1로 다시 잰다
+        final q = ((p - 0.48) / 0.52).clamp(0.0, 1.0);
+        final gather = ramp(0.0, 0.25, q); // 주차장이 걷히고 차가 가운데로
+        final drive = Curves.easeInCubic.transform(ramp(0.84, 1.0, q)); // 완전히 오른쪽을 본 모습 그대로 오른쪽으로 달려 나간다
+        final dark = ramp(0.86, 1.0, q);
         final callout = [
-          for (var i = 0; i < 3; i++) ramp(0.36 + 0.12 * i, 0.48 + 0.12 * i, p) * (1 - ramp(0.80, 0.88, p)),
+          for (var i = 0; i < 3; i++) ramp(0.30 + 0.13 * i, 0.43 + 0.13 * i, q) * (1 - ramp(0.80, 0.86, q)),
         ];
 
+        // 주차 칸: 차(앞모습)가 칸 폭의 약 60%만 채워 양옆에 여유가 있게 (실제 주차처럼 차 사이가 떨어져 보인다)
         final base = narrow ? 60.0 : 100.0;
-        final spacing = math.min(w * (narrow ? 0.19 : 0.16), 210.0);
-        final centerScale = 1.25 + (narrow ? 0.35 : 0.75) * gather;
+        final parkedW = base * 1.25 * 2.6;
+        final slotW = math.min(parkedW * _carFrontShare / 0.55, (w - 24) / _slots);
         final cx = w / 2;
-        final cy = (h * 0.68) + ((narrow ? h * 0.36 : h * 0.52) - h * 0.68) * gather + h * 0.75 * drop;
-        final half = base * centerScale / 2;
+        final groundY = h * (narrow ? 0.70 : 0.74);
+        // 칸은 뒤로 갈수록 가운데로 모인다(ParkingLotPainter: 뒤쪽 폭 80%). 차 몸통은 바퀴보다 뒤쪽(화면 위)에 놓이므로
+        // 그 높이의 칸 가운데, 즉 앞쪽 기준 위치의 약 88% 지점에 세운다
+        Offset slotCenter(int i) => Offset(
+          cx + (i - _middle) * slotW * (ParkingLotPainter.narrowing + (1 - ParkingLotPainter.narrowing) * 0.4),
+          groundY,
+        );
+        // 비스듬히 보이는 양옆 칸 방향에 맞춰 차도 돌린다: 가운데에서 한 칸 멀어질 때마다 8°
+        double slotAngle(int i) => _parkedAngles[i] - (i - _middle) * 8.0;
+
+        // 내 차: 가장 클 때의 55% 크기로 나타나 → 커지며 앞을 보도록 돌고 → 가운데 칸에 선다 → (venom) 떠오른다 → 떨어진다
+        final peakW = narrow ? w * 0.95 : math.min(w * 0.58, 780.0);
+        final startW = peakW * 0.55; // 처음부터 너무 작지 않게
+        final grownW = startW + (peakW - startW) * grow;
+        final grownY = h * 0.50 + h * 0.06 * grow;
+        final parkCenterY = groundY - parkedW / _carAspect * 0.46;
+        final myParkedW = parkedW * 1.06; // 가운데 내 차는 다른 차보다 아주 조금 크게
+        final landedW = grownW + (myParkedW - grownW) * land;
+        final landedY = grownY + (parkCenterY - grownY) * land;
+        final carW = landedW * (1 + 0.6 * gather);
+        final carY = landedY + ((narrow ? h * 0.40 : h * 0.52) - landedY) * gather;
+        final carX = cx + (w / 2 + carW) * drive;
+        // 차 방향(도, 0이 앞모습): 옆모습으로 다가오며 앞을 보도록 돌고 → 꼬리표 동안 오른쪽을 보도록 돈다
+        // 꼬리표가 붙는 동안 -70°까지 돌고(차량 충돌은 이 각도에서), 한 번 더 돌아 완전히 오른쪽(-90°)
+        // 앞을 보도록 도는 정도: 크기(grow, 처음에 빠름)와 고른 회전(smoothstep)을 반씩 섞어 회전이 한쪽에 몰리지 않게
+        final turn = 0.5 * grow + 0.5 * ramp(0.16, 0.34, p);
+        final carAngle = 90 * (1 - turn) - 70 * ramp(0.05, 0.62, q) - 20 * ramp(0.70, 0.80, q);
+        final side = math.sin(carAngle * math.pi / 180).abs(); // 옆모습일수록 1
+        // 꼬리표 위치는 차가 -70°까지 돈 폭에서 멈춘다: 그 뒤 한 번 더 돌아도(-90°) 글자는 움직이지 않는다
+        final calloutSide = math.sin(math.min(carAngle.abs(), 70) * math.pi / 180);
+        final half = carW / 2 * (0.4 + 0.55 * calloutSide); // 눈에 보이는 차 반폭 (꼬리표 위치)
+        final lot = lotIn * (1 - gather);
+
+        Widget car({
+          required double x,
+          required double y,
+          required double width,
+          required double angle,
+          Widget Function(Widget)? tint,
+        }) {
+          final image = TurntableCar(angle: angle);
+          return Positioned(
+            left: x - width / 2,
+            top: y - width / _carAspect / 2,
+            width: width,
+            height: width / _carAspect,
+            child: tint == null ? image : tint(image),
+          );
+        }
 
         return ClipRect(
           child: Stack(
             children: [
-              // 살구·라벤더 바탕과 천천히 떠도는 빛
-              Positioned.fill(
-                child: Ambient(
-                  period: const Duration(seconds: 16),
-                  builder: (_, t, _) => DecoratedBox(
-                    decoration: BoxDecoration(
-                      gradient: RadialGradient(
-                        center: Alignment(-0.6 + 0.3 * math.sin(math.pi * 2 * t), -0.8),
-                        radius: 1.4,
-                        colors: const [venomLilacColor, Colors.white, venomPeachColor],
-                        stops: const [0, 0.5, 1],
+              // 첫 화면 사진: 점점 흐려지고 어두워진다 (바탕이 다 덮으면 그리지 않는다)
+              if (bgIn < 1)
+                Positioned.fill(
+                  child: RepaintBoundary(
+                    child: blur < 0.01
+                        ? const _PhotoBackdrop()
+                        : ImageFiltered(
+                            imageFilter: ImageFilter.blur(sigmaX: 14 * blur, sigmaY: 14 * blur),
+                            child: const _PhotoBackdrop(),
+                          ),
+                  ),
+                ),
+              // 살구·라벤더 바탕 (하얗게 뜨지 않게 조금 진하게)
+              if (bgIn > 0)
+                Positioned.fill(
+                  child: IgnorePointer(
+                    child: Opacity(
+                      opacity: bgIn,
+                      child: Ambient(
+                        period: const Duration(seconds: 16),
+                        builder: (_, t, _) => DecoratedBox(
+                          decoration: BoxDecoration(
+                            gradient: RadialGradient(
+                              center: Alignment(-0.6 + 0.3 * math.sin(math.pi * 2 * t), -0.8),
+                              radius: 1.4,
+                              colors: const [Color(0xFFE6D6EE), Color(0xFFF4ECF4), Color(0xFFF3DDD3)],
+                              stops: const [0, 0.5, 1],
+                            ),
+                          ),
+                        ),
                       ),
                     ),
                   ),
                 ),
+              // 주차 칸 5개 (노란 선)
+              if (lot > 0)
+                Positioned.fill(
+                  child: IgnorePointer(
+                    child: Opacity(
+                      opacity: lot,
+                      child: Transform.translate(
+                        offset: Offset(0, 40 * (1 - lotIn)),
+                        child: CustomPaint(
+                          painter: ParkingLotPainter(center: Offset(cx, groundY), slotWidth: slotW, slots: _slots),
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              // 양옆 4칸에 서 있는 회색 차
+              if (lot > 0)
+                for (var i = 0; i < _slots; i++)
+                  if (i != _middle)
+                    car(
+                      x: slotCenter(i).dx,
+                      y: parkCenterY + 40 * (1 - lotIn),
+                      width: parkedW,
+                      angle: slotAngle(i),
+                      tint: (child) => Opacity(
+                        opacity: lot,
+                        child: ColorFiltered(colorFilter: _greyCar, child: child),
+                      ),
+                    ),
+              // 첫 화면 글과 유리판: 양옆으로 빠진다
+              Positioned.fill(
+                child: IgnorePointer(
+                  ignoring: exit > 0.5,
+                  child: _Hero(admin: admin, exit: exit),
+                ),
               ),
-              // 제목
+              // 주차장 제목
               Positioned(
                 left: 16,
                 right: 16,
-                top: h * (narrow ? 0.13 : 0.15),
+                top: h * (narrow ? 0.12 : 0.13),
                 child: Opacity(
-                  opacity: 1 - gather,
+                  opacity: titleIn * (1 - gather),
                   child: Transform.translate(
-                    offset: Offset(0, -60 * gather),
+                    offset: Offset(0, 30 * (1 - titleIn) - 60 * gather),
                     child: Column(
                       children: [
-                        Container(
-                          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 5),
-                          decoration: BoxDecoration(
-                            borderRadius: BorderRadius.circular(pillRadius),
-                            color: Colors.white.withValues(alpha: 0.7),
-                            border: Border.all(color: venomAccentColor.withValues(alpha: 0.2)),
-                          ),
-                          child: _Kicker(admin ? '주차장 관리자 안내' : '사건 관계자 안내', light: true),
-                        ),
-                        const SizedBox(height: 22),
+                        const _Kicker('주차장', light: true),
+                        const SizedBox(height: 14),
                         FittedBox(
                           fit: BoxFit.scaleDown,
-                          child: _gradientTitle('놓친 순간을 ', '다시 찾다', size: narrow ? 44 : 84, color: venomInkColor),
+                          child: _gradientTitle('내 차가 서 있던 ', '그 자리', size: narrow ? 36 : 64, color: venomInkColor),
                         ),
-                        const SizedBox(height: 18),
-                        ConstrainedBox(
-                          constraints: const BoxConstraints(maxWidth: 520),
-                          child: Text(
-                            admin
-                                ? '주차장 CCTV 영상의 개인정보를 가린 뒤 물피도주 후보 구간을 선별합니다. 최종 판단은 관리자가 합니다.'
-                                : '주차장 CCTV 영상의 개인정보를 가린 뒤 물피도주 후보 구간을 선별합니다. 후보 영상은 관리자와 함께 확인합니다.',
-                            textAlign: TextAlign.center,
-                            style: const TextStyle(fontSize: 15, height: 1.7, color: venomInkSubColor),
-                          ),
+                        const SizedBox(height: 12),
+                        const Text(
+                          '주차장 CCTV 영상에서 내 차 주변에 일어난 일을 찾아 드립니다.',
+                          textAlign: TextAlign.center,
+                          style: TextStyle(fontSize: 15, height: 1.7, color: venomInkSubColor),
                         ),
                       ],
                     ),
                   ),
                 ),
               ),
-              // 입력값 타일
-              Positioned.fill(
-                child: Ambient(
-                  period: const Duration(seconds: 5),
-                  builder: (_, t, _) => Stack(
-                    children: [
-                      for (final (i, tile) in _inputs.indexed)
-                        if (i != 2)
-                          _placeTile(
-                            tile: tile,
-                            center: Offset(
-                              cx + (i - 2) * spacing * (1 + 0.9 * gather),
-                              h * 0.68 + 7 * math.sin(math.pi * 2 * (t + i * 0.2)),
+              // 내 차
+              Positioned(
+                left: carX - carW / 2,
+                top: carY - carW / _carAspect / 2,
+                width: carW,
+                height: carW / _carAspect,
+                child: IgnorePointer(
+                  child: Opacity(
+                    opacity: ramp(0.16, 0.19, p),
+                    child: Transform.rotate(
+                      angle: 0,
+                      child: Stack(
+                        clipBehavior: Clip.none,
+                        children: [
+                          // 바닥 그림자
+                          Positioned(
+                            left: carW * (0.32 - 0.24 * side),
+                            right: carW * (0.32 - 0.24 * side),
+                            bottom: carW * 0.01,
+                            height: carW * 0.06,
+                            child: DecoratedBox(
+                              decoration: BoxDecoration(
+                                borderRadius: BorderRadius.circular(carW),
+                                boxShadow: [
+                                  BoxShadow(
+                                    color: Colors.black.withValues(alpha: 0.30 * bgIn * (1 - gather)),
+                                    blurRadius: carW * 0.05,
+                                    spreadRadius: carW * 0.01,
+                                  ),
+                                ],
+                              ),
                             ),
-                            size: base,
-                            opacity: 1 - gather,
-                            showLabel: true,
-                          )
-                        else
-                          _placeTile(
-                            tile: tile,
-                            center: Offset(cx, cy + 7 * math.sin(math.pi * 2 * (t + 0.4)) * (1 - gather)),
-                            size: base * centerScale,
-                            opacity: 1 - dark,
-                            angle: 0.7 * drop,
-                            showLabel: gather < 0.5,
                           ),
-                    ],
+                          Positioned.fill(child: TurntableCar(angle: carAngle)),
+                        ],
+                      ),
+                    ),
                   ),
                 ),
               ),
               _callouts(
                 view: view,
                 light: true,
-                items: [for (final (i, f) in features.indexed) (icon: _featureIcons[i], title: f.title, text: f.text)],
+                items: [
+                  for (final (i, f) in _incidents.indexed) (icon: _incidentIcons[i], title: f.title, text: f.text),
+                ],
                 progress: callout,
+                // 던져진 물체: 왼쪽 위 → 차 뒤쪽 지붕 · 문콕: 왼쪽 아래 → 차 문 · 차량 충돌: 오른쪽 → 앞 범퍼
                 anchors: [
-                  Offset(cx - half - 90, cy - half * 0.9),
-                  Offset(cx + half + 90, cy),
-                  Offset(cx - half - 90, cy + half * 0.9),
+                  Offset(cx - half - 90, carY - half * 0.5),
+                  Offset(cx - half - 90, carY + half * 0.5),
+                  Offset(cx + half + 90, carY),
                 ],
                 targets: [
-                  Offset(cx - half * 0.7, cy - half * 0.45),
-                  Offset(cx + half * 0.8, cy),
-                  Offset(cx - half * 0.7, cy + half * 0.5),
+                  Offset(cx - half * 0.72, carY - half * 0.22),
+                  Offset(cx - half * 0.30, carY + half * 0.06),
+                  Offset(cx + half * 0.86, carY),
                 ],
               ),
-              // 아래 안내
+              // 첫 화면 아래 안내
               Positioned(
                 left: 0,
                 right: 0,
                 bottom: 28,
                 child: Opacity(
-                  opacity: 1 - gather,
-                  child: const Text(
+                  opacity: 1 - exit,
+                  child: Text(
                     '스크롤해서 살펴보기',
                     textAlign: TextAlign.center,
-                    style: TextStyle(fontSize: 12, letterSpacing: 1, color: venomInkSubColor),
+                    style: TextStyle(fontSize: 12, letterSpacing: 1, color: picTextColor.withValues(alpha: 0.7)),
                   ),
                 ),
               ),
@@ -499,109 +972,66 @@ class _InputsScene extends StatelessWidget {
       },
     );
   }
-
-  Widget _placeTile({
-    required _InputTile tile,
-    required Offset center,
-    required double size,
-    required double opacity,
-    required bool showLabel,
-    double angle = 0,
-  }) => Positioned(
-    left: center.dx - size / 2,
-    top: center.dy - size / 2,
-    width: size,
-    height: size + 36,
-    child: Opacity(
-      opacity: opacity.clamp(0.0, 1.0),
-      child: Column(
-        children: [
-          Transform.rotate(
-            angle: angle,
-            child: _GlossyTile(tile: tile, size: size),
-          ),
-          const SizedBox(height: 12),
-          AnimatedOpacity(
-            opacity: showLabel ? 1 : 0,
-            duration: const Duration(milliseconds: 200),
-            child: Text(
-              tile.label,
-              maxLines: 1,
-              softWrap: false,
-              overflow: TextOverflow.visible,
-              style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: venomInkColor),
-            ),
-          ),
-        ],
-      ),
-    ),
-  );
 }
 
-/// 광택 있는 입력값 타일 (레퍼런스의 유리병 느낌을 2D로).
-class _GlossyTile extends StatelessWidget {
-  const _GlossyTile({required this.tile, required this.size});
+/// 검은 3D 차를 옅은 회색 차로 (밝기를 올리고 대비를 줄인다. 투명도는 그대로).
+const _greyCar = ColorFilter.matrix([
+  0.45, 0, 0, 0, 120, //
+  0, 0.45, 0, 0, 120, //
+  0, 0, 0.45, 0, 126, //
+  0, 0, 0, 1, 0, //
+]);
 
-  final _InputTile tile;
-  final double size;
+/// 첫 화면 배경: 천천히 움직이는 사진 + 왼쪽·위아래 어둡게 + 빛망울 (design_pic).
+class _PhotoBackdrop extends StatelessWidget {
+  const _PhotoBackdrop();
 
   @override
-  Widget build(BuildContext context) => SizedBox(
-    width: size,
-    height: size,
-    child: Stack(
-      children: [
-        Positioned.fill(
-          child: DecoratedBox(
-            decoration: BoxDecoration(
-              borderRadius: BorderRadius.circular(size * 0.28),
-              gradient: LinearGradient(
-                begin: Alignment.topLeft,
-                end: Alignment.bottomRight,
-                colors: [tile.top, tile.bottom],
-              ),
-              boxShadow: [
-                BoxShadow(
-                  color: tile.bottom.withValues(alpha: 0.45),
-                  blurRadius: size * 0.35,
-                  offset: Offset(0, size * 0.18),
-                ),
-              ],
-            ),
+  Widget build(BuildContext context) => Stack(
+    fit: StackFit.expand,
+    children: [
+      const ClipRect(child: DriftingPhoto()),
+      DecoratedBox(
+        decoration: BoxDecoration(
+          gradient: LinearGradient(
+            colors: [
+              Colors.black.withValues(alpha: 0.78),
+              Colors.black.withValues(alpha: 0.35),
+              Colors.black.withValues(alpha: 0.15),
+            ],
+            stops: const [0, 0.5, 1],
           ),
         ),
-        // 위쪽 광택
-        Positioned(
-          left: size * 0.08,
-          right: size * 0.08,
-          top: size * 0.05,
-          height: size * 0.42,
-          child: DecoratedBox(
-            decoration: BoxDecoration(
-              borderRadius: BorderRadius.circular(size * 0.24),
-              gradient: LinearGradient(
-                begin: Alignment.topCenter,
-                end: Alignment.bottomCenter,
-                colors: [Colors.white.withValues(alpha: 0.45), Colors.white.withValues(alpha: 0)],
-              ),
-            ),
+      ),
+      DecoratedBox(
+        decoration: BoxDecoration(
+          gradient: LinearGradient(
+            begin: Alignment.topCenter,
+            end: Alignment.bottomCenter,
+            colors: [Colors.black.withValues(alpha: 0.45), Colors.transparent, Colors.black.withValues(alpha: 0.5)],
+            stops: const [0, 0.3, 1],
           ),
         ),
-        Center(
-          child: Icon(tile.icon, size: size * 0.42, color: Colors.white),
+      ),
+      RepaintBoundary(
+        child: IgnorePointer(
+          child: Ambient(
+            period: const Duration(seconds: 40),
+            builder: (_, t, _) => CustomPaint(painter: BokehPainter(t)),
+          ),
         ),
-      ],
-    ),
+      ),
+    ],
   );
 }
 
 // ───────────────────────── 2. 어두운 정지 장면 ─────────────────────────
 
 const List<_CalloutData> _stillMarks = [
-  (icon: Icons.directions_car_rounded, title: '내 차량', text: '정지 장면에서 내 차를 누르면 노란 테두리가 생깁니다.'),
+  (icon: Icons.directions_car_rounded, title: '내 차량', text: '노란색으로 표시된 내 차를 누릅니다.'),
   (icon: Icons.crop_free_rounded, title: '파손 부위', text: '빨간 모서리로 파손된 곳을 표시합니다.'),
-  (icon: Icons.grid_on_rounded, title: '바닥 모서리', text: '네 점으로 차가 선 바닥을 잡습니다.'),
-  (icon: Icons.blur_on_rounded, title: '가려진 번호판', text: '얼굴과 번호판은 가린 채로만 보입니다.'),
+  (icon: Icons.grid_on_rounded, title: '바닥 모서리', text: '네 점으로 차량의 바닥 모서리를 표시합니다.'),
+  (icon: Icons.blur_on_rounded, title: '가려진 번호판', text: '얼굴과 번호판 등 개인정보는 가려집니다.'),
 ];
 
 class _StillScene extends StatelessWidget {
@@ -611,14 +1041,18 @@ class _StillScene extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => StickyScene(
-    length: 2.6,
+    length: 3.0,
+    // 멈춤: 장면·제목이 나타남 · 장면이 가운데로 커지는 중(차가 들어옴) · 가운데로 커짐 · 차가 자리에 섬
+    //       · 표시 1 · 표시 2 · 표시 3 · 표시 4
+    stops: const [0.12, 0.28, 0.40, 0.52, 0.62, 0.72, 0.82, 0.92],
     builder: (context, p, view) {
       final w = view.width;
       final h = view.height;
       final narrow = w < 900;
       final enter = ramp(0.0, 0.12, p);
-      final move = ramp(0.26, 0.42, p); // 제목이 걷히고 장면이 가운데로
-      final marks = [for (var i = 0; i < 4; i++) ramp(0.46 + 0.1 * i, 0.56 + 0.1 * i, p)];
+      final move = ramp(0.22, 0.40, p); // 제목이 걷히고 장면이 가운데로 커진다
+      final carIn = Curves.easeOutCubic.transform(ramp(0.26, 0.48, p)); // 3D 차가 오른쪽에서 들어온다
+      final marks = [for (var i = 0; i < 4; i++) ramp(0.54 + 0.1 * i, 0.62 + 0.1 * i, p)];
 
       final Rect frame;
       if (narrow) {
@@ -638,21 +1072,21 @@ class _StillScene extends StatelessWidget {
           // 제목
           Positioned(
             left: narrow ? 16 : 56,
-            width: narrow ? w - 32 : w * 0.34,
+            width: narrow ? w - 32 : w * 0.42,
             top: narrow ? topBarHeight(context) + 16 : h * 0.36,
             child: Opacity(
               opacity: enter * (1 - move),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  const _Kicker('정지 장면'),
+                  const _Kicker('비식별화된 CCTV 첫 장면'),
                   const SizedBox(height: 16),
                   Text.rich(
                     TextSpan(
                       children: [
-                        const TextSpan(text: '한 장면에\n'),
+                        const TextSpan(text: '피해 차량을\n'),
                         TextSpan(
-                          text: '정확히 표시',
+                          text: '직접 표시',
                           style: TextStyle(
                             foreground: Paint()
                               ..shader = const LinearGradient(colors: [venomAccentLightColor, venomAccentPinkColor])
@@ -662,17 +1096,17 @@ class _StillScene extends StatelessWidget {
                       ],
                     ),
                     style: TextStyle(
-                      fontSize: narrow ? 34 : 56,
+                      fontSize: narrow ? 40 : 72,
                       fontWeight: FontWeight.w600,
                       height: 1.15,
                       letterSpacing: -1.5,
                     ),
                   ),
                   const SizedBox(height: 18),
-                  Text(
-                    admin ? '피해자가 정지 장면에서 차량과 파손 부위를 표시하면 분석이 시작됩니다.' : '영상이 준비되면 정지 장면에서 내 차량과 파손 부위를 표시합니다.',
-                    style: const TextStyle(fontSize: 15, height: 1.7, color: venomNightSubColor),
-                  ),
+                  _sentences(const [
+                    '피해자가 차량에 직접 값을 입력합니다.',
+                    '그 표시를 기준으로 분석하여 찾습니다.',
+                  ], const TextStyle(fontSize: 15, height: 1.7, color: venomNightSubColor)),
                 ],
               ),
             ),
@@ -684,15 +1118,37 @@ class _StillScene extends StatelessWidget {
               opacity: enter,
               child: Transform.scale(
                 scale: 0.9 + 0.1 * enter,
-                child: RepaintBoundary(
-                  child: ExcludeSemantics(
-                    child: Ambient(
-                      period: const Duration(seconds: 6),
-                      builder: (_, at, _) => CustomPaint(
-                        painter: StillFramePainter(marks: marks, glow: enter, t: at),
+                child: DecoratedBox(
+                  // 장면 뒤 보라 빛
+                  decoration: BoxDecoration(
+                    borderRadius: BorderRadius.circular(20),
+                    boxShadow: [
+                      BoxShadow(color: venomAccentLightColor.withValues(alpha: 0.30), blurRadius: 60, spreadRadius: 4),
+                    ],
+                  ),
+                  child: RepaintBoundary(
+                    child: ExcludeSemantics(
+                      child: Ambient(
+                        period: const Duration(seconds: 6),
+                        builder: (_, at, _) => CustomPaint(
+                          painter: StillFramePainter(marks: marks, glow: enter, t: at),
+                        ),
                       ),
                     ),
                   ),
+                ),
+              ),
+            ),
+          ),
+          // 3D 차: 오른쪽 밖에서 왼쪽을 보며 들어와, 장면 속 내 차 자리에 그대로 선다
+          if (carIn > 0) _stillCar(frame, w, carIn),
+          // 표시는 3D 차 위에 겹친다
+          Positioned.fromRect(
+            rect: frame,
+            child: IgnorePointer(
+              child: ExcludeSemantics(
+                child: CustomPaint(
+                  painter: StillFramePainter(marks: marks, glow: enter, t: 0, marksOnly: true),
                 ),
               ),
             ),
@@ -714,6 +1170,30 @@ class _StillScene extends StatelessWidget {
       );
     },
   );
+
+  /// 정지 장면 속 내 차 자리([StillFramePainter.myCar])에 서는 3D 차. [carIn] 0→1로 오른쪽 밖에서 들어와
+  /// 왼쪽을 본 옆모습(90°) 그대로 선다. 옆모습 차 길이가 그 자리 폭에 맞는다.
+  Widget _stillCar(Rect frame, double screenW, double carIn) {
+    final spot = Rect.fromLTWH(
+      frame.left + frame.width * StillFramePainter.myCar.left,
+      frame.top + frame.height * StillFramePainter.myCar.top,
+      frame.width * StillFramePainter.myCar.width,
+      frame.height * StillFramePainter.myCar.height,
+    );
+    // 프레임 폭: 옆모습 차는 프레임 폭의 약 95%라, 노란 네모 폭의 97%를 채우게
+    final width = spot.width * 0.97 / 0.95;
+    final height = width / TurntableCar.aspect;
+    final startX = screenW + width * 0.6;
+    final x = startX + (spot.center.dx - startX) * carIn;
+    // 옆모습 차는 프레임 높이의 13%~76% 사이에 그려져 있다: 그 가운데를 노란 네모 가운데에 맞춘다
+    return Positioned(
+      left: x - width / 2,
+      top: spot.center.dy - height * 0.445,
+      width: width,
+      height: height,
+      child: const IgnorePointer(child: TurntableCar(angle: 90)),
+    );
+  }
 }
 
 // ───────────────────────── 3. 사용 방법 · 안내 · 마무리 ─────────────────────────
@@ -749,9 +1229,11 @@ class _Steps extends StatelessWidget {
         children: [
           for (final (i, s) in steps.indexed)
             Reveal(
-              delay: Duration(milliseconds: 120 * i),
+              delay: Duration(milliseconds: 200 * i),
+              dy: 70,
+              replay: true, // 다시 내려올 때마다 차례로 올라온다
               child: Container(
-                constraints: const BoxConstraints(minHeight: 250),
+                constraints: const BoxConstraints(minHeight: 220),
                 padding: const EdgeInsets.all(24),
                 decoration: _nightCard,
                 child: Column(
@@ -769,16 +1251,9 @@ class _Steps extends StatelessWidget {
                     const SizedBox(height: 16),
                     Text(s.title, style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w600)),
                     const SizedBox(height: 12),
-                    Text(s.text, style: const TextStyle(fontSize: 14, height: 1.7, color: venomNightSubColor)),
-                    const Spacer(),
-                    const SizedBox(height: 14),
-                    Container(
-                      width: double.infinity,
-                      padding: const EdgeInsets.only(top: 12),
-                      decoration: BoxDecoration(
-                        border: Border(top: BorderSide(color: Colors.white.withValues(alpha: 0.10))),
-                      ),
-                      child: Text(s.note, style: const TextStyle(fontSize: 12, color: venomAccentLightColor)),
+                    Text(
+                      keepWords(s.text),
+                      style: const TextStyle(fontSize: 14, height: 1.7, color: venomNightSubColor),
                     ),
                   ],
                 ),
@@ -817,7 +1292,10 @@ class _Tips extends StatelessWidget {
                   spacing: 6,
                   children: [
                     Text(t.title, style: const TextStyle(fontSize: 15, height: 1.6, fontWeight: FontWeight.w600)),
-                    Text(t.text, style: const TextStyle(fontSize: 14, height: 1.7, color: venomNightSubColor)),
+                    Text(
+                      keepWords(t.text),
+                      style: const TextStyle(fontSize: 14, height: 1.7, color: venomNightSubColor),
+                    ),
                   ],
                 ),
               ),
@@ -832,15 +1310,18 @@ class _Tips extends StatelessWidget {
 class _Finale extends StatelessWidget {
   const _Finale();
 
+  static const _finaleColor = Color(0xFFB48AD6);
+
   @override
   Widget build(BuildContext context) => Reveal(
     child: Container(
       padding: EdgeInsets.all(isNarrow(context) ? 28 : 48),
       decoration: BoxDecoration(
         borderRadius: BorderRadius.circular(28),
-        gradient: const LinearGradient(colors: [venomAccentColor, venomAccentPinkColor]),
+        // "알아 두세요" 글자색(venomAccentLightColor)보다 조금 진한 연보라 한 가지. 글자는 어두운 색으로 (대비 약 7:1)
+        color: _finaleColor,
         boxShadow: [
-          BoxShadow(color: venomAccentColor.withValues(alpha: 0.4), blurRadius: 60, offset: const Offset(0, 20)),
+          BoxShadow(color: _finaleColor.withValues(alpha: 0.35), blurRadius: 60, offset: const Offset(0, 20)),
         ],
       ),
       child: Wrap(
@@ -851,13 +1332,14 @@ class _Finale extends StatelessWidget {
         children: [
           const Text(
             '이제 사건을 확인해 보세요',
-            style: TextStyle(fontSize: 28, fontWeight: FontWeight.w600, color: Colors.white, letterSpacing: -0.6),
+            style: TextStyle(fontSize: 28, fontWeight: FontWeight.w600, color: venomNightColor, letterSpacing: -0.6),
           ),
           FilledButton(
             onPressed: () => context.go('/videos'),
             style: FilledButton.styleFrom(
-              backgroundColor: Colors.white,
-              foregroundColor: venomAccentColor,
+              // 화면 바탕(venomNightColor)보다 보랏빛이 조금 더 돌고 조금 밝은 남보라. 흰 글자와 약 13:1
+              backgroundColor: const Color(0xFF2F2A4D),
+              foregroundColor: Colors.white,
               minimumSize: const Size(0, 48),
               padding: const EdgeInsets.symmetric(horizontal: 24),
             ),

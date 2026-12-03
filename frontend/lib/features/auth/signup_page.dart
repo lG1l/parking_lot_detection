@@ -7,6 +7,7 @@ import '../../core/api/api.dart';
 import '../../core/api/api_error.dart';
 import '../../core/browser/browser.dart';
 import '../../core/widgets/common.dart';
+import 'auth_stage.dart';
 import 'signup_rules.dart';
 
 /// 카카오 버튼 색 (카카오 디자인 가이드: 노랑 바탕 + 85% 검정 글자).
@@ -181,15 +182,11 @@ class _SignupPageState extends ConsumerState<SignupPage> {
 
   @override
   Widget build(BuildContext context) {
-    final narrow = isNarrow(context);
     final serverError = _serverError;
     final roleError = _tried ? _roleError : null;
     // 오른쪽: 로그인 화면과 같은 검은 윗선 + 밑줄 입력칸 + 넓은 알약 버튼 (D-305)
     final form = Container(
       padding: const EdgeInsets.only(top: 8),
-      decoration: const BoxDecoration(
-        border: Border(top: BorderSide(color: inkColor)),
-      ),
       // 웹에서 새 비밀번호 자동 완성 힌트(newPassword)가 비밀번호 칸 입력을 막아, 가입 화면은 자동 완성 힌트를 달지 않는다
       child: AutofillGroup(
         child: Column(
@@ -274,7 +271,7 @@ class _SignupPageState extends ConsumerState<SignupPage> {
             ),
             const SizedBox(height: 8),
             const Text(
-              '카카오에서는 회원번호만 받습니다. 카카오 계정 하나로 계정 하나를 만들 수 있습니다.',
+              '카카오 계정 하나로 계정 하나를 만들 수 있습니다.',
               style: TextStyle(fontSize: 12.5, color: noteColor, height: 1.4),
             ),
             const SizedBox(height: 16),
@@ -289,42 +286,11 @@ class _SignupPageState extends ConsumerState<SignupPage> {
         ),
       ),
     );
-    final heading = Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        Image.asset('assets/images/logo.png', height: 56, semanticLabel: '서비스 로고'),
-        const SizedBox(height: 24),
-        const PageHeading(title: '카카오 인증으로 가입하세요', strong: '가입'),
-      ],
-    );
-    return Scaffold(
-      body: Stack(
-        children: [
-          const Positioned.fill(child: PageGlow()),
-          Center(
-            child: SingleChildScrollView(
-              padding: EdgeInsets.symmetric(horizontal: narrow ? 16 : 96, vertical: 24),
-              child: ConstrainedBox(
-                constraints: const BoxConstraints(maxWidth: 1200),
-                child: narrow
-                    ? Column(
-                        crossAxisAlignment: CrossAxisAlignment.stretch,
-                        children: [heading, const SizedBox(height: 32), form],
-                      )
-                    : Row(
-                        crossAxisAlignment: CrossAxisAlignment.center,
-                        children: [
-                          Expanded(child: heading),
-                          const SizedBox(width: 96),
-                          SizedBox(width: 480, child: form),
-                        ],
-                      ),
-              ),
-            ),
-          ),
-        ],
-      ),
+    // design_car: 사진 무대 위 흰 제목 + 유리 카드 양식
+    return AuthStage(
+      heading: const AuthHeading(title: '카카오 인증으로 가입하세요', strong: '가입'),
+      form: form,
+      formWidth: 480,
     );
   }
 }

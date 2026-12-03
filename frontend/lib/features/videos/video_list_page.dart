@@ -477,7 +477,7 @@ class _EmptyNote extends StatelessWidget {
         margin: const EdgeInsets.only(top: 12),
         padding: const EdgeInsets.only(top: 28),
         decoration: const BoxDecoration(
-          border: Border(top: BorderSide(color: inkColor)),
+          border: Border(top: BorderSide(color: accentLineColor)),
         ),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,

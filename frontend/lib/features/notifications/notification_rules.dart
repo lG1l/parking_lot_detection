@@ -21,23 +21,20 @@ class NoticeAccepted extends NoticeMessage {
   final VideoCase videoCase;
 }
 
-/// 영상 상태 알림. 카드에 [title]과 [emoji]를 그리고, [chip]은 왼쪽 목록 요약에 쓴다.
+/// 영상 상태 알림. 카드에 [title]을 그리고, [chip]은 왼쪽 목록 요약에 쓴다 (design_car: 이모지·픽토그램 없이 글자만).
 /// [problem]이면 제목을 실패 색으로 그린다 (D-243).
 /// [action]은 카드 아래 버튼 문구로, 누르면 그 영상의 상태 화면으로 간다. 진행이 끝난 알림은 null이라 버튼이 없다 (D-304).
 class NoticeStatus extends NoticeMessage {
-  const NoticeStatus(this.video, this.chip, this.title, this.emoji, {this.problem = false, this.action});
+  const NoticeStatus(this.video, this.chip, this.title, {this.problem = false, this.action});
 
   final VideoSummary video;
   final String chip;
   final String title;
-  final String emoji;
   final bool problem;
   final String? action;
 }
 
 /// 연결 요청·수락 카드 문구 (상황별 문구를 이 파일에 모은다).
-const inviteEmoji = '🤝';
-const acceptedEmoji = '✅';
 String inviteTitle({required bool admin}) => admin ? '연결을 요청했어요' : '연결 요청이 왔어요!';
 String acceptedTitle({required bool admin}) => admin ? '연결이 수락되었어요!' : '연결을 수락했어요!';
 
@@ -54,7 +51,8 @@ String noticeLabel(NoticeMessage m) => switch (m) {
 bool noticeIsMine(NoticeMessage m, {required bool admin}) => switch (m) {
   NoticeInvite() => admin,
   NoticeAccepted() => !admin,
-  NoticeStatus(:final video) => admin && (video.status == VideoStatus.finished || video.status == VideoStatus.exhausted),
+  NoticeStatus(:final video) =>
+    admin && (video.status == VideoStatus.finished || video.status == VideoStatus.exhausted),
 };
 
 /// 영상 상태 중 계정이 알아야 하는 것만 알림으로 만든다. 나머지는 null.
@@ -63,21 +61,21 @@ NoticeStatus? statusNoticeOf(VideoSummary v, {required bool admin}) {
   if (admin) {
     return switch (v.status) {
       // 분석 중에는 관리자가 할 일이 없어 버튼이 없다
-      VideoStatus.stage2Running => NoticeStatus(v, '분석 시작', '영상 분석을 시작했어요!', '🔍'),
-      VideoStatus.ready || VideoStatus.batchRunning => NoticeStatus(v, '후보 선정', '후보를 고를 수 있어요!', '🎯', action: '후보 선택'),
-      VideoStatus.failed => NoticeStatus(v, '분석 실패', '영상 분석에 실패했어요', '⚠️', problem: true, action: '상태 확인'),
-      VideoStatus.uploadFailed => NoticeStatus(v, '업로드 실패', '업로드를 확인하지 못했어요', '📤', problem: true, action: '상태 확인'),
+      VideoStatus.stage2Running => NoticeStatus(v, '분석 시작', '영상 분석을 시작했어요!'),
+      VideoStatus.ready || VideoStatus.batchRunning => NoticeStatus(v, '후보 선정', '후보를 고를 수 있어요!', action: '후보 선택'),
+      VideoStatus.failed => NoticeStatus(v, '분석 실패', '영상 분석에 실패했어요', problem: true, action: '상태 확인'),
+      VideoStatus.uploadFailed => NoticeStatus(v, '업로드 실패', '업로드를 확인하지 못했어요', problem: true, action: '상태 확인'),
       // 후보 확인을 다 끝냈다. 이어서 할 일이 없어 버튼이 없다 (D-354)
-      VideoStatus.finished || VideoStatus.exhausted => NoticeStatus(v, '최종 완료', '후보 확인이 끝났어요!', '🏁'),
+      VideoStatus.finished || VideoStatus.exhausted => NoticeStatus(v, '최종 완료', '후보 확인이 끝났어요!'),
       _ => null,
     };
   }
   return switch (v.status) {
-    VideoStatus.stage1Done => NoticeStatus(v, '입력 필요', '내 차량을 입력해 주세요!', '✏️', action: '차량 입력'),
-    VideoStatus.ready || VideoStatus.batchRunning => NoticeStatus(v, '분석 완료', '영상 분석이 끝났어요!', '📊', action: '결과 확인'),
+    VideoStatus.stage1Done => NoticeStatus(v, '입력 필요', '내 차량을 입력해 주세요!', action: '차량 입력'),
+    VideoStatus.ready || VideoStatus.batchRunning => NoticeStatus(v, '분석 완료', '영상 분석이 끝났어요!', action: '결과 확인'),
     // 관리자가 후보 확인을 끝냈다. 피해자는 결과 화면에서 사건 시각을 본다 (D-354). 분석 실패는 할 일이 없어 버튼이 없다 (D-304)
-    VideoStatus.finished || VideoStatus.exhausted => NoticeStatus(v, '최종 완료', '사건 시각을 확인해 주세요!', '🕒', action: '사건 시각 확인'),
-    VideoStatus.failed => NoticeStatus(v, '분석 실패', '영상 분석에 실패했어요', '⚠️', problem: true),
+    VideoStatus.finished || VideoStatus.exhausted => NoticeStatus(v, '최종 완료', '사건 시각을 확인해 주세요!', action: '사건 시각 확인'),
+    VideoStatus.failed => NoticeStatus(v, '분석 실패', '영상 분석에 실패했어요', problem: true),
     _ => null,
   };
 }

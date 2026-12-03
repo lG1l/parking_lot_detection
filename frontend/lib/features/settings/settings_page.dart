@@ -23,22 +23,18 @@ class SettingsPage extends ConsumerWidget {
     ref.listen(meProvider, (_, next) {
       if (next.hasError) handleCommonError(context, next.error!);
     });
+    // design_car: 제목과 본문을 같은 폭(960)으로 화면 가운데에 둔다
     return PageFrame(
       current: NavItem.settings,
       title: '설정',
+      maxWidth: 960,
       child: me.when(
         loading: () => const Padding(
           padding: EdgeInsets.all(32),
           child: Center(child: CircularProgressIndicator()),
         ),
         error: (_, _) => const SizedBox.shrink(),
-        data: (m) => Align(
-          alignment: Alignment.topLeft,
-          child: ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 960),
-            child: _SettingsBody(me: m),
-          ),
-        ),
+        data: (m) => _SettingsBody(me: m),
       ),
     );
   }
@@ -184,7 +180,7 @@ class _Section extends StatelessWidget {
       Container(
         padding: const EdgeInsets.only(bottom: 10),
         decoration: const BoxDecoration(
-          border: Border(bottom: BorderSide(color: inkColor)),
+          border: Border(bottom: BorderSide(color: accentLineColor)),
         ),
         // 다른 화면의 작은 머리글(13px)보다 크게 둔다
         child: Text(

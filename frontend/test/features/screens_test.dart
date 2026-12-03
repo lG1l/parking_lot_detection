@@ -11,6 +11,7 @@ import 'package:parking_lot_frontend/core/models/message.dart';
 import 'package:parking_lot_frontend/core/settings.dart';
 import 'package:parking_lot_frontend/features/candidates/batch_rules.dart';
 import 'package:parking_lot_frontend/features/damage_input/still_canvas.dart';
+import 'package:parking_lot_frontend/features/info/info_motion.dart' show plainWords;
 import 'package:parking_lot_frontend/features/video_status/supervision_dialog.dart';
 
 import '../fake_backend.dart';
@@ -715,10 +716,12 @@ void main() {
 
   testWidgets('관리자 이용 안내는 캔버스 Info 전체 구성이고, 창 폭이 바뀌어도 넘치지 않는다 (2.13, D-292)', (tester) async {
     await pumpApp(tester, FakeBackend({}), '/info');
-    // design_venom 시안: 첫 화면 제목 · 입력값 타일 · 정지 장면 · 사용 방법 · 안내
-    for (final text in ['주차장 관리자 안내', '놓친 순간을 다시 찾다', 'CCTV 영상', '정지 장면', '5단계로 끝나는 사건 처리', '01', '05', '관리·감독 안내']) {
+    // design_car 시안: 사진 첫 화면 · 주차장 · 사용 방법 · 안내
+    // (정지 장면은 화면 밖이면 그리지 않으므로 첫 화면에서는 찾지 않는다)
+    for (final text in ['주차장 관리자 안내', 'CCTV', '내 차가 서 있던 그 자리', '5단계로 끝나는 사건 처리', '01', '05', '관리·감독 안내']) {
       expect(find.text(text), findsWidgets, reason: text);
     }
+    expect(find.textContaining('골라냅니다'), findsOneWidget); // 첫 화면 제목
     expect(find.text('관리자 계정 사용법'), findsOneWidget);
     expect(find.text('사건 관계자 계정 사용법'), findsNothing);
     for (final width in [1400.0, 1000.0, 800.0, 420.0]) {
@@ -732,12 +735,16 @@ void main() {
     final backend = FakeBackend({}, role: 'victim');
     await pumpApp(tester, backend, '/');
     expect(find.text('사건 관계자 계정 사용법'), findsOneWidget);
-    expect(find.text('[채팅]에서 관리자의 사건 초대를 [수락]합니다.'), findsOneWidget);
+    // 사용 방법 설명은 띄어쓰기에서만 줄을 바꾸도록 단어 안 글자를 묶어 두었다 (keepWords)
+    expect(
+      find.byWidgetPredicate((w) => w is Text && plainWords(w.data ?? '') == '[채팅]에서 관리자의 사건 초대를 [수락]합니다.'),
+      findsOneWidget,
+    );
     expect(find.text('관리자 계정 사용법'), findsNothing);
     // 관리자 일을 설명하는 공통 문구 대신 피해자용 문구가 보인다 (D-306)
     expect(find.text('관리자 최종 확인'), findsNothing);
     expect(find.textContaining('최종 판단은 관리자가'), findsNothing);
-    expect(find.text('사건 지점 시간'), findsWidgets);
+    expect(find.text('문콕'), findsWidgets); // 주차장 장면의 꼬리표 (두 계정 같다)
     // 메뉴의 [Info.]가 지금 화면으로 굵게 보인다 (800 굵기, D-305)
     expect(
       tester.widget<TextButton>(find.widgetWithText(TextButton, 'Info.')).style?.textStyle?.resolve({})?.fontWeight,
@@ -990,11 +997,10 @@ void main() {
     expect(find.text('아직 올라온 영상이 없습니다'), findsOneWidget);
   });
 
-  testWidgets('상단 바 로고는 그림이라 눌러도 그대로다 (D-190)', (tester) async {
+  testWidgets('design 시안: 상단 바에 로고를 두지 않는다 (D-190을 시안에서 바꿈)', (tester) async {
     final backend = FakeBackend({});
     await pumpApp(tester, backend, '/cases/new');
-    await tester.tap(find.bySemanticsLabel('서비스 로고'), warnIfMissed: false);
-    await settle(tester);
+    expect(find.bySemanticsLabel('서비스 로고'), findsNothing);
     expect(find.text('피해자 아이디'), findsOneWidget);
     expect(backend.screenCallsWithoutBadge, isEmpty);
   });
