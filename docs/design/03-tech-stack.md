@@ -40,9 +40,10 @@
 - Ultralytics 라이브러리는 AGPL-3.0 라이선스다. 학교 프로젝트에는 문제없지만, 실서비스화할 때는 라이선스를 다시 검토해야 한다. 그래서 저장소 코드도 AGPL-3.0으로 공개한다(루트 `LICENSE`, 모델별 라이선스는 README "라이선스" 장, D-367).
 - ByteTrack을 추적기로 내장 지원하지만 쓰지 않는다. 외부 탐지 결과를 넣을 수 없고 상태 저장이 어렵다 (D-196).
 
-### 글꼴 (Pretendard)
+### 글꼴 (GmarketSans, 예전 Pretendard)
 
-- Pretendard는 SIL OFL 1.1 라이선스다. 앱에 넣어 배포할 수 있고, 라이선스 파일(`LICENSE.txt`)을 글꼴 파일과 함께 둔다. (D-184)
+- 앱 글꼴은 G마켓 산스(`frontend/assets/fonts/new_font/`, Light·Medium·Bold)다 (D-372). 굵기가 세 가지라 400은 Medium, 600·800은 Bold로 보인다. ⚠️ 라이선스 원문 파일이 글꼴 옆에 없다. 배포 조건을 확인하고 원문을 함께 둔다.
+- Pretendard는 SIL OFL 1.1 라이선스다. 파일은 `assets/fonts/pretendard/`에 라이선스 파일(`LICENSE.txt`)과 함께 그대로 두었다(되돌릴 때 다시 등록). (D-184)
 
 ### VLM (학교 대체 LLM API)
 
