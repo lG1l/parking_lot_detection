@@ -4,6 +4,7 @@ MOG2는 분석 크롭 전체(줄인 프레임)에 돌고, ROI는 "이 프레임�
 ROI 움직임 = 노이즈 기준 이상인 전경 덩어리 중 하나라도 ROI와 한 픽셀 이상 겹친다 (06장 "ROI 움직임의 정의").
 """
 
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 
 import cv2
@@ -77,14 +78,22 @@ class CombinedMog2:
     짧게 배우는 모델은 빛·조명이 바뀐 것을 금방 배경으로 받아들이고, 길게 배우는 모델은
     잠깐 멈춘 물체를 배경으로 삼지 않는다. 모든 모델이 전경이라고 한 픽셀만 전경으로 두면
     빛 때문에 생긴 덩어리가 준다.
+
+    모델들은 서로 상태를 나누지 않아 같은 프레임을 스레드로 동시에 계산한다 (D-426).
+    차례로 돌릴 때와 마스크가 같다.
     """
 
     def __init__(self, models: list[cv2.BackgroundSubtractorMOG2]) -> None:
         self._models = models
+        # 프레임마다 스레드를 새로 만들지 않게 풀 하나를 계속 쓴다. OpenCV는 계산하는 동안
+        # 파이썬 잠금(GIL)을 풀어 주므로 스레드로도 동시에 돈다.
+        # D-359의 스레드 주의는 모델 파일을 여는 때의 환경 변수 이야기라 여기와 상관없다
+        self._pool = ThreadPoolExecutor(max_workers=len(models))
 
     def apply(self, image: np.ndarray) -> np.ndarray:
         """MOG2 하나의 apply와 같은 모양(0 / 127 그림자 / 255 전경)의 마스크를 돌려준다."""
-        masks = [model.apply(image) for model in self._models]
+        # map은 끝난 순서가 아니라 모델 순서대로 마스크를 준다
+        masks = list(self._pool.map(lambda model: model.apply(image), self._models))
         all_foreground = np.all([mask == FOREGROUND for mask in masks], axis=0)
         # 전경은 아니지만 모든 모델에서 전경이나 그림자인 픽셀은 그림자로 둔다
         all_nonzero = np.all([mask > 0 for mask in masks], axis=0)

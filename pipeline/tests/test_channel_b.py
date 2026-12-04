@@ -10,6 +10,7 @@ from pipeline.candidates.s2_motion.channel_b import (
     MotionRange,
     boxes_for_tracker,
     clean_foreground,
+    create_mog2,
     find_blobs,
     group_blobs,
     has_roi_motion,
@@ -138,3 +139,23 @@ def test_두_모델이_모두_전경인_픽셀만_전경이다():
     combined = CombinedMog2([_FixedModel(short), _FixedModel(long)]).apply(None)
     # 하나라도 배경이면 배경, 둘 다 전경이 아니지만 배경도 아니면 그림자
     assert combined.tolist() == [[FOREGROUND, SHADOW, 0, SHADOW]]
+
+
+def test_동시에_돌린_마스크가_차례로_돌린_것과_같다():
+    # 잡음 낀 배경 위를 밝은 네모가 지나가는 가짜 프레임 30장
+    rng = np.random.default_rng(0)
+    frames = []
+    for i in range(30):
+        frame = rng.integers(90, 110, (90, 160, 3), dtype=np.uint8)
+        frame[30:50, 4 * i : 4 * i + 20] = 220
+        frames.append(frame)
+
+    together = create_mog2(5.0)
+    one_by_one = create_mog2(5.0)._models
+    for frame in frames:
+        masks = [model.apply(frame) for model in one_by_one]
+        # D-377: 모두 전경이면 전경, 하나라도 배경이면 배경, 나머지는 그림자
+        expected = np.full_like(masks[0], SHADOW)
+        expected[np.any([mask == 0 for mask in masks], axis=0)] = 0
+        expected[np.all([mask == FOREGROUND for mask in masks], axis=0)] = FOREGROUND
+        assert np.array_equal(together.apply(frame), expected)
