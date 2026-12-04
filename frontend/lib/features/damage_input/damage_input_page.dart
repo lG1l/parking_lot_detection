@@ -389,7 +389,7 @@ class _DamageInputPageState extends ConsumerState<DamageInputPage> {
   /// 단계 제목과 보조 안내 (07장 2.6 문구에서 번호를 뺐다. 번호는 단계 표시줄에 있다).
   (String, String?) get _instruction => switch (_step) {
     InputStep.vehicle => ('본인 차량을 눌러 선택해주세요', '마우스를 갖다대면 노란색으로 변합니다. 차량이 나뉘어 칠해진 경우 큰 부분을 선택해주세요.'),
-    InputStep.visibility => ('파손 부위가 이 장면에 보이나요?', null),
+    InputStep.visibility => ('파손 상황 입력하기', '다른 차나 기둥에 가려 지금 안 보여도, CCTV를 향한 면에 있다면 \'CCTV 쪽\'을 골라주세요.'),
     InputStep.damage =>
       _visible == true
           ? ('파손 부위를 드래그해 주세요', '가려진 부위는 짐작해서 그려도 됩니다. 사진/파손 부위 버튼을 통해 원하는 것을 드래그할 수 있습니다.')
@@ -553,12 +553,12 @@ class _DamageInputPageState extends ConsumerState<DamageInputPage> {
       InputStep.vehicle => const [],
       InputStep.visibility => [
         card([
-          const SectionTitle('파손 부위가 이 장면에 보이나요?'),
+          const SectionTitle('파손 부위는 차의 어느 쪽인가요?'),
           Row(
             spacing: 10,
             children: [
               // 고르기만 하고 [다음]으로 넘어간다. 고른 쪽은 진한 버튼 (D-190)
-              for (final (value, label) in const [(true, '보임'), (false, '안 보임')])
+              for (final (value, label) in const [(true, 'CCTV 쪽'), (false, '건너편')])
                 Expanded(
                   child: Semantics(
                     selected: _visible == value,
@@ -687,7 +687,7 @@ class _DamageInputPageState extends ConsumerState<DamageInputPage> {
     final text = _description.text.trim();
     final rows = [
       ('선택한 차량', '노랗게 칠한 차'),
-      ('파손 보임', _visible == true ? '보임' : '안 보임'),
+      ('파손 방향', _visible == true ? 'CCTV 쪽' : '건너편'),
       ('파손 부위', '빨간 사각형'),
       ('바닥 모서리', '${_corners.length}개'),
       ('앞쪽 변', '초록 선'),
@@ -776,4 +776,4 @@ class _DamageInputPageState extends ConsumerState<DamageInputPage> {
 }
 
 /// 입력 여덟 단계 이름 (07장 2.6). 소제목과 단계 막대가 같이 쓴다.
-const _stepLabels = ['차량 고르기', '파손이 보이나요?', '파손 부위 드래그', '바닥 네 모서리', '앞쪽 변 고르기', '파손 변 고르기', '사진·설명 (선택)', '확인 후 저장'];
+const _stepLabels = ['차량 고르기', '파손 방향', '파손 부위 드래그', '바닥 네 모서리', '앞쪽 변 고르기', '파손 변 고르기', '사진·설명 (선택)', '확인 후 저장'];

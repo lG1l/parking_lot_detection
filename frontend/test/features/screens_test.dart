@@ -1605,7 +1605,7 @@ void main() {
     await tester.tapAt(at(800, 500)); // ① 차량
     await tester.pump();
     await tapNext();
-    await tester.tap(find.widgetWithText(OutlinedButton, '보임')); // ②
+    await tester.tap(find.widgetWithText(OutlinedButton, 'CCTV 쪽')); // ②
     await tester.pump();
     await tapNext();
     await tester.dragFrom(at(300, 400), Offset(300 * scale, 200 * scale)); // ③ 차량 bbox 왼쪽 밖에서 시작 (D-231)
@@ -1714,7 +1714,7 @@ void main() {
     await tester.tapAt(at(800, 500)); // ① 차량
     await tester.pump();
     await tapNext();
-    await tester.tap(find.widgetWithText(OutlinedButton, '보임')); // ②
+    await tester.tap(find.widgetWithText(OutlinedButton, 'CCTV 쪽')); // ②
     await tester.pump();
     await tapNext();
 
