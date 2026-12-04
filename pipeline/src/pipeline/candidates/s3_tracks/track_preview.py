@@ -7,7 +7,9 @@ YOLO를 켜는 순간에는 링 버퍼에 들고 있던 지난 프레임부터 �
 
 실행 (pipeline/ 폴더에서):
     uv run python -m pipeline.candidates.s3_tracks.track_preview \
-        <영상> <입력 JSON> <모델 가중치> <출력 폴더> [장면 파일]
+        <영상> <입력 JSON> <모델 가중치> <출력 폴더> [장면 파일] [--no-video]
+
+--no-video를 붙이면 확인용 영상(tracks.mp4)을 만들지 않는다. 트랙 파일과 YOLO 구간 목록은 그대로 만든다 (D-425).
 """
 
 import json
@@ -754,7 +756,12 @@ def render(
 
 
 def make_track_preview(
-    video_path: str, input_path: str, weights_path: str, out_dir: str, scenes_path: str | None
+    video_path: str,
+    input_path: str,
+    weights_path: str,
+    out_dir: str,
+    scenes_path: str | None,
+    make_video: bool = True,
 ) -> None:
     width, height = video_size(video_path)
     data = load_input(input_path, width, height)
@@ -775,6 +782,9 @@ def make_track_preview(
     print_summary(result)
     print(f"트랙 파일: {tracks_path}")
     print(f"YOLO 구간 목록: {ranges_path}")
+    # 확인용 영상은 사람이 볼 때만 쓴다. 영상을 한 번 더 읽고 인코딩하는 시간이 든다 (D-425)
+    if not make_video:
+        return
 
     out_video = os.path.join(out_dir, "tracks.mp4")
     tracks = load_tracks(tracks_path)
@@ -783,19 +793,21 @@ def make_track_preview(
 
 
 if __name__ == "__main__":
-    if len(sys.argv) not in (5, 6):
+    args = [arg for arg in sys.argv[1:] if arg != "--no-video"]
+    if len(args) not in (4, 5):
         print(
             "사용법: python -m pipeline.candidates.s3_tracks.track_preview "
-            "<영상> <입력 JSON> <모델 가중치> <출력 폴더> [장면 파일]"
+            "<영상> <입력 JSON> <모델 가중치> <출력 폴더> [장면 파일] [--no-video]"
         )
         sys.exit(2)
     try:
         make_track_preview(
-            sys.argv[1],
-            sys.argv[2],
-            sys.argv[3],
-            sys.argv[4],
-            sys.argv[5] if len(sys.argv) == 6 else None,
+            args[0],
+            args[1],
+            args[2],
+            args[3],
+            args[4] if len(args) == 5 else None,
+            make_video="--no-video" not in sys.argv,
         )
     except (InputError, CropError, RoiError, ModelError, FileNotFoundError) as e:
         print(f"오류: {e}")

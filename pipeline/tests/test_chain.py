@@ -47,12 +47,21 @@ def test_pick_top_one_of_each_list_and_empty():
 
 @pytest.fixture
 def fake_steps(monkeypatch):
-    """여덟 실행 함수를 부른 이름과 인자만 적는 가짜로 바꾼다. 적은 목록을 준다."""
-    calls = []
+    """여덟 실행 함수를 부른 이름과 인자만 적는 가짜로 바꾼다. 적은 목록을 준다.
+
+    이름 붙여 준 인자는 calls.kwargs에 함수 이름별로 적는다.
+    """
+
+    class Calls(list):
+        kwargs: dict
+
+    calls = Calls()
+    calls.kwargs = {}
     for name in STEP_NAMES:
 
         def fake(*args, _name=name, **kwargs):
             calls.append((_name, args))
+            calls.kwargs[_name] = kwargs
 
         monkeypatch.setattr(chain, name, fake)
     return calls
@@ -86,6 +95,8 @@ def test_calls_eight_steps_in_order(tmp_path, monkeypatch, fake_steps):
     # 탐지와 가리기가 같은 후보 번호 글을 받는다
     assert args["run_detect"][-1] == "1,2"
     assert args["run_mask"][-1] == "1,2"
+    # 작업 경로는 트랙 확인용 영상을 만들지 않는다 (D-425)
+    assert fake_steps.kwargs["make_track_preview"] == {"make_video": False}
 
 
 def test_no_candidates_ends_normally_without_masking(tmp_path, monkeypatch, fake_steps):

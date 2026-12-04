@@ -75,8 +75,8 @@ def run_detection_job(video_path: str, input_path: str, weights_path: str, out_d
     tracks_dir = os.path.join(out_dir, DIR_TRACKS)
     filter_dir = os.path.join(out_dir, DIR_FILTER)
     candidates_dir = os.path.join(out_dir, DIR_CANDIDATES)
-    make_track_preview(video_path, input_path, weights_path, tracks_dir, None)
-    # 3·4의 확인용 영상은 6단계에서 본 것과 같아 만들지 않는다 (가-2)
+    # 작업 경로에서는 확인용 영상을 하나도 만들지 않는다 (가-2, D-425)
+    make_track_preview(video_path, input_path, weights_path, tracks_dir, None, make_video=False)
     run_track_filter(video_path, input_path, tracks_dir, filter_dir, make_video=False)
     run_candidate_list(
         video_path, input_path, filter_dir, candidates_dir, scenes_path=None, make_video=False
