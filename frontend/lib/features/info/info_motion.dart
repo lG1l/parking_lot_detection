@@ -2,10 +2,8 @@ import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
-import 'package:flutter/scheduler.dart';
 
 import '../../app/theme.dart';
-import '../../core/widgets/common.dart' show ScrollStops;
 
 // design_venom 이용 안내 화면의 움직임 부품 (레퍼런스 design_reference/venom.mp4).
 // 스크롤하는 동안 한 장면이 화면에 붙어 있고(StickyScene), 그 안의 물체가 스크롤 진행도에 따라 바뀐다.
@@ -14,13 +12,6 @@ import '../../core/widgets/common.dart' show ScrollStops;
 const _tau = math.pi * 2;
 
 bool reduceMotion(BuildContext context) => MediaQuery.maybeDisableAnimationsOf(context) ?? false;
-
-/// 한글 문장이 띄어쓰기에서만 줄을 바꾸게 한다. 한글은 글자마다 줄이 바뀔 수 있어("스치거 / 나")
-/// 한 단어 안의 글자 사이에 줄바꿈 금지 문자(U+2060)를 끼운다. 보이는 글자는 그대로다.
-String keepWords(String text) => text.split(' ').map((w) => w.split('').join('\u2060')).join(' ');
-
-/// [keepWords]로 바꾼 글자를 원래 문장으로 (테스트에서 문장을 찾을 때).
-String plainWords(String text) => text.replaceAll('\u2060', '');
 
 /// [a]~[b] 사이에서 0→1로 부드럽게 오르는 값 (smoothstep).
 double ramp(double a, double b, double x) {
@@ -146,33 +137,21 @@ class _RevealState extends State<Reveal> with SingleTickerProviderStateMixin {
 /// 창 높이의 [length]배 길이를 스크롤하는 동안 창 하나 크기의 장면이 화면에 붙어 있다.
 /// [builder]는 붙어 있는 동안의 진행도 0→1과 창 크기로 장면을 그린다.
 ///
-/// 장면 위치는 스크롤 값(`pixels`)으로 바로 계산해 같은 프레임 안에서 정확히 붙어 있게 하고,
-/// [builder]에 넘기는 진행도는 실제 진행도를 짧게 부드럽게 따라가게 한다. 마우스 휠이 한 칸씩 뚝뚝 움직여도
-/// 장면 안 물체는 미끄러지듯 움직인다. "동작 줄이기"가 켜져 있으면 바로 따라간다.
-///
-/// [stops]는 휠 스크롤이 멈출 진행도들이다 (예: 차가 모두 주차된 순간). 장면은 이 진행도를 스크롤 위치로 바꿔
-/// [ScrollStops]에 알려 둔다.
+/// 장면 위치와 [builder]에 넘기는 진행도 모두 스크롤 값(`pixels`)으로 바로 계산한다.
+/// 따라가는 지연이 없어서, 휠 한 칸을 굴리면 그만큼 진행한 장면 하나가 그대로 보인다.
 class StickyScene extends StatefulWidget {
-  const StickyScene({super.key, required this.length, required this.builder, this.stops = const []});
+  const StickyScene({super.key, required this.length, required this.builder});
 
   final double length;
-  final List<double> stops;
   final Widget Function(BuildContext context, double progress, Size view) builder;
 
   @override
   State<StickyScene> createState() => _StickySceneState();
 }
 
-class _StickySceneState extends State<StickyScene> with SingleTickerProviderStateMixin {
-  /// 1초에 남은 거리의 몇 배를 따라잡는지. 클수록 빨리 따라간다 (14면 약 0.2초 안에 거의 다 따라잡는다).
-  /// 휠 스크롤 자체도 부드럽게 미끄러지므로(SmoothWheelController) 조금만 늦게 따라가도 충분하다.
-  static const _follow = 14.0;
-
+class _StickySceneState extends State<StickyScene> {
   ScrollPosition? _position;
   double? _contentTop; // 스크롤 내용 안에서 장면 맨 위 위치
-  double _shown = 0; // 화면에 쓰는 진행도 (부드럽게 따라가는 값)
-  late final Ticker _ticker = createTicker(_tick);
-  Duration _last = Duration.zero;
 
   @override
   void didChangeDependencies() {
@@ -187,9 +166,7 @@ class _StickySceneState extends State<StickyScene> with SingleTickerProviderStat
 
   @override
   void dispose() {
-    ScrollStops.remove(this);
     _position?.removeListener(_onScroll);
-    _ticker.dispose();
     super.dispose();
   }
 
@@ -201,9 +178,6 @@ class _StickySceneState extends State<StickyScene> with SingleTickerProviderStat
     final viewport = RenderAbstractViewport.maybeOf(box);
     if (viewport == null) return;
     final top = viewport.getOffsetToReveal(box, 0).offset;
-    final travel = MediaQuery.sizeOf(context).height * (widget.length - 1);
-    ScrollStops.set(this, [for (final s in widget.stops) top + s * travel]);
-    ScrollStops.setRange(this, top, top + travel);
     if (_contentTop == null || (top - _contentTop!).abs() > 0.5) {
       setState(() => _contentTop = top);
       _onScroll();
@@ -219,28 +193,7 @@ class _StickySceneState extends State<StickyScene> with SingleTickerProviderStat
   }
 
   void _onScroll() {
-    if (!mounted) return;
-    final target = _target(MediaQuery.sizeOf(context));
-    if (reduceMotion(context)) {
-      _shown = target;
-    } else if (!_ticker.isActive && (target - _shown).abs() > 0.0005) {
-      _last = Duration.zero;
-      _ticker.start();
-    }
-    setState(() {}); // 붙어 있는 위치는 이번 프레임에 바로 맞춘다
-  }
-
-  void _tick(Duration elapsed) {
-    if (!mounted) return;
-    final dt = _last == Duration.zero ? 1 / 60 : (elapsed - _last).inMicroseconds / 1e6;
-    _last = elapsed;
-    final target = _target(MediaQuery.sizeOf(context));
-    final k = 1 - math.exp(-_follow * dt);
-    setState(() => _shown += (target - _shown) * k);
-    if ((target - _shown).abs() <= 0.0005) {
-      setState(() => _shown = target);
-      _ticker.stop();
-    }
+    if (mounted) setState(() {}); // 붙어 있는 위치와 진행도를 이번 프레임에 바로 맞춘다
   }
 
   @override
@@ -265,7 +218,7 @@ class _StickySceneState extends State<StickyScene> with SingleTickerProviderStat
                   right: 0,
                   top: pinned,
                   height: view.height,
-                  child: RepaintBoundary(child: widget.builder(context, _shown, view)),
+                  child: RepaintBoundary(child: widget.builder(context, _target(view), view)),
                 ),
               ],
             ),

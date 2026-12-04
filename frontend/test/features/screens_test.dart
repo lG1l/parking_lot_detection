@@ -11,9 +11,10 @@ import 'package:parking_lot_frontend/core/models/message.dart';
 import 'package:parking_lot_frontend/core/settings.dart';
 import 'package:parking_lot_frontend/features/candidates/batch_rules.dart';
 import 'package:parking_lot_frontend/features/damage_input/still_canvas.dart';
-import 'package:parking_lot_frontend/features/info/info_motion.dart' show plainWords;
+
 import 'package:parking_lot_frontend/features/video_status/supervision_dialog.dart';
 
+import '../finders.dart';
 import '../fake_backend.dart';
 
 Map<String, Object?> video(String status, {Map<String, Object?> extra = const {}}) => {
@@ -68,7 +69,7 @@ Future<void> agreeUpload(WidgetTester tester) async {
     await tester.tap(find.byWidget(box.widget));
     await tester.pump();
   }
-  final agree = find.widgetWithText(FilledButton, '동의하고 영상 선택하기');
+  final agree = findWidgetWithText(FilledButton, '동의하고 영상 선택하기');
   await tester.ensureVisible(agree);
   await tester.tap(agree);
   await settle(tester);
@@ -78,7 +79,7 @@ Future<void> agreeUpload(WidgetTester tester) async {
 Future<void> agreeSupervision(WidgetTester tester) async {
   await tester.enterText(find.byKey(const Key('supervision-pledge')), supervisionPledge);
   await tester.pump();
-  await tester.tap(find.widgetWithText(FilledButton, '동의하고 열람'));
+  await tester.tap(findWidgetWithText(FilledButton, '동의하고 열람'));
   await settle(tester);
 }
 
@@ -109,32 +110,32 @@ void main() {
       ]),
     });
     await pumpApp(tester, backend, '/');
-    expect(find.widgetWithText(FilledButton, '로그인'), findsOneWidget);
+    expect(findWidgetWithText(FilledButton, '로그인'), findsOneWidget);
 
     await tester.enterText(find.byType(TextField).first, 'parking_admin');
     await tester.enterText(find.byType(TextField).last, 'wrong');
-    await tester.tap(find.widgetWithText(FilledButton, '로그인'));
+    await tester.tap(findWidgetWithText(FilledButton, '로그인'));
     await settle(tester);
-    expect(find.text('아이디 또는 비밀번호가 올바르지 않습니다.'), findsOneWidget);
+    expect(findText('아이디 또는 비밀번호가 올바르지 않습니다.'), findsOneWidget);
 
     await tester.enterText(find.byType(TextField).last, 'pw');
-    await tester.tap(find.widgetWithText(FilledButton, '로그인'));
+    await tester.tap(findWidgetWithText(FilledButton, '로그인'));
     await settle(tester);
-    expect(find.text('Info.'), findsWidgets);
-    expect(find.text('관리자 계정 사용법'), findsOneWidget);
-    await tester.tap(find.text('사건 목록'));
+    expect(findText('Info.'), findsWidgets);
+    expect(findText('관리자 계정 사용법'), findsOneWidget);
+    await tester.tap(findText('사건 목록'));
     await settle(tester);
-    expect(find.text('사건 1건'), findsOneWidget);
-    expect(find.text('CH01.mp4'), findsOneWidget); // 사건 이름이 없으면 파일 이름 (D-237)
-    expect(find.text('victim02'), findsOneWidget); // 피해자 칸 (22번)
-    expect(find.text('후보 선택 가능'), findsOneWidget);
-    expect(find.text('2026-10-20'), findsNothing); // 업로드 날짜 칸은 없앴다 (D-237)
-    expect(find.text('새로고침'), findsNothing);
-    expect(find.text('2026-11-19'), findsOneWidget); // 열람기한은 날짜만 (D-190)
-    expect(find.text('관리자 계정'), findsOneWidget);
+    expect(findText('사건 1건'), findsOneWidget);
+    expect(findText('CH01.mp4'), findsOneWidget); // 사건 이름이 없으면 파일 이름 (D-237)
+    expect(findText('victim02'), findsOneWidget); // 피해자 칸 (22번)
+    expect(findText('후보 선택 가능'), findsOneWidget);
+    expect(findText('2026-10-20'), findsNothing); // 업로드 날짜 칸은 없앴다 (D-237)
+    expect(findText('새로고침'), findsNothing);
+    expect(findText('2026-11-19'), findsOneWidget); // 열람기한은 날짜만 (D-190)
+    expect(findText('관리자 계정'), findsOneWidget);
   });
 
-  testWidgets('목록은 업로드 날짜 최신순이고 표 머리를 눌러도 정렬되지 않는다 (2.2, D-241)', (tester) async {
+  testWidgets('목록은 업로드 날짜 최신순이고 정렬 버튼이 없으며, 필터 칩으로 상태 묶음만 거른다 (2.2, D-241)', (tester) async {
     Map<String, Object?> item(int id, String name, String status, {bool expired = false}) => {
       'video_id': id,
       'case_id': 3,
@@ -157,20 +158,26 @@ void main() {
     });
     await pumpApp(tester, backend, '/videos');
 
-    double top(String name) => tester.getTopLeft(find.text(name)).dy;
+    double top(String name) => tester.getTopLeft(findText(name)).dy;
     List<String> order() {
       final names = ['A_끝남.mp4', 'B_기다림.mp4', 'C_입력필요.mp4', 'D_확인가능.mp4', 'E_실패.mp4', 'F_끝남.mp4', 'G_종료됨.mp4'];
       return (names..sort((a, b) => top(a).compareTo(top(b)))).map((n) => n[0]).toList();
     }
 
     expect(order(), ['A', 'B', 'C', 'D', 'E', 'F', 'G']); // 업로드 날짜 최신순
-    expect(find.text('확인 완료'), findsNWidgets(2)); // finished·exhausted 같은 이름
-    expect(find.text('종료됨'), findsOneWidget);
+    expect(findText('확인 완료'), findsNWidgets(2)); // finished·exhausted 같은 이름
+    expect(findText('종료됨'), findsOneWidget);
 
-    await tester.tap(find.text('상태'), warnIfMissed: false);
+    expect(find.byIcon(Icons.unfold_more), findsNothing); // 표 머리·정렬 버튼이 없다
+
+    // 필터 칩: [완료]를 누르면 확인 완료 두 줄만 남는다
+    await tester.tap(findText('완료 2'));
     await settle(tester);
-    expect(order(), ['A', 'B', 'C', 'D', 'E', 'F', 'G']); // 정렬 버튼이 없다
-    expect(find.byIcon(Icons.unfold_more), findsNothing);
+    expect(findText('확인 완료'), findsNWidgets(2));
+    expect(findText('종료됨'), findsNothing);
+    await tester.tap(findText('전체'));
+    await settle(tester);
+    expect(order(), ['A', 'B', 'C', 'D', 'E', 'F', 'G']);
 
     expect(backend.count('GET /api/videos'), 2); // 목록 1번 + 관리자 [알림] 배지 1번 (D-243)
   });
@@ -192,7 +199,7 @@ void main() {
       tester.view.physicalSize = Size(width, 1000);
       await settle(tester);
       expect(tester.takeException(), isNull, reason: '폭 $width');
-      expect(find.textContaining('2026-11-19'), findsNWidgets(2), reason: '폭 $width'); // 접어도 열람기한은 보인다
+      expect(findTextContaining('2026-11-19'), findsNWidgets(2), reason: '폭 $width'); // 접어도 열람기한은 보인다
     }
   });
 
@@ -204,17 +211,19 @@ void main() {
       }),
     });
     await pumpApp(tester, backend, '/videos');
-    expect(find.text('—'), findsOneWidget); // 사건 이름도 영상도 없다 (캔버스, D-237)
-    expect(find.text('업로드 필요'), findsOneWidget);
+    expect(findText('—'), findsOneWidget); // 사건 이름도 영상도 없다 (캔버스, D-237)
+    expect(findText('업로드 필요'), findsOneWidget);
 
-    await tester.tap(find.text('업로드 필요'));
+    await tester.tap(findText('업로드 필요'));
     await settle(tester);
-    expect(find.text('CCTV 영상 올리기'), findsOneWidget);
-    expect(find.text('피해자 victim02'), findsOneWidget); // 영상 올리기 | 피해자 ○○ | 열람기한
-    expect(find.text('동의하고 영상 선택하기'), findsOneWidget);
+    expect(findText('CCTV 영상 올리기'), findsOneWidget);
+    expect(findText('피해자 victim02'), findsOneWidget); // 영상 올리기 | 피해자 ○○ | 열람기한
+    expect(findText('동의하고 영상 선택하기'), findsOneWidget);
   });
 
-  testWidgets('피해자 계정은 영상 없는 사건을 [업로드 대기] 줄로 보고, 누르면 진행 표시 없는 대기 화면이다. 영상이 생기면 상태 화면으로 간다 (2.2, D-312)', (tester) async {
+  testWidgets('피해자 계정은 영상 없는 사건을 [업로드 대기] 줄로 보고, 누르면 진행 표시 없는 대기 화면이다. 영상이 생기면 상태 화면으로 간다 (2.2, D-312)', (
+    tester,
+  ) async {
     var uploaded = false;
     final backend = FakeBackend({
       'GET /api/videos': (_) => json(uploaded ? [video('uploading')] : []),
@@ -224,23 +233,23 @@ void main() {
       }),
     }, role: 'victim');
     await pumpApp(tester, backend, '/videos');
-    expect(find.text('아직 올라온 영상이 없습니다'), findsNothing);
-    expect(find.text('사건 1건'), findsOneWidget); // 제목은 줄 수다
-    expect(find.text('업로드 대기'), findsOneWidget);
-    expect(find.text('parking_admin'), findsOneWidget);
+    expect(findText('아직 올라온 영상이 없습니다'), findsNothing);
+    expect(findText('사건 1건'), findsOneWidget); // 제목은 줄 수다
+    expect(findText('업로드 대기'), findsOneWidget);
+    expect(findText('parking_admin'), findsOneWidget);
 
-    await tester.tap(find.text('업로드 대기'));
+    await tester.tap(findText('업로드 대기'));
     await settle(tester);
-    expect(find.text('CCTV 영상 올리기'), findsNothing);
-    expect(find.text('관리자가 영상을 올리기를 기다리고 있습니다.'), findsOneWidget);
+    expect(findText('CCTV 영상 올리기'), findsNothing);
+    expect(findText('관리자가 영상을 올리기를 기다리고 있습니다.'), findsOneWidget);
     expect(find.byType(BigSpinner), findsNothing);
-    expect(find.text('01 업로드 중'), findsOneWidget);
+    expect(findText('01 업로드 중'), findsOneWidget);
 
     // 관리자가 업로드를 시작하면 다음 조회에서 그 영상의 상태 화면으로 간다
     uploaded = true;
     await tester.pump(pollInterval);
     await settle(tester);
-    expect(find.text('관리자가 영상을 올리고 있습니다.'), findsOneWidget);
+    expect(findText('관리자가 영상을 올리고 있습니다.'), findsOneWidget);
     await unmount(tester);
   });
 
@@ -260,33 +269,33 @@ void main() {
       },
     }, role: 'victim');
     await pumpApp(tester, backend, '/videos');
-    expect(find.text('CH01.mp4'), findsNothing);
-    expect(find.text('1'), findsOneWidget); // [알림] 배지
+    expect(findText('CH01.mp4'), findsNothing);
+    expect(find.descendant(of: find.byType(Badge), matching: findText('1')), findsOneWidget); // [알림] 배지
 
-    await tester.tap(find.text('채팅'));
+    await tester.tap(findText('채팅'));
     await settle(tester);
-    expect(find.text('연결 요청이 왔어요!'), findsOneWidget);
-    expect(find.text('거절'), findsNothing); // 거절은 없다 (D-233)
-    expect(find.text('내 차량을 입력해 주세요!'), findsNothing); // 수락 전에는 영상 알림이 없다
-    await tester.tap(find.widgetWithText(FilledButton, '수락'));
+    expect(findText('연결 요청이 왔어요!'), findsOneWidget);
+    expect(findText('거절'), findsNothing); // 거절은 없다 (D-233)
+    expect(findText('내 차량을 입력해 주세요!'), findsNothing); // 수락 전에는 영상 알림이 없다
+    await tester.tap(findWidgetWithText(FilledButton, '수락'));
     await settle(tester);
     expect(backend.count('POST /api/cases/3/accept'), 1);
-    expect(find.text('사건을 수락했습니다. 사건 목록에서 볼 수 있습니다.'), findsOneWidget);
-    expect(find.widgetWithText(FilledButton, '수락'), findsNothing);
-    expect(find.text('연결을 수락했어요!'), findsOneWidget);
-    expect(find.text('내 차량을 입력해 주세요!'), findsOneWidget); // 수락하면 영상 상태 알림이 붙는다 (D-237)
-    expect(find.widgetWithText(FilledButton, '차량 입력'), findsOneWidget); // 할 일은 카드가 아니라 버튼으로 (D-304)
+    expect(findText('사건을 수락했습니다. 사건 목록에서 볼 수 있습니다.'), findsOneWidget);
+    expect(findWidgetWithText(FilledButton, '수락'), findsNothing);
+    expect(findText('연결을 수락했어요!'), findsOneWidget);
+    expect(findText('내 차량을 입력해 주세요!'), findsOneWidget); // 수락하면 영상 상태 알림이 붙는다 (D-237)
+    expect(findWidgetWithText(FilledButton, '차량 입력'), findsOneWidget); // 할 일은 카드가 아니라 버튼으로 (D-304)
     // 피해자 기준: 관리자가 보낸 요청·영상 알림은 왼쪽, 내가 한 수락은 오른쪽 (D-297)
     final middle = tester.view.physicalSize.width / tester.view.devicePixelRatio / 2;
-    final talkLeft = tester.getTopLeft(find.text('연결 요청이 왔어요!')).dx;
-    expect(tester.getTopLeft(find.text('연결을 수락했어요!')).dx, greaterThan(middle));
-    expect(tester.getTopLeft(find.text('내 차량을 입력해 주세요!')).dx, talkLeft);
-    expect(talkLeft, lessThan(tester.getTopLeft(find.text('연결을 수락했어요!')).dx));
+    final talkLeft = tester.getTopLeft(findText('연결 요청이 왔어요!')).dx;
+    expect(tester.getTopLeft(findText('연결을 수락했어요!')).dx, greaterThan(middle));
+    expect(tester.getTopLeft(findText('내 차량을 입력해 주세요!')).dx, talkLeft);
+    expect(talkLeft, lessThan(tester.getTopLeft(findText('연결을 수락했어요!')).dx));
 
-    await tester.tap(find.text('사건 목록'));
+    await tester.tap(findText('사건 목록'));
     await settle(tester);
-    expect(find.text('CH01.mp4'), findsOneWidget);
-    expect(find.text('1'), findsNothing);
+    expect(findText('CH01.mp4'), findsOneWidget);
+    expect(find.descendant(of: find.byType(Badge), matching: findText('1')), findsNothing);
   });
 
   testWidgets('수락 전 사건은 피해자 목록에 없고, 관리자 목록에는 "수락 대기 중"이다 (2.2, D-233)', (tester) async {
@@ -299,18 +308,20 @@ void main() {
       }),
     };
     await pumpApp(tester, FakeBackend(routes(), role: 'victim'), '/videos');
-    expect(find.text('CH01.mp4'), findsNothing);
-    expect(find.text('수락 대기 중'), findsNothing);
-    expect(find.text('아직 올라온 영상이 없습니다'), findsOneWidget);
+    expect(findText('CH01.mp4'), findsNothing);
+    expect(findText('수락 대기 중'), findsNothing);
+    expect(findText('아직 올라온 영상이 없습니다'), findsOneWidget);
     await unmount(tester);
 
     await pumpApp(tester, FakeBackend(routes()), '/videos');
-    expect(find.text('CH01.mp4'), findsOneWidget);
-    expect(find.text('수락 대기 중'), findsOneWidget);
-    expect(find.text('사전 입력 필요'), findsNothing);
+    expect(findText('CH01.mp4'), findsOneWidget);
+    expect(findText('수락 대기 중'), findsOneWidget);
+    expect(findText('사전 입력 필요'), findsNothing);
   });
 
-  testWidgets('관리자 알림은 수락·후보 선택 가능·분석 실패를 보이고 [수락] 버튼이 없다. 상태 화면은 카드가 아니라 버튼으로 간다 (2.11, D-243, D-304)', (tester) async {
+  testWidgets('관리자 알림은 수락·후보 선택 가능·분석 실패를 보이고 [수락] 버튼이 없다. 상태 화면은 카드가 아니라 버튼으로 간다 (2.11, D-243, D-304)', (
+    tester,
+  ) async {
     final backend = FakeBackend({
       'GET /api/videos': (_) => json([
         video('ready'),
@@ -324,20 +335,23 @@ void main() {
       }),
     });
     await pumpApp(tester, backend, '/videos');
-    expect(find.text('2'), findsOneWidget); // [알림] 배지: 후보 선택 가능 1 + 분석 실패 1
-    await tester.tap(find.text('채팅'));
+    expect(
+      find.descendant(of: find.byType(Badge), matching: findText('2')),
+      findsOneWidget,
+    ); // [알림] 배지: 후보 선택 가능 1 + 분석 실패 1
+    await tester.tap(findText('채팅'));
     await settle(tester);
-    expect(find.text('연결을 요청했어요'), findsOneWidget);
-    expect(find.text('연결이 수락되었어요!'), findsOneWidget);
-    expect(find.text('후보를 고를 수 있어요!'), findsOneWidget);
-    expect(find.text('영상 분석에 실패했어요'), findsOneWidget);
-    expect(find.widgetWithText(FilledButton, '수락'), findsNothing);
+    expect(findText('연결을 요청했어요'), findsOneWidget);
+    expect(findText('연결이 수락되었어요!'), findsOneWidget);
+    expect(findText('후보를 고를 수 있어요!'), findsOneWidget);
+    expect(findText('영상 분석에 실패했어요'), findsOneWidget);
+    expect(findWidgetWithText(FilledButton, '수락'), findsNothing);
 
-    await tester.tap(find.text('후보를 고를 수 있어요!'));
+    await tester.tap(findText('후보를 고를 수 있어요!'));
     await settle(tester);
     expect(backend.count('GET /api/videos/7'), 0); // 카드는 눌러도 넘어가지 않는다 (D-304)
 
-    await tester.tap(find.widgetWithText(FilledButton, '후보 선택'));
+    await tester.tap(findWidgetWithText(FilledButton, '후보 선택'));
     await settle(tester);
     expect(backend.count('GET /api/videos/7'), greaterThan(0)); // 버튼을 누르면 그 영상의 상태 화면
   });
@@ -350,7 +364,14 @@ void main() {
         'items': [
           {...case3(), 'case_name': '첫 사건', 'accepted_at': '2026-11-02T10:00:00+09:00'},
           {...case3(), 'id': 4, 'case_name': '둘째 사건', 'created_at': '2026-11-05T09:00:00+09:00', 'accepted_at': null},
-          {...case3(), 'id': 5, 'victim_name': 'victim03', 'peer_user_id': 13, 'created_at': '2026-11-03T09:00:00+09:00', 'accepted_at': null},
+          {
+            ...case3(),
+            'id': 5,
+            'victim_name': 'victim03',
+            'peer_user_id': 13,
+            'created_at': '2026-11-03T09:00:00+09:00',
+            'accepted_at': null,
+          },
         ],
       }),
       // 22번 peer_user_id로 29번과 짝짓는다 (C-19 ⑧). victim03은 수락한 사건이 없어 29번에 없다
@@ -358,27 +379,30 @@ void main() {
         'items': [chatPeer(12, 'victim02', last: first)],
         'unread_total': 0,
       }),
-      'GET /api/chats/12/messages': (_) => json({'items': [first], 'has_more': false}),
+      'GET /api/chats/12/messages': (_) => json({
+        'items': [first],
+        'has_more': false,
+      }),
       'PUT /api/chats/12/read': (_) => json(null, 204),
     });
     await pumpApp(tester, backend, '/notifications');
-    expect(find.text('victim03'), findsOneWidget);
-    expect(find.text('victim02'), findsNWidgets(2)); // 왼쪽 한 줄 + 오른쪽 대화 제목 (최근 사람이 먼저)
+    expect(findText('victim03'), findsOneWidget);
+    expect(findText('victim02'), findsNWidgets(2)); // 왼쪽 한 줄 + 오른쪽 대화 제목 (최근 사람이 먼저)
     // 목록 요약은 "가장 최근 알림 · 가장 최근 채팅", 채팅이 없으면 알림만 (D-297)
-    expect(find.text('연결 요청 · 언제 올라오나요?'), findsOneWidget);
-    expect(find.text('언제 올라오나요?'), findsOneWidget); // 30번 메시지가 대화에 보인다
-    expect(find.text('연결 요청'), findsOneWidget);
-    expect(find.text('2026-11-01'), findsOneWidget); // 사건 구분선은 날짜만
-    expect(find.text('2026-11-05'), findsOneWidget);
-    expect(find.text('첫 사건'), findsNWidgets(2)); // 연결 요청·연결 수락 카드의 작은 글씨는 사건 이름만
-    expect(find.text('수락 대기 중'), findsNothing);
+    expect(findText('연결 요청 · 언제 올라오나요?'), findsOneWidget);
+    expect(findText('언제 올라오나요?'), findsOneWidget); // 30번 메시지가 대화에 보인다
+    expect(findText('연결 요청'), findsOneWidget);
+    expect(findText('2026-11-01'), findsOneWidget); // 사건 구분선은 날짜만
+    expect(findText('2026-11-05'), findsOneWidget);
+    expect(findText('첫 사건'), findsNWidgets(2)); // 연결 요청·연결 수락 카드의 작은 글씨는 사건 이름만
+    expect(findText('수락 대기 중'), findsNothing);
     expect(backend.count('PUT /api/chats/12/read'), 1); // 그린 뒤 읽음으로 알린다
 
-    await tester.tap(find.text('victim03'));
+    await tester.tap(findText('victim03'));
     await settle(tester);
-    expect(find.text('첫 사건'), findsNothing);
-    expect(find.text('연결을 요청했어요'), findsOneWidget);
-    expect(find.text('사건을 수락하면 메시지를 보낼 수 있습니다.'), findsOneWidget); // 29번에 없는 상대
+    expect(findText('첫 사건'), findsNothing);
+    expect(findText('연결을 요청했어요'), findsOneWidget);
+    expect(findText('사건을 수락하면 메시지를 보낼 수 있습니다.'), findsOneWidget); // 29번에 없는 상대
     expect(backend.screenCalls.where((c) => c.contains('/api/chats/') && c.contains('/messages')).length, 1);
   });
 
@@ -402,12 +426,12 @@ void main() {
       'GET /api/chats/13/messages': (_) => json({'items': [], 'has_more': false}),
     });
     await pumpApp(tester, backend, '/notifications');
-    expect(find.textContaining('첫째 계정 메시지'), findsOneWidget);
-    expect(find.textContaining('둘째 계정 메시지'), findsOneWidget);
+    expect(findTextContaining('첫째 계정 메시지'), findsOneWidget);
+    expect(findTextContaining('둘째 계정 메시지'), findsOneWidget);
     // 마지막 메시지가 늦은 13번 계정이 위에 오고 먼저 열린다 (C-19 ⑦)
     expect(backend.count('GET /api/chats/13/messages'), 1);
     expect(backend.count('GET /api/chats/12/messages'), 0);
-    await tester.tap(find.textContaining('첫째 계정 메시지'));
+    await tester.tap(findTextContaining('첫째 계정 메시지'));
     await settle(tester);
     expect(backend.count('GET /api/chats/12/messages'), 1);
   });
@@ -428,7 +452,12 @@ void main() {
       }),
       'GET /api/chats/1/messages': (_) => json({'items': messages, 'has_more': false}),
       'POST /api/chats/1/messages': (req) {
-        final m = chatMsg(2, (jsonDecode(req.body) as Map)['body'] as String, mine: true, at: '2026-11-02T10:05:00+09:00');
+        final m = chatMsg(
+          2,
+          (jsonDecode(req.body) as Map)['body'] as String,
+          mine: true,
+          at: '2026-11-02T10:05:00+09:00',
+        );
         messages.add(m);
         return json(m, 201);
       },
@@ -438,20 +467,20 @@ void main() {
       },
     }, role: 'victim');
     await pumpApp(tester, backend, '/notifications');
-    expect(find.text('영상을 올렸습니다'), findsOneWidget);
+    expect(findText('영상을 올렸습니다'), findsOneWidget);
     // 상대 말풍선은 왼쪽에 있다
-    expect(tester.getTopLeft(find.text('영상을 올렸습니다')).dx, lessThan(tester.view.physicalSize.width / 2));
+    expect(tester.getTopLeft(findText('영상을 올렸습니다')).dx, lessThan(tester.view.physicalSize.width / 2));
     expect(readBody, {'last_read_message_id': 1}); // 보인 메시지 중 가장 큰 id
 
     final peersBefore = backend.count('GET /api/chats');
     await tester.enterText(find.byType(TextField), '확인했습니다');
-    await tester.tap(find.widgetWithText(FilledButton, '보내기'));
+    await tester.tap(findWidgetWithText(FilledButton, '보내기'));
     await settle(tester);
     expect(backend.count('POST /api/chats/1/messages'), 1);
     expect(backend.count('GET /api/chats'), greaterThan(peersBefore));
-    expect(find.text('확인했습니다'), findsOneWidget);
+    expect(findText('확인했습니다'), findsOneWidget);
     // 내 말풍선은 오른쪽에 있다
-    expect(tester.getTopLeft(find.text('확인했습니다')).dx, greaterThan(tester.view.physicalSize.width / 2));
+    expect(tester.getTopLeft(findText('확인했습니다')).dx, greaterThan(tester.view.physicalSize.width / 2));
   });
 
   testWidgets('안 읽은 수는 목록 줄 숫자와 합친 메뉴 배지로 보이고, 대화를 열면 읽음 처리로 사라진다. 30일 안내가 목록 위에 있다 (2.11, D-303)', (tester) async {
@@ -462,7 +491,14 @@ void main() {
       'GET /api/cases': (_) => json({
         'items': [
           {...case3(), 'accepted_at': '2026-11-02T10:00:00+09:00'},
-          {...case3(), 'id': 5, 'victim_name': 'victim03', 'peer_user_id': 13, 'created_at': '2026-10-20T09:00:00+09:00', 'accepted_at': '2026-10-20T10:00:00+09:00'},
+          {
+            ...case3(),
+            'id': 5,
+            'victim_name': 'victim03',
+            'peer_user_id': 13,
+            'created_at': '2026-10-20T09:00:00+09:00',
+            'accepted_at': '2026-10-20T10:00:00+09:00',
+          },
         ],
       }),
       'GET /api/chats': (_) => json({
@@ -476,7 +512,10 @@ void main() {
         'items': [chatMsg(1, '첫 메시지', mine: false), chatMsg(2, '둘째 메시지', mine: false)],
         'has_more': false,
       }),
-      'GET /api/chats/13/messages': (_) => json({'items': [chatMsg(5, '셋째 사람 메시지', mine: false)], 'has_more': false}),
+      'GET /api/chats/13/messages': (_) => json({
+        'items': [chatMsg(5, '셋째 사람 메시지', mine: false)],
+        'has_more': false,
+      }),
       'PUT /api/chats/12/read': (_) {
         unread02 = 0;
         return json(null, 204);
@@ -487,26 +526,35 @@ void main() {
       },
     });
     await pumpApp(tester, backend, '/notifications');
-    expect(find.text('메시지는 보낸 지 30일이 지나면 지워집니다.'), findsOneWidget);
+    expect(find.byTooltip('메시지는 보낸 지 30일이 지나면 지워집니다.'), findsOneWidget); // design_car: 대화 머리 ⓘ
     expect(backend.count('PUT /api/chats/12/read'), 1); // 처음 고른 사람은 그린 뒤 바로 읽음 처리
     // 고른 사람 숫자는 사라지고, 안 읽은 victim03의 숫자 3이 목록 줄과 메뉴 배지(기존 수 0 + 3)에 하나씩 보인다
-    expect(find.text('3'), findsNWidgets(2));
-    expect(find.text('2'), findsNothing);
+    expect(findText('3'), findsNWidgets(2));
+    expect(findText('2'), findsNothing);
 
-    await tester.tap(find.text('victim03'));
+    await tester.tap(findText('victim03'));
     await settle(tester);
     expect(backend.count('PUT /api/chats/13/read'), 1);
-    expect(find.text('3'), findsNothing); // 읽으면 목록 숫자와 메뉴 배지가 함께 사라진다
+    expect(findText('3'), findsNothing); // 읽으면 목록 숫자와 메뉴 배지가 함께 사라진다
   });
 
-  testWidgets('33번으로 온 새 메시지는 고른 상대면 대화에 붙고 읽음 처리, 다른 상대면 29번을 다시 읽는다. 같은 id는 버리고 화면을 떠나면 닫는다 (2.11, D-303)', (tester) async {
+  testWidgets('33번으로 온 새 메시지는 고른 상대면 대화에 붙고 읽음 처리, 다른 상대면 29번을 다시 읽는다. 같은 id는 버리고 화면을 떠나면 닫는다 (2.11, D-303)', (
+    tester,
+  ) async {
     var unread03 = 0;
     final backend = FakeBackend({
       'GET /api/videos': (_) => json([]),
       'GET /api/cases': (_) => json({
         'items': [
           {...case3(), 'accepted_at': '2026-11-02T10:00:00+09:00'},
-          {...case3(), 'id': 5, 'victim_name': 'victim03', 'peer_user_id': 13, 'created_at': '2026-10-20T09:00:00+09:00', 'accepted_at': '2026-10-20T10:00:00+09:00'},
+          {
+            ...case3(),
+            'id': 5,
+            'victim_name': 'victim03',
+            'peer_user_id': 13,
+            'created_at': '2026-10-20T09:00:00+09:00',
+            'accepted_at': '2026-10-20T10:00:00+09:00',
+          },
         ],
       }),
       'GET /api/chats': (_) => json({
@@ -516,7 +564,10 @@ void main() {
         ],
         'unread_total': unread03,
       }),
-      'GET /api/chats/12/messages': (_) => json({'items': [chatMsg(1, '첫 메시지', mine: false)], 'has_more': false}),
+      'GET /api/chats/12/messages': (_) => json({
+        'items': [chatMsg(1, '첫 메시지', mine: false)],
+        'has_more': false,
+      }),
       'PUT /api/chats/12/read': (_) => json(null, 204),
     });
     final sockets = FakeChatSockets();
@@ -529,13 +580,13 @@ void main() {
     final incoming = ChatMessage.fromJson(chatMsg(2, '새로 온 메시지', mine: false));
     socket.emit(ChatMessageEvent(12, incoming));
     await settle(tester);
-    expect(find.text('새로 온 메시지'), findsOneWidget);
+    expect(findText('새로 온 메시지'), findsOneWidget);
     expect(backend.count('PUT /api/chats/12/read'), 2);
 
     // 같은 id가 또 오면 버린다(말풍선도 읽음 처리도 늘지 않는다)
     socket.emit(ChatMessageEvent(12, incoming));
     await settle(tester);
-    expect(find.text('새로 온 메시지'), findsOneWidget);
+    expect(findText('새로 온 메시지'), findsOneWidget);
     expect(backend.count('PUT /api/chats/12/read'), 2);
 
     // 고르지 않은 victim03의 새 메시지: 대화를 읽지 않고 29번만 다시 읽어 목록 숫자가 늘어난다
@@ -545,7 +596,7 @@ void main() {
     await settle(tester);
     expect(backend.count('GET /api/chats'), greaterThan(peersBefore));
     expect(backend.count('GET /api/chats/13/messages'), 0);
-    expect(find.text('1'), findsWidgets);
+    expect(findText('1'), findsWidgets);
 
     // 모르는 type의 줄은 이벤트가 되지 않는다
     expect(parseChatEvent('{"type":"typing","peer_user_id":12}'), isNull);
@@ -554,7 +605,9 @@ void main() {
     expect(socket.closed, isTrue); // 화면을 떠나면 닫는다
   });
 
-  testWidgets('33번이 그 밖의 이유로 끊기면 다시 연결해 빠진 메시지를 채우고, 4408이면 안내만 하고 다시 연결하지 않는다. 다른 메뉴로 가면 닫는다 (2.11, D-303)', (tester) async {
+  testWidgets('33번이 그 밖의 이유로 끊기면 다시 연결해 빠진 메시지를 채우고, 4408이면 안내만 하고 다시 연결하지 않는다. 다른 메뉴로 가면 닫는다 (2.11, D-303)', (
+    tester,
+  ) async {
     final backend = FakeBackend({
       'GET /api/videos': (_) => json([]),
       'GET /api/cases': (_) => json({
@@ -586,17 +639,17 @@ void main() {
     await settle(tester);
     expect(sockets.opened.length, 2); // pollInterval 뒤 다시 연결
     expect(backend.count('GET /api/chats/12/messages?after_id=1'), 1); // 마지막으로 받은 id 뒤부터 채운다
-    expect(find.text('끊긴 동안 온 메시지'), findsOneWidget);
+    expect(findText('끊긴 동안 온 메시지'), findsOneWidget);
     expect(backend.count('PUT /api/chats/12/read'), 2); // 채운 메시지도 읽음 처리
 
     sockets.opened[1].emit(ChatClosedEvent(chatCloseTooMany));
     await settle(tester);
-    expect(find.textContaining('다른 창에서 채팅을 열어'), findsOneWidget);
+    expect(findTextContaining('다른 창에서 채팅을 열어'), findsOneWidget);
     await tester.pump(pollInterval * 2);
     await settle(tester);
     expect(sockets.opened.length, 2); // 4408은 다시 연결하지 않는다
 
-    await tester.tap(find.text('사건 목록'));
+    await tester.tap(findText('사건 목록'));
     await settle(tester);
     expect(sockets.opened[1].closed, isTrue); // 채팅을 떠나면 닫는다
   });
@@ -622,8 +675,8 @@ void main() {
     final field = tester.getRect(find.byType(TextField));
     expect(field.bottom, lessThanOrEqualTo(screenHeight)); // 화면 안에 있다
     expect(field.bottom, greaterThan(screenHeight - 120)); // 화면 맨 아래 쪽이다
-    expect(find.text('메시지 40'), findsOneWidget); // 처음부터 최근 메시지가 보인다
-    expect(tester.getRect(find.text('메시지 40')).bottom, lessThan(field.top));
+    expect(findText('메시지 40'), findsOneWidget); // 처음부터 최근 메시지가 보인다
+    expect(tester.getRect(findText('메시지 40')).bottom, lessThan(field.top));
   });
 
   testWidgets('수락한 사건이 없으면 입력칸 대신 안내를 보인다 (2.11, D-297)', (tester) async {
@@ -636,7 +689,7 @@ void main() {
       }),
     }, role: 'victim');
     await pumpApp(tester, backend, '/notifications');
-    expect(find.text('사건을 수락하면 메시지를 보낼 수 있습니다.'), findsOneWidget);
+    expect(findText('사건을 수락하면 메시지를 보낼 수 있습니다.'), findsOneWidget);
     expect(find.byType(TextField), findsNothing);
   });
 
@@ -656,37 +709,38 @@ void main() {
     }, role: 'victim');
     await pumpApp(tester, backend, '/videos');
     // 상단 바에는 [로그아웃]·[마이페이지]·[환경설정]이 없고 [설정] 하나다
-    expect(find.text('로그아웃'), findsNothing);
-    expect(find.text('마이페이지'), findsNothing);
-    expect(find.text('환경설정'), findsNothing);
-    await tester.tap(find.text('설정'));
+    expect(findText('로그아웃'), findsNothing);
+    expect(findText('마이페이지'), findsNothing);
+    expect(findText('환경설정'), findsNothing);
+    await tester.tap(findText('설정'));
     await settle(tester);
     for (final title in ['내 계정', '보안 설정', '환경 설정', '서비스', '닉네임', '계정 유형', '비밀번호', '화면 모드', '글자 크기']) {
-      expect(find.text(title), findsOneWidget, reason: title);
+      expect(findText(title), findsOneWidget, reason: title);
     }
-    expect(find.text('victim02'), findsOneWidget);
-    expect(find.text('사건 관계자'), findsOneWidget);
+    // 프로필 카드와 [내 계정] 줄에 함께 보인다 (design_car)
+    expect(findText('victim02'), findsWidgets);
+    expect(findText('사건 관계자'), findsWidgets);
     // 화면 모드는 [라이트]로 표시만 한다
     RadioGroup<String> mode() => tester.widget(find.byType(RadioGroup<String>));
     expect(mode().groupValue, 'light');
 
     for (final (label, button) in [
       ('닉네임 변경', find.byTooltip('닉네임 변경')),
-      ('비밀번호 변경', find.widgetWithText(OutlinedButton, '비밀번호 변경')),
-      ('계정 삭제', find.widgetWithText(OutlinedButton, '계정 삭제')),
-      ('다크 모드', find.text('다크')),
-      ('1:1 문의', find.text('1:1 문의')),
-      ('공지사항', find.text('공지사항')),
-      ('이용약관', find.text('이용약관')),
+      ('비밀번호 변경', findWidgetWithText(OutlinedButton, '비밀번호 변경')),
+      ('계정 삭제', findWidgetWithText(OutlinedButton, '계정 삭제')),
+      ('다크 모드', findText('다크')),
+      ('1:1 문의', findText('1:1 문의')),
+      ('공지사항', findText('공지사항')),
+      ('이용약관', findText('이용약관')),
     ]) {
       await tester.ensureVisible(button);
       await tester.tap(button);
       await settle(tester);
-      expect(find.text('준비 중인 기능입니다'), findsOneWidget, reason: label);
-      expect(find.text('[$label]은(는) 아직 사용할 수 없습니다.'), findsOneWidget);
-      await tester.tap(find.widgetWithText(FilledButton, '확인'));
+      expect(findText('준비 중인 기능입니다'), findsOneWidget, reason: label);
+      expect(findText('[$label]은(는) 아직 사용할 수 없습니다.'), findsOneWidget);
+      await tester.tap(findWidgetWithText(FilledButton, '확인'));
       await settle(tester);
-      expect(find.text('준비 중인 기능입니다'), findsNothing);
+      expect(findText('준비 중인 기능입니다'), findsNothing);
     }
     expect(mode().groupValue, 'light'); // [다크]를 눌러도 바뀌지 않는다
     // 서버에는 읽기만 했고, 바꾸는 호출은 없다
@@ -696,20 +750,20 @@ void main() {
   testWidgets('설정의 [로그아웃]은 2번을 부르고 로그인 화면으로 간다 (D-291)', (tester) async {
     final backend = FakeBackend({'POST /api/auth/logout': (_) => json(null, 204)});
     await pumpApp(tester, backend, '/settings');
-    await tester.tap(find.widgetWithText(OutlinedButton, '로그아웃'));
+    await tester.tap(findWidgetWithText(OutlinedButton, '로그아웃'));
     await settle(tester);
     expect(backend.count('POST /api/auth/logout'), 1);
-    expect(find.widgetWithText(OutlinedButton, '로그아웃'), findsNothing);
+    expect(findWidgetWithText(OutlinedButton, '로그아웃'), findsNothing);
   });
 
   testWidgets('관리자 계정 설정은 "관리자"를 보이고, 옛 마이페이지 주소는 설정으로 간다 (D-234, D-291)', (tester) async {
     await pumpApp(tester, FakeBackend({}), '/mypage');
-    expect(find.text('parking_admin'), findsOneWidget);
-    expect(find.text('관리자'), findsOneWidget);
-    expect(find.text('사건 관계자'), findsNothing);
+    expect(findText('parking_admin'), findsWidgets);
+    expect(findText('관리자'), findsWidgets);
+    expect(findText('사건 관계자'), findsNothing);
     // 메뉴의 [설정]이 지금 화면으로 굵게 보인다 (800 굵기, D-305)
     expect(
-      tester.widget<TextButton>(find.widgetWithText(TextButton, '설정')).style?.textStyle?.resolve({})?.fontWeight,
+      tester.widget<TextButton>(findWidgetWithText(TextButton, '설정')).style?.textStyle?.resolve({})?.fontWeight,
       FontWeight.w800,
     );
   });
@@ -719,11 +773,11 @@ void main() {
     // design_car 시안: 사진 첫 화면 · 주차장 · 사용 방법 · 안내
     // (정지 장면은 화면 밖이면 그리지 않으므로 첫 화면에서는 찾지 않는다)
     for (final text in ['주차장 관리자 안내', 'CCTV', '내 차가 서 있던 그 자리', '5단계로 끝나는 사건 처리', '01', '05', '관리·감독 안내']) {
-      expect(find.text(text), findsWidgets, reason: text);
+      expect(findText(text), findsWidgets, reason: text);
     }
-    expect(find.textContaining('골라냅니다'), findsOneWidget); // 첫 화면 제목
-    expect(find.text('관리자 계정 사용법'), findsOneWidget);
-    expect(find.text('사건 관계자 계정 사용법'), findsNothing);
+    expect(findTextContaining('골라냅니다'), findsOneWidget); // 첫 화면 제목
+    expect(findText('관리자 계정 사용법'), findsOneWidget);
+    expect(findText('사건 관계자 계정 사용법'), findsNothing);
     for (final width in [1400.0, 1000.0, 800.0, 420.0]) {
       tester.view.physicalSize = Size(width, 1000);
       await settle(tester);
@@ -734,20 +788,20 @@ void main() {
   testWidgets('이미 로그인한 피해자가 앱을 열면 이용 안내에 사건 관계자 사용법만 보인다 (2.13, D-235)', (tester) async {
     final backend = FakeBackend({}, role: 'victim');
     await pumpApp(tester, backend, '/');
-    expect(find.text('사건 관계자 계정 사용법'), findsOneWidget);
+    expect(findText('사건 관계자 계정 사용법'), findsOneWidget);
     // 사용 방법 설명은 띄어쓰기에서만 줄을 바꾸도록 단어 안 글자를 묶어 두었다 (keepWords)
     expect(
       find.byWidgetPredicate((w) => w is Text && plainWords(w.data ?? '') == '[채팅]에서 관리자의 사건 초대를 [수락]합니다.'),
       findsOneWidget,
     );
-    expect(find.text('관리자 계정 사용법'), findsNothing);
+    expect(findText('관리자 계정 사용법'), findsNothing);
     // 관리자 일을 설명하는 공통 문구 대신 피해자용 문구가 보인다 (D-306)
-    expect(find.text('관리자 최종 확인'), findsNothing);
-    expect(find.textContaining('최종 판단은 관리자가'), findsNothing);
-    expect(find.text('문콕'), findsWidgets); // 주차장 장면의 꼬리표 (두 계정 같다)
+    expect(findText('관리자 최종 확인'), findsNothing);
+    expect(findTextContaining('최종 판단은 관리자가'), findsNothing);
+    expect(findText('문콕'), findsWidgets); // 주차장 장면의 꼬리표 (두 계정 같다)
     // 메뉴의 [Info.]가 지금 화면으로 굵게 보인다 (800 굵기, D-305)
     expect(
-      tester.widget<TextButton>(find.widgetWithText(TextButton, 'Info.')).style?.textStyle?.resolve({})?.fontWeight,
+      tester.widget<TextButton>(findWidgetWithText(TextButton, 'Info.')).style?.textStyle?.resolve({})?.fontWeight,
       FontWeight.w800,
     );
     // 서버에는 읽기만 했고, 바꾸는 호출은 없다
@@ -765,8 +819,8 @@ void main() {
     expect(scaleOf(), 1.0);
     expect(browser.local, isEmpty);
 
-    await tester.ensureVisible(find.text('크게')); // 구역 사이가 넓어 화면 아래에 있다
-    await tester.tap(find.text('크게'));
+    await tester.ensureVisible(findText('크게')); // 구역 사이가 넓어 화면 아래에 있다
+    await tester.tap(findText('크게'));
     await settle(tester);
     expect(picker().groupValue, TextSize.large);
     expect(scaleOf(), 1.15);
@@ -781,7 +835,7 @@ void main() {
     final backend = FakeBackend({'GET /api/auth/me': (_) => apiError(401, 'UNAUTHENTICATED')});
     // 로그인 화면부터 저장된 크기를 따른다
     await pumpApp(tester, backend, '/', browser: FakeBrowser(local: {textSizeStorageKey: 'small'}));
-    expect(find.text('로그인'), findsWidgets);
+    expect(findText('로그인'), findsWidgets);
     expect(MediaQuery.textScalerOf(tester.element(find.byType(Scaffold).first)).scale(10) / 10, 0.9);
 
     // 알 수 없는 값이면 보통이다 (같은 위젯 트리에서 새 앱으로 바꿔 끼운다)
@@ -798,29 +852,29 @@ void main() {
       }),
     }, role: 'victim');
     await pumpApp(tester, backend, '/videos');
-    expect(find.text('사건 1건'), findsOneWidget);
-    expect(find.text('관리자'), findsOneWidget); // 표 머리
-    expect(find.text('parking_admin'), findsOneWidget);
-    expect(find.text('분석 완료'), findsOneWidget); // 피해자는 후보 선택 단계를 보지 않는다
-    expect(find.textContaining('영상은 주차장 관리자가 올립니다.'), findsNothing); // 캔버스에 없다 (D-237)
-    expect(find.text('사건 관계자 연결'), findsNothing);
-    expect(find.text('관리자 계정'), findsNothing);
+    expect(findText('사건 1건'), findsOneWidget);
+    expect(findText('관리자'), findsOneWidget); // 표 머리
+    expect(findText('parking_admin'), findsOneWidget);
+    expect(findText('분석 완료'), findsOneWidget); // 피해자는 후보 선택 단계를 보지 않는다
+    expect(findTextContaining('영상은 주차장 관리자가 올립니다.'), findsNothing); // 캔버스에 없다 (D-237)
+    expect(findText('사건 관계자 연결'), findsNothing);
+    expect(findText('관리자 계정'), findsNothing);
   });
 
   testWidgets('빈 칸이면 서버를 부르지 않고 안내를 보인다 (2.1, D-182)', (tester) async {
     final backend = FakeBackend({'GET /api/auth/me': (_) => apiError(401, 'UNAUTHENTICATED')});
     await pumpApp(tester, backend, '/');
 
-    await tester.tap(find.widgetWithText(FilledButton, '로그인'));
+    await tester.tap(findWidgetWithText(FilledButton, '로그인'));
     await settle(tester);
-    expect(find.text('아이디를 입력하세요'), findsOneWidget);
-    expect(find.text('비밀번호를 입력하세요'), findsOneWidget);
+    expect(findText('아이디를 입력하세요'), findsOneWidget);
+    expect(findText('비밀번호를 입력하세요'), findsOneWidget);
     expect(backend.calls, isNot(contains('POST /api/auth/login')));
 
     await tester.enterText(find.byType(TextField).first, 'demo');
     await tester.pump();
-    expect(find.text('아이디를 입력하세요'), findsNothing);
-    expect(find.text('비밀번호를 입력하세요'), findsOneWidget);
+    expect(findText('아이디를 입력하세요'), findsNothing);
+    expect(findText('비밀번호를 입력하세요'), findsOneWidget);
   });
 
   testWidgets('비밀번호를 비우고 Enter를 눌러도 그 칸에서 바로 다시 입력할 수 있다 (2.1)', (tester) async {
@@ -831,13 +885,13 @@ void main() {
     await tester.pump();
     await tester.testTextInput.receiveAction(TextInputAction.done);
     await settle(tester);
-    expect(find.text('비밀번호를 입력하세요'), findsOneWidget);
+    expect(findText('비밀번호를 입력하세요'), findsOneWidget);
     expect(tester.widget<EditableText>(find.byType(EditableText).last).focusNode.hasFocus, isTrue);
 
     tester.testTextInput.enterText('pw');
     await tester.pump();
     expect(tester.widget<TextField>(find.byType(TextField).last).controller!.text, 'pw');
-    expect(find.text('비밀번호를 입력하세요'), findsNothing);
+    expect(findText('비밀번호를 입력하세요'), findsNothing);
   });
 
   testWidgets('비밀번호 칸의 눈 아이콘으로 보기와 숨기기를 바꾼다 (2.1, D-182)', (tester) async {
@@ -874,17 +928,17 @@ void main() {
 
     await tester.enterText(find.byType(TextField).first, '  B2 기둥 긁힘 '); // 앞뒤 공백은 지워 보낸다
     await tester.enterText(find.byType(TextField).last, 'victim02');
-    await tester.tap(find.widgetWithText(FilledButton, '연결'));
+    await tester.tap(findWidgetWithText(FilledButton, '연결'));
     await settle(tester);
-    expect(find.text('피해자 계정을 연결할까요?'), findsOneWidget);
-    expect(find.textContaining('victim02 (홍*동)'), findsOneWidget);
+    expect(findText('피해자 계정을 연결할까요?'), findsOneWidget);
+    expect(findTextContaining('victim02 (홍*동)'), findsOneWidget);
     expect(backend.calls, isNot(contains('POST /api/cases'))); // 확인창에서 한 번 더 눌러야 만든다
 
-    await tester.tap(find.descendant(of: find.byType(AlertDialog), matching: find.widgetWithText(FilledButton, '연결')));
+    await tester.tap(find.descendant(of: find.byType(AlertDialog), matching: findWidgetWithText(FilledButton, '연결')));
     await settle(tester);
     expect(backend.calls, contains('POST /api/cases'));
-    expect(find.text('피해자 victim02'), findsOneWidget); // 영상 올리기 | 피해자 ○○ | 열람기한
-    expect(find.text('동의하고 영상 선택하기'), findsOneWidget);
+    expect(findText('피해자 victim02'), findsOneWidget); // 영상 올리기 | 피해자 ○○ | 열람기한
+    expect(findText('동의하고 영상 선택하기'), findsOneWidget);
   });
 
   testWidgets('없는 피해자 아이디면 칸 아래에 안내 (2.3)', (tester) async {
@@ -892,19 +946,19 @@ void main() {
     await pumpApp(tester, backend, '/cases/new');
     await tester.enterText(find.byType(TextField).first, 'B2 기둥 긁힘');
     await tester.enterText(find.byType(TextField).last, 'victim99');
-    await tester.tap(find.widgetWithText(FilledButton, '연결'));
+    await tester.tap(findWidgetWithText(FilledButton, '연결'));
     await settle(tester);
-    expect(find.text('피해자 계정을 찾을 수 없습니다. 아이디를 다시 확인해 주세요.'), findsOneWidget);
-    expect(find.text('사건 관계자 연결'), findsWidgets); // 화면에 머문다
+    expect(findText('피해자 계정을 찾을 수 없습니다. 아이디를 다시 확인해 주세요.'), findsOneWidget);
+    expect(findText('사건 관계자 연결'), findsWidgets); // 화면에 머문다
   });
 
   testWidgets('사건 이름을 비우면 서버를 부르지 않고 칸 아래에 안내 (2.3, D-237)', (tester) async {
     final backend = FakeBackend({});
     await pumpApp(tester, backend, '/cases/new');
     await tester.enterText(find.byType(TextField).last, 'victim02');
-    await tester.tap(find.widgetWithText(FilledButton, '연결'));
+    await tester.tap(findWidgetWithText(FilledButton, '연결'));
     await settle(tester);
-    expect(find.text('사건 이름을 입력해 주세요.'), findsOneWidget);
+    expect(findText('사건 이름을 입력해 주세요.'), findsOneWidget);
     expect(backend.screenCallsWithoutBadge, isEmpty);
   });
 
@@ -922,20 +976,20 @@ void main() {
       }),
     });
     await pumpApp(tester, backend, '/videos');
-    expect(find.text('사건 2건'), findsOneWidget);
-    expect(find.text('CH01.mp4'), findsNothing); // 사건 이름만 보이고 파일 이름은 없다 (D-241)
+    expect(findText('사건 2건'), findsOneWidget);
+    expect(findText('CH01.mp4'), findsNothing); // 사건 이름만 보이고 파일 이름은 없다 (D-241)
 
-    await tester.enterText(find.widgetWithText(TextField, '사건 이름으로 검색'), '기둥');
+    await tester.enterText(findWidgetWithText(TextField, '사건 이름으로 검색'), '기둥');
     await settle(tester);
-    expect(find.text('검색 결과 1건'), findsOneWidget);
-    expect(find.text('B2 기둥 긁힘'), findsOneWidget);
-    expect(find.text('입구 문콕'), findsNothing);
+    expect(findText('검색 결과 1건'), findsOneWidget);
+    expect(findText('B2 기둥 긁힘'), findsOneWidget);
+    expect(findText('입구 문콕'), findsNothing);
 
     await tester.enterText(find.byType(TextField), 'CH09');
     await settle(tester);
-    expect(find.text('검색 결과 0건'), findsOneWidget);
-    expect(find.text('검색 결과가 없습니다'), findsOneWidget);
-    expect(find.text('‘CH09’와 일치하는 사건 이름이 없습니다.\n이름을 다시 확인해 주세요.'), findsOneWidget);
+    expect(findText('검색 결과 0건'), findsOneWidget);
+    expect(findText('검색 결과가 없습니다'), findsOneWidget);
+    expect(findText('‘CH09’와 일치하는 사건 이름이 없습니다.\n이름을 다시 확인해 주세요.'), findsOneWidget);
     expect(backend.count('GET /api/videos'), 2); // 검색은 화면에서만 한다. 목록 1번 + 관리자 [알림] 배지 1번 (D-243)
   });
 
@@ -964,57 +1018,57 @@ void main() {
     await settle(tester);
     final field = find.descendant(of: find.byType(AlertDialog), matching: find.byType(TextField));
     await tester.enterText(field, ' ');
-    await tester.tap(find.widgetWithText(FilledButton, '저장'));
+    await tester.tap(findWidgetWithText(FilledButton, '저장'));
     await settle(tester);
-    expect(find.text('사건 이름을 입력해 주세요.'), findsOneWidget); // 비우면 보내지 않는다
+    expect(findText('사건 이름을 입력해 주세요.'), findsOneWidget); // 비우면 보내지 않는다
     expect(backend.count('PATCH /api/cases/3'), 0);
 
     await tester.enterText(field, '지하 1층 긁힘');
-    await tester.tap(find.widgetWithText(FilledButton, '저장'));
+    await tester.tap(findWidgetWithText(FilledButton, '저장'));
     await settle(tester);
     expect(backend.count('PATCH /api/cases/3'), 1);
-    expect(find.text('지하 1층 긁힘'), findsOneWidget);
+    expect(findText('지하 1층 긁힘'), findsOneWidget);
 
     await tester.tap(find.byTooltip('사건 삭제'));
     await settle(tester);
-    expect(find.text('사건을 삭제할까요?'), findsOneWidget);
-    await tester.tap(find.widgetWithText(OutlinedButton, '취소'));
+    expect(findText('사건을 삭제할까요?'), findsOneWidget);
+    await tester.tap(findWidgetWithText(OutlinedButton, '취소'));
     await settle(tester);
     expect(backend.count('DELETE /api/cases/3'), 0);
 
     await tester.tap(find.byTooltip('사건 삭제'));
     await settle(tester);
-    await tester.tap(find.widgetWithText(FilledButton, '삭제'));
+    await tester.tap(findWidgetWithText(FilledButton, '삭제'));
     await settle(tester);
     expect(backend.count('DELETE /api/cases/3'), 1);
-    expect(find.text('사건을 삭제했습니다.'), findsOneWidget);
-    expect(find.text('아직 올라온 영상이 없습니다'), findsOneWidget);
+    expect(findText('사건을 삭제했습니다.'), findsOneWidget);
+    expect(findText('아직 올라온 영상이 없습니다'), findsOneWidget);
   });
 
   testWidgets('피해자 계정은 사건 관계자 연결 화면에 들어가지 못한다 (D-204)', (tester) async {
     final backend = FakeBackend({'GET /api/videos': (_) => json([])}, role: 'victim');
     await pumpApp(tester, backend, '/cases/new');
-    expect(find.text('아직 올라온 영상이 없습니다'), findsOneWidget);
+    expect(findText('아직 올라온 영상이 없습니다'), findsOneWidget);
   });
 
   testWidgets('design 시안: 상단 바에 로고를 두지 않는다 (D-190을 시안에서 바꿈)', (tester) async {
     final backend = FakeBackend({});
     await pumpApp(tester, backend, '/cases/new');
     expect(find.bySemanticsLabel('서비스 로고'), findsNothing);
-    expect(find.text('피해자 아이디'), findsOneWidget);
+    expect(findText('피해자 아이디'), findsWidgets);
     expect(backend.screenCallsWithoutBadge, isEmpty);
   });
 
   testWidgets('관리자 상단 바 메뉴로 사건 목록과 사건 관계자 연결을 오간다 (D-211, D-237)', (tester) async {
     final backend = FakeBackend({'GET /api/videos': (_) => json([])});
     await pumpApp(tester, backend, '/cases/new');
-    await tester.tap(find.widgetWithText(TextButton, '사건 목록'));
+    await tester.tap(findWidgetWithText(TextButton, '사건 목록'));
     await settle(tester);
-    expect(find.text('아직 사건이 없습니다'), findsOneWidget);
+    expect(findText('아직 사건이 없습니다'), findsOneWidget);
 
-    await tester.tap(find.widgetWithText(TextButton, '사건 관계자 연결'));
+    await tester.tap(findWidgetWithText(TextButton, '사건 관계자 연결'));
     await settle(tester);
-    expect(find.text('피해자 아이디'), findsOneWidget);
+    expect(findText('피해자 아이디'), findsWidgets);
   });
 
   testWidgets('대기 중이면 진행도와 앞에 N건을 보이고 5초마다 다시 부른다 (2.5)', (tester) async {
@@ -1022,8 +1076,8 @@ void main() {
       'GET /api/videos/7': (_) => json(video('queued', extra: {'queue_ahead': 2})),
     });
     await pumpApp(tester, backend, '/videos/7');
-    expect(find.text('처리를 대기중입니다. 앞에 2건이 있습니다.'), findsOneWidget);
-    expect(find.textContaining('사용자 입력 중'), findsOneWidget); // 진행도 4단계
+    expect(findText('처리를 대기중입니다. 앞에 2건이 있습니다.'), findsOneWidget);
+    expect(findTextContaining('사용자 입력 중'), findsOneWidget); // 진행도 4단계
     expect(backend.count('GET /api/videos/7'), 1);
 
     await tester.pump(const Duration(seconds: 5));
@@ -1035,7 +1089,7 @@ void main() {
   testWidgets('관리자 계정은 입력 전 stage1_done에서 피해자 입력을 기다린다 (2.5, D-204)', (tester) async {
     final backend = FakeBackend({'GET /api/videos/7': (_) => json(video('stage1_done'))});
     await pumpApp(tester, backend, '/videos/7');
-    expect(find.text('피해자의 입력을 기다리고 있습니다.'), findsOneWidget);
+    expect(findText('피해자의 입력을 기다리고 있습니다.'), findsOneWidget);
     expect(backend.calls, isNot(contains('GET /api/videos/7/still')));
     await unmount(tester);
   });
@@ -1043,10 +1097,10 @@ void main() {
   testWidgets('피해자 계정은 분석이 끝나면 안내에서 멈추고 후보를 부르지 않는다 (2.5, D-204)', (tester) async {
     final backend = FakeBackend({'GET /api/videos/7': (_) => json(video('ready'))}, role: 'victim');
     await pumpApp(tester, backend, '/videos/7');
-    expect(find.text('분석이 끝났습니다.'), findsOneWidget);
-    expect(find.text('영상 상태'), findsOneWidget); // 영상 상태 | 관리자 ○○ | 열람기한 (D-211)
-    expect(find.text('2026-11-19 10:00까지 열람 가능'), findsOneWidget);
-    expect(find.text('목록으로'), findsNothing); // 상단 메뉴 [영상 목록]으로 간다 (D-211)
+    expect(findText('분석이 끝났습니다.'), findsOneWidget);
+    expect(findText('영상 상태'), findsOneWidget); // 영상 상태 | 관리자 ○○ | 열람기한 (D-211)
+    expect(findText('2026-11-19 10:00까지 열람 가능'), findsOneWidget);
+    expect(findText('목록으로'), findsNothing); // 상단 메뉴 [영상 목록]으로 간다 (D-211)
     expect(backend.calls, isNot(contains('GET /api/videos/7/batch')));
   });
 
@@ -1056,7 +1110,7 @@ void main() {
       'GET /api/videos/7/incident-times': (_) => json([]),
     }, role: 'victim');
     await pumpApp(tester, backend, '/videos/7');
-    expect(find.text('분석이 끝났습니다.'), findsOneWidget);
+    expect(findText('분석이 끝났습니다.'), findsOneWidget);
   });
 
   testWidgets('실패하면 남은 횟수와 [분석 다시 시도], 접수되면 대기 화면 (2.5, D-112)', (tester) async {
@@ -1073,11 +1127,11 @@ void main() {
       },
     });
     await pumpApp(tester, backend, '/videos/7');
-    expect(find.text('다시 시도 가능: 2회 남음'), findsOneWidget);
+    expect(findText('다시 시도 가능: 2회 남음'), findsOneWidget);
 
-    await tester.tap(find.text('분석 다시 시도'));
+    await tester.tap(findText('분석 다시 시도'));
     await settle(tester);
-    expect(find.text('영상을 분석하고 있습니다.\n24시간 영상 기준 약 20분 걸립니다.'), findsOneWidget);
+    expect(findText('영상을 분석하고 있습니다.\n24시간 영상 기준 약 20분 걸립니다.'), findsOneWidget);
     await unmount(tester);
   });
 
@@ -1092,18 +1146,18 @@ void main() {
       'GET /api/videos/7/pin': (_) => json([]),
     });
     await pumpApp(tester, backend, '/videos/7');
-    expect(find.text('피해자와 함께 열람하고, 함께 고정합니다'), findsOneWidget);
-    expect(tester.widget<FilledButton>(find.widgetWithText(FilledButton, '동의하고 열람')).onPressed, isNull);
+    expect(findText('피해자와 함께 열람하고, 함께 고정합니다'), findsOneWidget);
+    expect(tester.widget<FilledButton>(findWidgetWithText(FilledButton, '동의하고 열람')).onPressed, isNull);
     expect(backend.calls, isNot(contains('GET /api/videos/7/batch')));
 
     // 문장이 다르면 버튼이 꺼진 채로 있다
     await tester.enterText(find.byKey(const Key('supervision-pledge')), '본인은 서약합니다');
     await tester.pump();
-    expect(tester.widget<FilledButton>(find.widgetWithText(FilledButton, '동의하고 열람')).onPressed, isNull);
+    expect(tester.widget<FilledButton>(findWidgetWithText(FilledButton, '동의하고 열람')).onPressed, isNull);
     // 문장이 다르면 엔터를 눌러도 창이 그대로다
     await tester.testTextInput.receiveAction(TextInputAction.done);
     await tester.pump();
-    expect(find.text('피해자와 함께 열람하고, 함께 고정합니다'), findsOneWidget);
+    expect(findText('피해자와 함께 열람하고, 함께 고정합니다'), findsOneWidget);
 
     // 문장이 맞으면 엔터가 [동의하고 열람]과 같다
     await tester.enterText(find.byKey(const Key('supervision-pledge')), supervisionPledge);
@@ -1111,15 +1165,14 @@ void main() {
     await tester.testTextInput.receiveAction(TextInputAction.done);
     await settle(tester);
     expect(backend.calls, contains('POST /api/videos/7/viewing-agreement'));
-    expect(find.text('점수: 87'), findsOneWidget);
+    expect(findText('점수: 87'), findsOneWidget);
   });
 
   testWidgets('확인 끝내기 뒤 결과 화면은 안내창 없이, 목록에서 들어가면 안내창을 띄운다 (2.7, D-226)', (tester) async {
     var ended = false;
     final backend = FakeBackend({
-      'GET /api/videos/7': (_) => json(
-        ended ? video('exhausted', extra: {'candidate_total': 1, 'candidate_unavailable': 0}) : video('ready'),
-      ),
+      'GET /api/videos/7': (_) =>
+          json(ended ? video('exhausted', extra: {'candidate_total': 1, 'candidate_unavailable': 0}) : video('ready')),
       'GET /api/videos/7/batch': (_) => json({
         'list': 'main',
         'batch_no': 1,
@@ -1144,31 +1197,31 @@ void main() {
       'POST /api/videos/7/viewing-agreement': (_) => json(null, 204),
     });
     await pumpApp(tester, backend, '/videos/7/candidates');
-    await tester.tap(find.widgetWithText(FilledButton, '확인 끝내기'));
+    await tester.tap(findWidgetWithText(FilledButton, '확인 끝내기'));
     await settle(tester);
-    await tester.tap(find.widgetWithText(FilledButton, '끝내기'));
+    await tester.tap(findWidgetWithText(FilledButton, '끝내기'));
     await settle(tester);
-    expect(find.text('피해자와 함께 열람하고, 함께 고정합니다'), findsNothing);
+    expect(findText('피해자와 함께 열람하고, 함께 고정합니다'), findsNothing);
     expect(backend.count('POST /api/videos/7/viewing-agreement'), 0);
-    expect(find.text('고정 목록'), findsOneWidget);
+    expect(findText('고정 목록'), findsOneWidget);
     await unmount(tester);
 
     // 영상 목록에서 누른 것처럼 상태 화면부터 들어가면 다시 띄운다
     await pumpApp(tester, backend, '/videos/7');
-    expect(find.text('피해자와 함께 열람하고, 함께 고정합니다'), findsOneWidget);
+    expect(findText('피해자와 함께 열람하고, 함께 고정합니다'), findsOneWidget);
     await agreeSupervision(tester);
     expect(backend.count('POST /api/videos/7/viewing-agreement'), 1);
-    expect(find.text('고정 목록'), findsOneWidget);
+    expect(findText('고정 목록'), findsOneWidget);
     await unmount(tester);
   });
 
   testWidgets('안내창에서 [취소]하면 동의를 남기지 않고 목록으로 (2.7)', (tester) async {
     final backend = FakeBackend({'GET /api/videos/7': (_) => json(video('ready')), 'GET /api/videos': (_) => json([])});
     await pumpApp(tester, backend, '/videos/7');
-    await tester.tap(find.widgetWithText(OutlinedButton, '취소'));
+    await tester.tap(findWidgetWithText(OutlinedButton, '취소'));
     await settle(tester);
     expect(backend.calls, isNot(contains('POST /api/videos/7/viewing-agreement')));
-    expect(find.text('아직 사건이 없습니다'), findsOneWidget);
+    expect(findText('아직 사건이 없습니다'), findsOneWidget);
   });
 
   testWidgets('후보 0건으로 끝나면 사건 없음이 아니라 탐지 안 됨으로 쓴다 (2.8)', (tester) async {
@@ -1178,20 +1231,20 @@ void main() {
     });
     await pumpApp(tester, backend, '/videos/7');
     await agreeSupervision(tester);
-    expect(find.text('후보 구간이 탐지되지 않았습니다'), findsOneWidget);
+    expect(findText('후보 구간이 탐지되지 않았습니다'), findsOneWidget);
   });
 
   testWidgets('위탁계약 체크 3개를 모두 해야 영상 선택으로 넘어간다 (2.4)', (tester) async {
     final backend = FakeBackend({});
     await pumpApp(tester, backend, '/cases/3/upload');
-    final agree = find.widgetWithText(FilledButton, '동의하고 영상 선택하기');
+    final agree = findWidgetWithText(FilledButton, '동의하고 영상 선택하기');
     expect(tester.widget<FilledButton>(agree).onPressed, isNull);
 
-    expect(find.text('위탁계약 동의 완료'), findsNothing);
+    expect(findText('위탁계약 동의 완료'), findsNothing);
     await agreeUpload(tester);
-    expect(find.text('파일 선택'), findsOneWidget);
-    expect(find.text('위탁계약 동의 완료'), findsOneWidget); // 영상 올리기 | 피해자 | 위탁계약 동의 완료 (D-211)
-    expect(find.textContaining('열람기한'), findsNothing); // 업로드 전에는 열람기한을 보이지 않는다
+    expect(findText('파일 선택'), findsOneWidget);
+    expect(findText('위탁계약 동의 완료'), findsOneWidget); // 영상 올리기 | 피해자 | 위탁계약 동의 완료 (D-211)
+    expect(findTextContaining('열람기한'), findsNothing); // 업로드 전에는 열람기한을 보이지 않는다
     expect(backend.screenCallsWithoutBadge, isEmpty); // 동의는 따로 저장하지 않는다
   });
 
@@ -1205,18 +1258,18 @@ void main() {
     await tester.tap(field);
     await settle(tester);
     expect(find.byIcon(Icons.edit_outlined), findsNothing); // 달력에서 직접 입력으로 바꾸는 버튼 없음
-    await tester.tap(find.text('확인')); // 달력: 오늘
+    await tester.tap(findText('확인')); // 달력: 오늘
     await settle(tester);
 
     // 시각: 오전/오후는 고르고, 시·분·초는 친다 (D-242)
-    await tester.tap(find.text('오전'));
+    await tester.tap(findText('오전'));
     await settle(tester);
-    await tester.tap(find.text('오후').last);
+    await tester.tap(findText('오후').last);
     await settle(tester);
     final dialog = find.byType(AlertDialog);
     Finder box(int i) => find.descendant(of: dialog, matching: find.byType(TextField)).at(i);
     String text(int i) => tester.widget<TextField>(box(i)).controller!.text;
-    FilledButton ok() => tester.widget(find.widgetWithText(FilledButton, '확인'));
+    FilledButton ok() => tester.widget(findWidgetWithText(FilledButton, '확인'));
 
     // 범위를 넘는 숫자는 들어가지 않는다
     await tester.enterText(box(0), '13');
@@ -1228,14 +1281,14 @@ void main() {
     await tester.enterText(box(0), '0');
     await settle(tester);
     expect(ok().onPressed, isNull);
-    expect(find.text('시는 1~12, 분과 초는 00~59 사이로 입력해 주세요.'), findsOneWidget);
+    expect(findText('시는 1~12, 분과 초는 00~59 사이로 입력해 주세요.'), findsOneWidget);
 
     await tester.enterText(box(0), '9');
     await tester.enterText(box(1), '5');
     await tester.enterText(box(2), '03');
     await settle(tester);
     expect(ok().onPressed, isNotNull);
-    await tester.tap(find.text('확인'));
+    await tester.tap(findText('확인'));
     await settle(tester);
 
     final now = DateTime.now();
@@ -1259,9 +1312,9 @@ void main() {
     });
     await pumpApp(tester, backend, '/cases/3/upload', browser: FakeBrowser(file: FakeFile('CH03.mp4', 100)));
     await agreeUpload(tester);
-    await tester.tap(find.text('파일 선택'));
+    await tester.tap(findText('파일 선택'));
     await settle(tester);
-    await tester.tap(find.widgetWithText(FilledButton, '업로드'));
+    await tester.tap(findWidgetWithText(FilledButton, '업로드'));
     await settle(tester);
     // 상태 화면은 머리의 피해자 이름을 보이려고 8번도 부른다
     expect(
@@ -1272,7 +1325,7 @@ void main() {
         'GET /api/videos/17',
       ]),
     );
-    expect(find.text('처리를 대기중입니다. 앞에 0건이 있습니다.'), findsOneWidget);
+    expect(findText('처리를 대기중입니다. 앞에 0건이 있습니다.'), findsOneWidget);
     await unmount(tester);
   });
 
@@ -1287,12 +1340,12 @@ void main() {
       browser: FakeBrowser(file: FakeFile('CH03.mp4', 100), putStatus: 0),
     );
     await agreeUpload(tester);
-    await tester.tap(find.text('파일 선택'));
+    await tester.tap(findText('파일 선택'));
     await settle(tester);
-    await tester.tap(find.widgetWithText(FilledButton, '업로드'));
+    await tester.tap(findWidgetWithText(FilledButton, '업로드'));
     await settle(tester);
-    expect(find.text('업로드가 중단됐습니다. 다시 올려 주세요.'), findsOneWidget);
-    expect(find.text('동의하고 영상 선택하기'), findsOneWidget);
+    expect(findText('업로드가 중단됐습니다. 다시 올려 주세요.'), findsOneWidget);
+    expect(findText('동의하고 영상 선택하기'), findsOneWidget);
     expect(backend.calls, isNot(contains('POST /api/videos/17/upload/complete')));
   });
 
@@ -1319,27 +1372,27 @@ void main() {
       'POST /api/videos/7/pin': (_) => json([pinned1187()]),
     });
     await pumpApp(tester, backend, '/videos/7/candidates');
-    expect(find.text('점수: 87'), findsOneWidget);
-    expect(find.text('후보 12'), findsOneWidget); // 전체 후보 수: 이 묶음 카드 1 + 열람 불가 1 + 남은 10 (C-20)
-    expect(find.text('점수 미산출 0'), findsOneWidget);
-    expect(find.text('2026-11-19 10:00까지 열람 가능'), findsOneWidget); // 제목 위 작은 글자 (캔버스 2.7)
+    expect(findText('점수: 87'), findsOneWidget);
+    expect(findText('후보 12'), findsOneWidget); // 전체 후보 수: 이 묶음 카드 1 + 열람 불가 1 + 남은 10 (C-20)
+    expect(findText('점수 미산출 0'), findsOneWidget);
+    expect(findText('2026-11-19 10:00까지 열람 가능'), findsOneWidget); // 제목 위 작은 글자 (캔버스 2.7)
     // 점수 미산출 옆 연한 글자. 누를 수 없다
-    expect(find.text('볼 수 없는 후보 1'), findsOneWidget);
-    expect(find.ancestor(of: find.text('볼 수 없는 후보 1'), matching: find.byType(InkWell)), findsNothing);
+    expect(findText('볼 수 없는 후보 1'), findsOneWidget);
+    expect(find.ancestor(of: findText('볼 수 없는 후보 1'), matching: find.byType(InkWell)), findsNothing);
     expect(find.byTooltip(unavailableTooltip), findsOneWidget); // 마우스를 올리면 안내
-    expect(find.text('다음'), findsOneWidget); // 새 묶음을 받는 버튼도 이름은 [다음 ▶] (D-190)
-    expect(tester.widget<FilledButton>(find.widgetWithText(FilledButton, '확인 끝내기')).onPressed, isNull); // 늘 보이지만 막힘
+    expect(findText('다음'), findsOneWidget); // 새 묶음을 받는 버튼도 이름은 [다음 ▶] (D-190)
+    expect(tester.widget<FilledButton>(findWidgetWithText(FilledButton, '확인 끝내기')).onPressed, isNull); // 늘 보이지만 막힘
 
-    await tester.tap(find.widgetWithText(FilledButton, '찾음'));
+    await tester.tap(findWidgetWithText(FilledButton, '찾음'));
     await settle(tester);
     expect(find.byType(AlertDialog), findsNothing); // 확인창 없이 바로 고정 (D-190)
-    expect(find.text('확정됨'), findsOneWidget);
+    expect(findText('확정됨'), findsOneWidget);
     // 고정 뒤에는 확인창이 뜨고 맨 위에 고정한 장면 수를 보인다
-    await tester.tap(find.widgetWithText(FilledButton, '확인 끝내기'));
+    await tester.tap(findWidgetWithText(FilledButton, '확인 끝내기'));
     await settle(tester);
-    expect(find.text('확인을 종료할까요?'), findsOneWidget);
-    expect(find.textContaining('고정한 장면 1개', findRichText: true), findsOneWidget);
-    await tester.tap(find.widgetWithText(OutlinedButton, '취소'));
+    expect(findText('확인을 종료할까요?'), findsOneWidget);
+    expect(findTextContaining('고정한 장면 1개'), findsOneWidget);
+    await tester.tap(findWidgetWithText(OutlinedButton, '취소'));
     await settle(tester);
     expect(backend.calls, contains('POST /api/videos/7/pin'));
   });
@@ -1367,12 +1420,12 @@ void main() {
       'POST /api/videos/7/batch/next': (_) => json({'status': 'exhausted', 'lists': lists(mainRemaining: 0)}),
     });
     await pumpApp(tester, backend, '/videos/7/candidates');
-    expect(tester.widget<OutlinedButton>(find.widgetWithText(OutlinedButton, '다음')).onPressed, isNull);
+    expect(tester.widget<OutlinedButton>(findWidgetWithText(OutlinedButton, '다음')).onPressed, isNull);
 
-    await tester.tap(find.widgetWithText(FilledButton, '확인 끝내기')); // 고정이 없어도 보인다
+    await tester.tap(findWidgetWithText(FilledButton, '확인 끝내기')); // 고정이 없어도 보인다
     await settle(tester);
-    expect(find.text('확인을 종료할까요?'), findsOneWidget);
-    await tester.tap(find.widgetWithText(FilledButton, '끝내기'));
+    expect(findText('확인을 종료할까요?'), findsOneWidget);
+    await tester.tap(findWidgetWithText(FilledButton, '끝내기'));
     await settle(tester);
     expect(backend.calls, contains('POST /api/videos/7/batch/next'));
     await unmount(tester);
@@ -1405,18 +1458,19 @@ void main() {
       'GET /api/videos/7/pin': (_) => json([]),
     });
     await pumpApp(tester, backend, '/videos/7/candidates');
-    expect(find.text('묶음 1 / 2'), findsOneWidget);
+    expect(findText('묶음 1 / 2'), findsOneWidget);
 
     // 아래로 내려 [다음 ▶]을 누르면 맨 위에서 다음 묶음을 본다
-    ScrollPosition position() =>
-        tester.state<ScrollableState>(find.ancestor(of: find.text('묶음 1 / 2'), matching: find.byType(Scrollable)).first).position;
+    ScrollPosition position() => tester
+        .state<ScrollableState>(find.ancestor(of: findText('묶음 1 / 2'), matching: find.byType(Scrollable)).first)
+        .position;
     final pos = position();
     pos.jumpTo(pos.maxScrollExtent);
     await tester.pump();
     expect(pos.pixels, greaterThan(0));
-    await tester.tap(find.widgetWithText(OutlinedButton, '다음'));
+    await tester.tap(findWidgetWithText(OutlinedButton, '다음'));
     await settle(tester);
-    expect(find.text('묶음 2 / 2'), findsOneWidget);
+    expect(findText('묶음 2 / 2'), findsOneWidget);
     expect(pos.pixels, 0);
     await unmount(tester);
   });
@@ -1428,24 +1482,19 @@ void main() {
     };
     final backend = FakeBackend({
       'GET /api/videos/7': (_) => json(video('ready')),
-      'GET /api/videos/7/batch': (_) => json({
-        'list': 'main',
-        'batch_no': 1,
-        'unavailable': 3,
-        'candidates': [],
-        'lists': done,
-      }),
+      'GET /api/videos/7/batch': (_) =>
+          json({'list': 'main', 'batch_no': 1, 'unavailable': 3, 'candidates': [], 'lists': done}),
       'GET /api/videos/7/pin': (_) => json([]),
       'POST /api/videos/7/batch/next': (_) => json({'status': 'exhausted', 'lists': done}),
     });
     await pumpApp(tester, backend, '/videos/7/candidates');
-    expect(tester.widget<FilledButton>(find.widgetWithText(FilledButton, '확인 끝내기')).onPressed, isNull); // 늘 보이지만 막힘
+    expect(tester.widget<FilledButton>(findWidgetWithText(FilledButton, '확인 끝내기')).onPressed, isNull); // 늘 보이지만 막힘
 
-    await tester.tap(find.widgetWithText(OutlinedButton, '다음'));
+    await tester.tap(findWidgetWithText(OutlinedButton, '다음'));
     await settle(tester);
-    expect(find.textContaining('마지막 묶음입니다.'), findsOneWidget);
+    expect(findTextContaining('마지막 묶음입니다.'), findsOneWidget);
     expect(backend.calls, isNot(contains('POST /api/videos/7/batch/next')));
-    await tester.tap(find.widgetWithText(FilledButton, '넘기기'));
+    await tester.tap(findWidgetWithText(FilledButton, '넘기기'));
     await settle(tester);
     expect(backend.calls, contains('POST /api/videos/7/batch/next'));
     await unmount(tester);
@@ -1459,17 +1508,17 @@ void main() {
       'DELETE /api/videos/7/pin/1187': (_) => json([]),
     });
     await pumpApp(tester, backend, '/videos/7/candidates');
-    expect(find.text('확정됨'), findsOneWidget);
-    expect(tester.widget<FilledButton>(find.widgetWithText(FilledButton, '확인 끝내기')).onPressed, isNotNull);
-    expect(find.widgetWithText(FilledButton, '찾음'), findsNothing);
+    expect(findText('확정됨'), findsOneWidget);
+    expect(tester.widget<FilledButton>(findWidgetWithText(FilledButton, '확인 끝내기')).onPressed, isNotNull);
+    expect(findWidgetWithText(FilledButton, '찾음'), findsNothing);
 
-    await tester.tap(find.widgetWithText(OutlinedButton, '고정 해제'));
+    await tester.tap(findWidgetWithText(OutlinedButton, '고정 해제'));
     await settle(tester);
     expect(find.byType(AlertDialog), findsNothing); // 확인창 없이 바로 해제 (D-190)
     expect(backend.calls, contains('DELETE /api/videos/7/pin/1187'));
-    expect(find.text('확정됨'), findsNothing);
-    expect(tester.widget<FilledButton>(find.widgetWithText(FilledButton, '확인 끝내기')).onPressed, isNull); // 늘 보이지만 막힘
-    expect(find.widgetWithText(FilledButton, '찾음'), findsOneWidget);
+    expect(findText('확정됨'), findsNothing);
+    expect(tester.widget<FilledButton>(findWidgetWithText(FilledButton, '확인 끝내기')).onPressed, isNull); // 늘 보이지만 막힘
+    expect(findWidgetWithText(FilledButton, '찾음'), findsOneWidget);
   });
 
   testWidgets('다른 탭에서 이미 끝냈으면 해제가 INVALID_STATE로 거절되고 상태를 다시 읽는다 (2.7, D-189)', (tester) async {
@@ -1486,11 +1535,11 @@ void main() {
     await pumpApp(tester, backend, '/videos/7/candidates');
     final before = backend.count('GET /api/videos/7');
 
-    await tester.tap(find.widgetWithText(OutlinedButton, '고정 해제'));
+    await tester.tap(findWidgetWithText(OutlinedButton, '고정 해제'));
     await settle(tester);
     expect(backend.count('GET /api/videos/7'), greaterThan(before));
     // 결과 화면으로 다시 들어가므로 해제 확인창이 아니라 관리·감독 안내창이 뜬다 (2.7)
-    expect(find.text('피해자와 함께 열람하고, 함께 고정합니다'), findsOneWidget);
+    expect(findText('피해자와 함께 열람하고, 함께 고정합니다'), findsOneWidget);
   });
 
   testWidgets('결과 화면은 원본 기준 시간과 추정 실제 시각을 보인다 (2.9)', (tester) async {
@@ -1499,11 +1548,11 @@ void main() {
       'GET /api/videos/7/pin': (_) => json([pinnedWithTime(clipUrl: 'http://x/1187.mp4')]),
     });
     await pumpApp(tester, backend, '/videos/7/results');
-    expect(find.text('03:40:35 ~ 03:41:05'), findsOneWidget);
-    expect(find.text('2026-09-17 03:40:35 ~ 03:41:05 (관리자 입력 기준 추정)'), findsOneWidget);
-    expect(find.text('2026-11-19 10:00까지 열람 가능'), findsOneWidget);
+    expect(findText('03:40:35 ~ 03:41:05'), findsOneWidget);
+    expect(findText('2026-09-17 03:40:35 ~ 03:41:05 (관리자 입력 기준 추정)'), findsOneWidget);
+    expect(findText('2026-11-19 10:00까지 열람 가능'), findsOneWidget);
     // 다운로드 기능은 없다 (불변 조건 8)
-    expect(find.textContaining('다운로드'), findsNothing);
+    expect(findTextContaining('다운로드'), findsNothing);
     expect(find.byIcon(Icons.download), findsNothing);
   });
 
@@ -1518,8 +1567,8 @@ void main() {
       ]),
     }, role: 'victim');
     await pumpApp(tester, backend, '/videos/7');
-    expect(find.text('03:40:35 ~ 03:41:05'), findsOneWidget);
-    expect(find.textContaining('고정된 장면의 시각만 볼 수 있습니다.'), findsOneWidget);
+    expect(findText('03:40:35 ~ 03:41:05'), findsOneWidget);
+    expect(findTextContaining('고정된 장면의 시각만 볼 수 있습니다.'), findsOneWidget);
     expect(backend.calls, isNot(contains('POST /api/videos/7/viewing-agreement')));
     expect(backend.calls, isNot(contains('GET /api/videos/7/pin')));
   });
@@ -1538,9 +1587,9 @@ void main() {
       ]),
     }, role: 'victim');
     await pumpApp(tester, backend, '/videos');
-    await tester.tap(find.text('CH01.mp4'));
+    await tester.tap(findText('CH01.mp4'));
     await settle(tester);
-    expect(find.text('03:40:35 ~ 03:41:05'), findsOneWidget);
+    expect(findText('03:40:35 ~ 03:41:05'), findsOneWidget);
     // 상태 화면을 거쳤다면 25번을 두 번 부른다
     expect(backend.count('GET /api/videos/7/incident-times'), 1);
   });
@@ -1553,8 +1602,8 @@ void main() {
       'GET /api/videos/7/pin': (_) => apiError(409, 'MASKED_EXPIRED'),
     });
     await pumpApp(tester, backend, '/videos/7/candidates');
-    expect(find.text('업로드 완료 후 30일이 지나 보관 기간이 끝났습니다. 만료된 영상은 주기적으로 삭제합니다.'), findsOneWidget);
-    expect(find.text('2026-11-19 열람 기한 종료'), findsOneWidget);
+    expect(findText('업로드 완료 후 30일이 지나 보관 기간이 끝났습니다. 만료된 영상은 주기적으로 삭제합니다.'), findsOneWidget);
+    expect(findText('2026-11-19 열람 기한 종료'), findsOneWidget);
   });
 
   testWidgets('입력을 마친 영상은 입력 화면을 열지 않는다 (2.6, D-66)', (tester) async {
@@ -1562,7 +1611,7 @@ void main() {
       'GET /api/videos/7': (_) => json(video('stage1_done', extra: {'input_done': true, 'queue_ahead': 0})),
     }, role: 'victim');
     await pumpApp(tester, backend, '/videos/7/input');
-    expect(find.textContaining('입력을 저장했습니다.'), findsOneWidget);
+    expect(findTextContaining('입력을 저장했습니다.'), findsOneWidget);
     expect(backend.calls, isNot(contains('GET /api/videos/7/still')));
     await unmount(tester);
   });
@@ -1579,7 +1628,12 @@ void main() {
           {
             'det_id': 1,
             'bbox': [400, 300, 1200, 800],
-            'polygon': [[400, 300], [1200, 300], [1200, 800], [400, 800]],
+            'polygon': [
+              [400, 300],
+              [1200, 300],
+              [1200, 800],
+              [400, 800],
+            ],
           },
         ],
       }),
@@ -1596,16 +1650,17 @@ void main() {
     );
     final scale = still.width / 1920;
     Offset at(double x, double y) => still.topLeft + Offset(x * scale, y * scale);
-    final next = find.widgetWithText(FilledButton, '다음');
+    final next = findWidgetWithText(FilledButton, '다음');
     Future<void> tapNext() async {
       await tester.tap(next);
       await tester.pump();
+      await tester.pump(const Duration(milliseconds: 500)); // 오른쪽 단계 패널이 펼쳐지는 애니메이션을 기다린다 (design_car)
     }
 
     await tester.tapAt(at(800, 500)); // ① 차량
     await tester.pump();
     await tapNext();
-    await tester.tap(find.widgetWithText(OutlinedButton, 'CCTV 쪽')); // ②
+    await tester.tap(findText('CCTV 쪽')); // ② 선택 타일 (design_car, b77a783 문구)
     await tester.pump();
     await tapNext();
     await tester.dragFrom(at(300, 400), Offset(300 * scale, 200 * scale)); // ③ 차량 bbox 왼쪽 밖에서 시작 (D-231)
@@ -1618,23 +1673,22 @@ void main() {
     await tapNext();
 
     // ⑤ 고르기 전에는 [다음]이 막힌다
-    expect(find.text('차의 앞쪽 변을 눌러주세요'), findsOneWidget);
+    expect(findText('차의 앞쪽 변을 눌러주세요'), findsOneWidget);
     expect(tester.widget<FilledButton>(next).onPressed, isNull);
     await tester.tapAt(at(800, 790)); // 변 2 (점 3 → 점 4)
     await tester.pump();
-    expect(find.text('앞쪽 변을 골랐습니다.'), findsOneWidget);
-    expect(tester.widget<FilledButton>(next).onPressed, isNotNull);
+    expect(tester.widget<FilledButton>(next).onPressed, isNotNull); // design_car: 상태 카드 대신 [다음]이 켜지는지로 본다
     await tapNext();
 
     await tester.tapAt(at(800, 600)); // ⑥ 파손 변 0
     await tester.pump();
     await tapNext();
     await tapNext(); // ⑦ 사진·설명 없이
-    expect(find.text('초록 선'), findsOneWidget); // ⑧ 확인표 (D-295)
+    expect(findText('초록 선'), findsOneWidget); // ⑧ 확인표 (D-295)
 
-    await tester.tap(find.widgetWithText(FilledButton, '저장'));
+    await tester.tap(findWidgetWithText(FilledButton, '저장'));
     await tester.pump();
-    await tester.tap(find.descendant(of: find.byType(AlertDialog), matching: find.widgetWithText(FilledButton, '저장')));
+    await tester.tap(find.descendant(of: find.byType(AlertDialog), matching: findWidgetWithText(FilledButton, '저장')));
     await settle(tester);
 
     expect(saved?['schema_version'], 6);
@@ -1656,7 +1710,11 @@ void main() {
           {
             'det_id': 1,
             'bbox': [400, 300, 1200, 800],
-            'polygon': [[400, 300], [1200, 300], [400, 800]], // 삼각형: 오른쪽 아래는 bbox 안이지만 차 밖
+            'polygon': [
+              [400, 300],
+              [1200, 300],
+              [400, 800],
+            ], // 삼각형: 오른쪽 아래는 bbox 안이지만 차 밖
           },
         ],
       }),
@@ -1668,7 +1726,7 @@ void main() {
     );
     final scale = still.width / 1920;
     Offset at(double x, double y) => still.topLeft + Offset(x * scale, y * scale);
-    final next = find.widgetWithText(FilledButton, '다음');
+    final next = findWidgetWithText(FilledButton, '다음');
 
     expect(tester.widget<FilledButton>(next).onPressed, isNull);
     await tester.tapAt(at(500, 400)); // 차 안쪽
@@ -1692,7 +1750,12 @@ void main() {
           {
             'det_id': 1,
             'bbox': [400, 300, 1200, 800],
-            'polygon': [[400, 300], [1200, 300], [1200, 800], [400, 800]],
+            'polygon': [
+              [400, 300],
+              [1200, 300],
+              [1200, 800],
+              [400, 800],
+            ],
           },
         ],
       }),
@@ -1704,17 +1767,18 @@ void main() {
     );
     final scale = still.width / 1920;
     Offset at(double x, double y) => still.topLeft + Offset(x * scale, y * scale);
-    final next = find.widgetWithText(FilledButton, '다음');
+    final next = findWidgetWithText(FilledButton, '다음');
     Future<void> tapNext() async {
       await tester.tap(next);
       await tester.pump();
+      await tester.pump(const Duration(milliseconds: 500)); // 오른쪽 단계 패널이 펼쳐지는 애니메이션을 기다린다 (design_car)
     }
 
-    expect(find.descendant(of: find.byType(StillCanvas), matching: find.text('사진')), findsNothing); // 차량 고르기 단계에는 버튼이 없다
+    expect(find.descendant(of: find.byType(StillCanvas), matching: findText('사진')), findsNothing); // 차량 고르기 단계에는 버튼이 없다
     await tester.tapAt(at(800, 500)); // ① 차량
     await tester.pump();
     await tapNext();
-    await tester.tap(find.widgetWithText(OutlinedButton, 'CCTV 쪽')); // ②
+    await tester.tap(findText('CCTV 쪽')); // ② 선택 타일 (design_car, b77a783 문구)
     await tester.pump();
     await tapNext();
 
@@ -1723,18 +1787,17 @@ void main() {
       await tester.tap(find.byTooltip('사진 확대'));
       await tester.pump();
     }
-    await tester.tap(find.descendant(of: find.byType(StillCanvas), matching: find.text('사진')));
+    await tester.tap(find.descendant(of: find.byType(StillCanvas), matching: findText('사진')));
     await tester.pump();
     await tester.dragFrom(still.center, const Offset(80, 40));
     await tester.pump();
-    expect(find.text('파손 부위를 드래그해 사각형을 그려 주세요.'), findsOneWidget);
     expect(tester.widget<FilledButton>(next).onPressed, isNull);
     // [파손 부위]로 돌아오면 드래그가 사각형을 그린다
-    await tester.tap(find.descendant(of: find.byType(StillCanvas), matching: find.text('파손 부위')));
+    await tester.tap(find.descendant(of: find.byType(StillCanvas), matching: findText('파손 부위')));
     await tester.pump();
     await tester.dragFrom(still.center, const Offset(60, 40));
     await tester.pump();
-    expect(find.text('빨간 사각형 1개를 그렸습니다.'), findsOneWidget);
+    expect(tester.widget<FilledButton>(next).onPressed, isNotNull); // design_car: 상태 카드 대신 [다음]이 켜지는지로 본다
     for (var i = 0; i < 2; i++) {
       await tester.tap(find.byTooltip('사진 축소'));
       await tester.pump();
@@ -1750,18 +1813,18 @@ void main() {
     await tester.pump();
     await tester.dragFrom(at(450, 790), Offset(0, -90 * scale));
     await tester.pump();
-    expect(find.text('4개 중 4개를 찍었습니다.'), findsOneWidget);
+    expect(tester.widget<FilledButton>(next).onPressed, isNotNull); // design_car: 상태 카드 대신 [다음]이 켜지는지로 본다
 
     // 점을 꼬이게 끌면 끌기 전 자리로 돌아간다
     await tester.dragFrom(at(450, 600), Offset(850 * scale, 50 * scale)); // 점 0을 오른쪽 변 너머로
     await tester.pump();
-    expect(find.text('모서리를 차 둘레를 따라 차례로 찍어주세요.'), findsOneWidget);
+    expect(findText('모서리를 차 둘레를 따라 차례로 찍어주세요.'), findsOneWidget);
     await tapNext();
 
     // ⑤ 옮긴 자리(y = 700)의 변 2가 눌린다
     await tester.tapAt(at(800, 700));
     await tester.pump();
-    expect(find.text('앞쪽 변을 골랐습니다.'), findsOneWidget);
+    expect(tester.widget<FilledButton>(next).onPressed, isNotNull); // design_car: 상태 카드 대신 [다음]이 켜지는지로 본다
     await unmount(tester);
   });
 
@@ -1776,7 +1839,11 @@ void main() {
           {
             'det_id': 1,
             'bbox': [400, 300, 1200, 800],
-            'polygon': [[400, 300], [1200, 300], [400, 800]], // 삼각형
+            'polygon': [
+              [400, 300],
+              [1200, 300],
+              [400, 800],
+            ], // 삼각형
           },
         ],
       }),
@@ -1787,7 +1854,7 @@ void main() {
         tester.getRect(find.descendant(of: find.byType(StillCanvas), matching: find.byType(GestureDetector)).first);
     final before = still();
     final scale = before.width / 1920;
-    expect(find.text('1배'), findsOneWidget);
+    expect(findText('1배'), findsOneWidget);
     expect(tester.widget<IconButton>(find.widgetWithIcon(IconButton, Icons.zoom_out)).onPressed, isNull);
 
     // [+] 두 번: 1 → 1.5 → 2배. 화면 가운데를 기준으로 확대한다
@@ -1795,11 +1862,11 @@ void main() {
       await tester.tap(find.byTooltip('사진 확대'));
       await tester.pump();
     }
-    expect(find.text('2배'), findsOneWidget);
+    expect(findText('2배'), findsOneWidget);
     expect(still(), before); // 사진 칸 크기는 그대로다
     var pan = Offset(before.width / 2, before.height / 2);
     Offset at(double x, double y) => before.topLeft + Offset(x * scale * 2, y * scale * 2) - pan;
-    final next = find.widgetWithText(FilledButton, '다음');
+    final next = findWidgetWithText(FilledButton, '다음');
 
     await tester.tapAt(at(500, 400)); // 차 안쪽
     await tester.pump();
@@ -1821,7 +1888,7 @@ void main() {
       await tester.tap(find.byTooltip('사진 축소'));
       await tester.pump();
     }
-    expect(find.text('1배'), findsOneWidget);
+    expect(findText('1배'), findsOneWidget);
     expect(still(), before);
     await unmount(tester);
   });
@@ -1833,8 +1900,8 @@ void main() {
           json({'still_frame_id': 305, 't_sec': 0.0, 'image_url': 'http://x/0.jpg', 'detections': []}),
     }, role: 'victim');
     await pumpApp(tester, backend, '/videos/7/input');
-    expect(find.textContaining('이 장면에서 본인 차량을 찾지 못했습니다.'), findsOneWidget);
-    expect(find.textContaining('같은 사건에 올려 달라고'), findsOneWidget);
+    expect(findTextContaining('이 장면에서 본인 차량을 찾지 못했습니다.'), findsOneWidget);
+    expect(findTextContaining('같은 사건에 올려 달라고'), findsOneWidget);
   });
 }
 

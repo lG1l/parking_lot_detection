@@ -77,76 +77,104 @@ class _LoginPageState extends ConsumerState<LoginPage> {
   @override
   Widget build(BuildContext context) {
     final loginError = _loginError;
-    // 오른쪽: 검은 윗선 + 밑줄 입력칸 둘 + 넓은 알약 버튼 (캔버스 새 컨셉, D-305)
-    final form = Container(
-      padding: const EdgeInsets.only(top: 8),
-      child: AutofillGroup(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            UnderlineField(
-              label: '아이디',
-              child: TextField(
-                controller: _id,
-                focusNode: _idFocus,
-                decoration: InputDecoration(errorText: _idError),
-                onChanged: (_) {
-                  if (_idError != null) setState(() => _idError = null);
-                },
-                autofillHints: const [AutofillHints.username],
-                textInputAction: TextInputAction.next,
-              ),
+    // design_car: 카드 머리 + 아이콘 달린 유리 입력칸 둘 + 넓은 알약 버튼 + "또는" 줄 아래 회원가입
+    final form = AutofillGroup(
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          const AuthCardHeader(icon: Icons.lock_outline_rounded, title: '로그인', subtitle: '아이디와 비밀번호를 입력해 주세요.'),
+          const SizedBox(height: 28),
+          AuthField(
+            label: '아이디',
+            icon: Icons.person_outline_rounded,
+            controller: _id,
+            focusNode: _idFocus,
+            error: _idError,
+            onChanged: (_) {
+              if (_idError != null) setState(() => _idError = null);
+            },
+            autofillHints: const [AutofillHints.username],
+            textInputAction: TextInputAction.next,
+          ),
+          const SizedBox(height: 18),
+          AuthField(
+            label: '비밀번호',
+            icon: Icons.key_rounded,
+            controller: _password,
+            focusNode: _passwordFocus,
+            error: _passwordError,
+            obscure: !_showPassword,
+            suffix: IconButton(
+              icon: Icon(_showPassword ? Icons.visibility_off : Icons.visibility, size: 20, color: noteColor),
+              tooltip: _showPassword ? '비밀번호 숨기기' : '비밀번호 보기',
+              onPressed: () => setState(() => _showPassword = !_showPassword),
             ),
-            const SizedBox(height: 6),
-            UnderlineField(
-              label: '비밀번호',
-              child: TextField(
-                controller: _password,
-                focusNode: _passwordFocus,
-                decoration: InputDecoration(
-                  errorText: _passwordError,
-                  suffixIcon: IconButton(
-                    icon: Icon(_showPassword ? Icons.visibility_off : Icons.visibility),
-                    tooltip: _showPassword ? '비밀번호 숨기기' : '비밀번호 보기',
-                    onPressed: () => setState(() => _showPassword = !_showPassword),
+            onChanged: (_) {
+              if (_passwordError != null) setState(() => _passwordError = null);
+            },
+            autofillHints: const [AutofillHints.password],
+            // Enter의 기본 동작(칸에서 포커스 빼기)을 막아, 안내가 뜬 뒤에도 바로 다시 입력할 수 있게 한다
+            onEditingComplete: () {},
+            onSubmitted: (_) => _login(),
+          ),
+          if (loginError != null) ...[
+            const SizedBox(height: 16),
+            // 서버 거절 안내: 빨간 띠를 두른 작은 상자
+            Container(
+              padding: const EdgeInsets.fromLTRB(12, 10, 12, 10),
+              decoration: BoxDecoration(
+                borderRadius: BorderRadius.circular(12),
+                color: const Color(0x1AFF9A9A),
+                border: const Border(left: BorderSide(color: failColor, width: 3)),
+              ),
+              child: Row(
+                spacing: 8,
+                children: [
+                  const Icon(Icons.error_outline_rounded, size: 18, color: failColor),
+                  Expanded(
+                    child: WordText(loginError, style: const TextStyle(fontSize: 13, color: failColor)),
                   ),
-                ),
-                obscureText: !_showPassword,
-                onChanged: (_) {
-                  if (_passwordError != null) setState(() => _passwordError = null);
-                },
-                autofillHints: const [AutofillHints.password],
-                // Enter의 기본 동작(칸에서 포커스 빼기)을 막아, 안내가 뜬 뒤에도 바로 다시 입력할 수 있게 한다
-                onEditingComplete: () {},
-                onSubmitted: (_) => _login(),
+                ],
               ),
             ),
-            if (loginError != null) ...[
-              const SizedBox(height: 12),
-              Text(loginError, style: const TextStyle(fontSize: 13, color: failColor)),
-            ],
-            const SizedBox(height: 28),
-            FilledButton(
+          ],
+          const SizedBox(height: 28),
+          SizedBox(
+            height: 52,
+            child: FilledButton(
               onPressed: _busy ? null : _login,
+              style: FilledButton.styleFrom(shape: const StadiumBorder()),
               child: _busy
                   ? const SizedBox(
                       width: 20,
                       height: 20,
                       child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
                     )
-                  : const Text('로그인'),
+                  : const WordText('로그인', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700)),
             ),
-            const SizedBox(height: 16),
-            Row(
-              mainAxisAlignment: MainAxisAlignment.center,
-              children: [
-                const Text('계정이 없으신가요?', style: TextStyle(fontSize: 14, color: subColor)),
-                TextButton(onPressed: () => context.go('/signup'), child: const Text('회원가입')),
-              ],
-            ),
-          ],
-        ),
+          ),
+          const SizedBox(height: 22),
+          const Row(
+            spacing: 12,
+            children: [
+              Expanded(child: Divider(color: lineColor)),
+              WordText('또는', style: TextStyle(fontSize: 12, color: noteColor)),
+              Expanded(child: Divider(color: lineColor)),
+            ],
+          ),
+          const SizedBox(height: 10),
+          Row(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              const WordText('계정이 없으신가요?', style: TextStyle(fontSize: 14, color: subColor)),
+              TextButton(
+                onPressed: () => context.go('/signup'),
+                child: const WordText('회원가입', style: TextStyle(fontWeight: FontWeight.w700)),
+              ),
+            ],
+          ),
+        ],
       ),
     );
     // 왼쪽: 로고 + 큰 제목

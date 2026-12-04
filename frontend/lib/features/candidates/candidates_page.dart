@@ -148,7 +148,8 @@ class _CandidatesPageState extends ConsumerState<CandidatesPage> {
     if (position != null && position.pixels > 0) position.jumpTo(0);
   }
 
-  void _setPins(List<PinnedIncident> pins) => setState(() => _pinned = pins.map((p) => p.candidateClipId).nonNulls.toSet());
+  void _setPins(List<PinnedIncident> pins) =>
+      setState(() => _pinned = pins.map((p) => p.candidateClipId).nonNulls.toSet());
 
   Future<void> _loadBatch({String? list, int? batchNo}) async {
     final b = await _api.batch(_id, list: list ?? _tab, batchNo: batchNo); // 12
@@ -253,11 +254,7 @@ class _CandidatesPageState extends ConsumerState<CandidatesPage> {
 
   /// 두 탭이 모두 끝났는데 ready일 때의 [다음 ▶]. 확인창 뒤 13번으로 끝낸다 (D-203, 07장 2.7).
   Future<void> _endAll() async {
-    final ok = await confirm(
-      context,
-      '마지막 묶음입니다. 넘기면 후보 확인이 끝나고 더는 [찾음]을 누를 수 없습니다.',
-      okLabel: '넘기기',
-    );
+    final ok = await confirm(context, '마지막 묶음입니다. 넘기면 후보 확인이 끝나고 더는 [찾음]을 누를 수 없습니다.', okLabel: '넘기기');
     if (ok && mounted) await _fetchNext();
   }
 
@@ -306,8 +303,8 @@ class _CandidatesPageState extends ConsumerState<CandidatesPage> {
       eyebrow: '후보 확인',
       // 제목 위 작은 글자에 피해자와 열람기한 (캔버스 2.7)
       eyebrowNotes: _filename == null ? const [] : [...counterpartNote(ref, _id), viewExpiresText(_viewExpiresAt)],
-      title: _filename ?? '후보 확인',
-      titleStrong: withoutExtension(_filename),
+      title: _filename == null ? '후보 확인' : caseHeading(ref, _id, _filename).$1,
+      titleStrong: _filename == null ? null : caseHeading(ref, _id, _filename).$2,
       // 창 크기와 상관없이 화면 전체를 함께 스크롤한다(scrollBody 기본값). 영상 목록만 따로 스크롤하지 않는다 (D-327)
       child: batch == null ? const Center(child: CircularProgressIndicator()) : _body(context, batch),
     );
@@ -331,7 +328,7 @@ class _CandidatesPageState extends ConsumerState<CandidatesPage> {
             children: [
               SmallText(doneMessage),
               if (tabEnabled(lists, other))
-                TextButton(onPressed: () => _switchTab(other), child: const Text('다른 탭 보기')),
+                TextButton(onPressed: () => _switchTab(other), child: const WordText('다른 탭 보기')),
             ],
           ),
         ],
@@ -342,25 +339,37 @@ class _CandidatesPageState extends ConsumerState<CandidatesPage> {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         _tabs(lists, unavailableLabel(lists)),
-        const SizedBox(height: 12),
-        Text(
-          _tab == CandidateList.main
-              ? '점수(0~100)는 차량 접촉 근거가 얼마나 뚜렷한지를 나타내며, 사고가 났을 확률이 아닙니다.'
-              : 'AI 답변 형식이 맞지 않아 3번 다시 불러도 점수를 읽지 못한 후보를 모았습니다. 사건 가능성이 낮다는 뜻은 아닙니다.',
-          style: const TextStyle(fontSize: 14, color: subColor),
+        const SizedBox(height: 14),
+        Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          spacing: 8,
+          children: [
+            const Padding(
+              padding: EdgeInsets.only(top: 1),
+              child: Icon(Icons.info_outline_rounded, size: 17, color: noteColor),
+            ),
+            Expanded(
+              child: WordText(
+                _tab == CandidateList.main
+                    ? '점수(0~100)는 차량 접촉 근거가 얼마나 뚜렷한지를 나타내며, 사고가 났을 확률이 아닙니다.'
+                    : 'AI 답변 형식이 맞지 않아 3번 다시 불러도 점수를 읽지 못한 후보를 모았습니다. 사건 가능성이 낮다는 뜻은 아닙니다.',
+                style: const TextStyle(fontSize: 14, height: 1.5, color: subColor),
+              ),
+            ),
+          ],
         ),
-        const SizedBox(height: 12),
+        const SizedBox(height: 18),
         if (_status == VideoStatus.batchRunning) ...[
-          // 카드 없이 윗선 아래 문장 (캔버스 2.7 CandBatch, D-305)
-          Container(
-            padding: const EdgeInsets.only(top: 14),
-            decoration: const BoxDecoration(border: Border(top: BorderSide(color: lineColor))),
+          // 묶음 만드는 중 안내 띠 (캔버스 2.7 CandBatch)
+          DarkGlass(
+            radius: 16,
+            padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 14),
             child: const Row(
               children: [
                 SizedBox(width: 22, height: 22, child: CircularProgressIndicator(strokeWidth: 2.5)),
                 SizedBox(width: 12),
                 Expanded(
-                  child: Text(
+                  child: WordText(
                     '다음 영상 묶음을 만드는 중입니다. 그동안 [◀ 이전]으로 앞 묶음을 다시 보고 [찾음]을 누를 수 있습니다.',
                     style: TextStyle(fontSize: 15, height: 1.6, color: subColor),
                   ),
@@ -371,11 +380,11 @@ class _CandidatesPageState extends ConsumerState<CandidatesPage> {
           const SizedBox(height: 14),
         ],
         clips,
-        const SizedBox(height: 12),
-        // 오른쪽 아래 묶음 이동. 열람기한은 제목 위로 옮겼다 (캔버스 2.7)
-        Container(
-          padding: const EdgeInsets.only(top: 14),
-          decoration: const BoxDecoration(border: Border(top: BorderSide(color: lineColor))),
+        const SizedBox(height: 20),
+        // 아래 묶음 이동 막대 (유리). 열람기한은 제목 위로 옮겼다 (캔버스 2.7)
+        DarkGlass(
+          radius: 22,
+          padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 12),
           child: Align(
             alignment: isNarrow(context) ? Alignment.centerLeft : Alignment.centerRight,
             child: _navigation(batch, tab),
@@ -385,8 +394,8 @@ class _CandidatesPageState extends ConsumerState<CandidatesPage> {
     );
   }
 
-  /// 밑줄형 탭 두 개 (캔버스 2.7): 고른 탭은 파란 밑줄 2px, 아래 hair 선 (D-305).
-  /// 영상에 열람 불가 후보가 있으면 어느 묶음에서든 [점수 미산출] 옆에 "볼 수 없는 후보 N"을 누를 수 없는 연한 글자로 둔다.
+  /// 탭 두 개 (캔버스 2.7). design_car: 유리 알약 안에 두 칸, 고른 칸은 분홍으로 채운다.
+  /// 영상에 열람 불가 후보가 있으면 어느 묶음에서든 탭 옆에 "볼 수 없는 후보 N"을 누를 수 없는 연한 글자로 둔다.
   Widget _tabs(Map<String, ListSummary> lists, String? unavailable) {
     Widget tabButton(String t) {
       final selected = t == _tab;
@@ -394,22 +403,23 @@ class _CandidatesPageState extends ConsumerState<CandidatesPage> {
       return Semantics(
         selected: selected,
         button: true,
-        child: InkWell(
-          onTap: enabled && !_busy ? () => _switchTab(t) : null,
-          child: Container(
-            constraints: const BoxConstraints(minHeight: 44),
-            margin: const EdgeInsets.only(right: 28),
-            padding: const EdgeInsets.symmetric(horizontal: 4),
-            alignment: Alignment.center,
-            decoration: BoxDecoration(
-              border: Border(bottom: BorderSide(color: selected ? focusLineColor : Colors.transparent, width: 2)),
-            ),
-            child: Text(
-              tabLabel(lists, t, latestSizes: _latestSizes),
-              style: TextStyle(
-                fontSize: 15,
-                fontWeight: FontWeight.w600,
-                color: selected ? inkColor : (enabled ? subColor : progressColor),
+        child: Material(
+          color: selected ? pillColor : Colors.transparent,
+          borderRadius: BorderRadius.circular(pillRadius),
+          child: InkWell(
+            onTap: enabled && !_busy ? () => _switchTab(t) : null,
+            borderRadius: BorderRadius.circular(pillRadius),
+            child: Container(
+              constraints: const BoxConstraints(minHeight: 40),
+              padding: const EdgeInsets.symmetric(horizontal: 18),
+              alignment: Alignment.center,
+              child: WordText(
+                tabLabel(lists, t, latestSizes: _latestSizes),
+                style: TextStyle(
+                  fontSize: 14,
+                  fontWeight: FontWeight.w700,
+                  color: selected ? whiteColor : (enabled ? subColor : progressColor),
+                ),
               ),
             ),
           ),
@@ -417,35 +427,45 @@ class _CandidatesPageState extends ConsumerState<CandidatesPage> {
       );
     }
 
-    return Container(
-      decoration: const BoxDecoration(
-        border: Border(bottom: BorderSide(color: lineColor)),
-      ),
-      child: Row(
-        children: [
-          for (final t in [CandidateList.main, CandidateList.parseFailed]) tabButton(t),
-          if (unavailable != null)
-            // 누를 수 없다. 마우스를 올리면 왜 볼 수 없는지 알려 준다
-            Tooltip(
-              message: unavailableTooltip,
-              child: Container(
-                constraints: const BoxConstraints(minHeight: 44),
-                padding: const EdgeInsets.symmetric(horizontal: 4),
-                alignment: Alignment.center,
-                child: Text(
+    return Wrap(
+      spacing: 14,
+      runSpacing: 8,
+      crossAxisAlignment: WrapCrossAlignment.center,
+      children: [
+        DarkGlass(
+          radius: pillRadius,
+          padding: const EdgeInsets.all(4),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            spacing: 4,
+            children: [
+              for (final t in [CandidateList.main, CandidateList.parseFailed]) tabButton(t),
+            ],
+          ),
+        ),
+        if (unavailable != null)
+          // 누를 수 없다. 마우스를 올리면 왜 볼 수 없는지 알려 준다
+          Tooltip(
+            message: unavailableTooltip,
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              spacing: 6,
+              children: [
+                const Icon(Icons.visibility_off_outlined, size: 16, color: progressColor),
+                WordText(
                   unavailable,
-                  style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w600, color: progressColor),
+                  style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w600, color: progressColor),
                 ),
-              ),
+              ],
             ),
-        ],
-      ),
+          ),
+      ],
     );
   }
 
   /// 넓으면 2열, 좁아지면 1열.
   Widget _grid(List<CandidateClip> candidates) {
-    const gap = 28.0;
+    const gap = 20.0;
     return LayoutBuilder(
       builder: (context, c) {
         final columns = c.maxWidth >= 560 ? 2 : 1; // 넓어도 2열까지
@@ -453,67 +473,105 @@ class _CandidatesPageState extends ConsumerState<CandidatesPage> {
         return Wrap(
           spacing: gap,
           runSpacing: 20,
-          children: [for (final clip in candidates) SizedBox(width: width, child: _candidateCard(clip))],
+          children: [
+            for (final (i, clip) in candidates.indexed)
+              RiseIn(
+                // 묶음이 바뀌면 카드가 다시 차례로 떠오른다
+                key: ValueKey(clip.candidateClipId),
+                delay: RiseIn.stagger(i),
+                child: SizedBox(width: width, child: _candidateCard(clip)),
+              ),
+          ],
         );
       },
     );
   }
 
+  /// 후보 카드 (유리): 머리(점수 고리 · 구간 시간 · 확정됨) · 영상 · 아래 [찾음]/[고정 해제].
+  /// 고정한 카드는 분홍 테두리로 빛난다.
   Widget _candidateCard(CandidateClip c) {
     final pinned = _pinned.contains(c.candidateClipId);
     final score = c.vlmScore;
-    // 카드 상자 없이 윗선 + 얇은 큰 점수 + 둥근 영상 (캔버스 2.7, D-305)
-    return Container(
-      padding: const EdgeInsets.only(top: 14),
-      decoration: const BoxDecoration(border: Border(top: BorderSide(color: lineColor))),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Row(
-            crossAxisAlignment: CrossAxisAlignment.end,
-            children: [
-              // 순위 대신 점수만 (D-190). 점수 미산출 탭은 "-"
-              Text(
-                '점수: ${score == null ? '-' : score.round()}',
-                style: const TextStyle(fontSize: 30, fontWeight: FontWeight.w300, color: inkColor, height: 1),
-              ),
-              const Spacer(),
-              if (pinned)
-                Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
-                  decoration: BoxDecoration(
-                    borderRadius: BorderRadius.circular(999),
-                    border: Border.all(color: pillColor),
-                  ),
-                  child: const Text(
-                    '확정됨',
-                    style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: pillColor),
+    final busy = _pinning.contains(c.candidateClipId);
+    return AnimatedContainer(
+      duration: const Duration(milliseconds: 250),
+      decoration: BoxDecoration(
+        borderRadius: BorderRadius.circular(22),
+        boxShadow: pinned ? [BoxShadow(color: pillColor.withValues(alpha: 0.35), blurRadius: 24)] : null,
+      ),
+      child: DarkGlass(
+        radius: 22,
+        padding: const EdgeInsets.all(16),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Row(
+              children: [
+                // 순위 대신 점수만 (D-190). 점수 미산출 탭은 "-"
+                _ScoreRing(score: score),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    spacing: 2,
+                    children: [
+                      WordText('점수: ${score == null ? '-' : score.round()}', style: kickerStyle),
+                      Row(
+                        spacing: 5,
+                        children: [
+                          const Icon(Icons.schedule_rounded, size: 15, color: subColor),
+                          Flexible(
+                            child: Text(
+                              '${formatElapsed(c.startSec)} ~ ${formatElapsed(c.endSec)}',
+                              style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w600),
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ],
                   ),
                 ),
-            ],
-          ),
-          const SizedBox(height: 12),
-          ClipRRect(
-            borderRadius: BorderRadius.circular(16),
-            child: ClipPlayer(url: c.clipUrl, onUrlExpired: _onUrlExpired),
-          ),
-          const SizedBox(height: 12),
-          Row(
-            children: [
-              Expanded(child: SmallText('${formatElapsed(c.startSec)} ~ ${formatElapsed(c.endSec)}')),
-              if (pinned)
-                OutlinedButton(
-                  onPressed: _pinning.contains(c.candidateClipId) ? null : () => _unpin(c),
-                  child: const Text('고정 해제'),
-                )
-              else
-                FilledButton(
-                  onPressed: _pinning.contains(c.candidateClipId) ? null : () => _pin(c),
-                  child: const Text('찾음'),
-                ),
-            ],
-          ),
-        ],
+                if (pinned)
+                  Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 5),
+                    decoration: BoxDecoration(color: pillColor, borderRadius: BorderRadius.circular(pillRadius)),
+                    child: const Row(
+                      mainAxisSize: MainAxisSize.min,
+                      spacing: 4,
+                      children: [
+                        Icon(Icons.push_pin_rounded, size: 13, color: whiteColor),
+                        WordText(
+                          '확정됨',
+                          style: TextStyle(fontSize: 12, fontWeight: FontWeight.w800, color: whiteColor),
+                        ),
+                      ],
+                    ),
+                  ),
+              ],
+            ),
+            const SizedBox(height: 14),
+            ClipRRect(
+              borderRadius: BorderRadius.circular(14),
+              child: ClipPlayer(url: c.clipUrl, onUrlExpired: _onUrlExpired),
+            ),
+            const SizedBox(height: 14),
+            Align(
+              alignment: Alignment.centerRight,
+              child: pinned
+                  ? OutlinedButton.icon(
+                      onPressed: busy ? null : () => _unpin(c),
+                      icon: const Icon(Icons.close_rounded, size: 17),
+                      label: const WordText('고정 해제'),
+                    )
+                  : FilledButton.icon(
+                      onPressed: busy ? null : () => _pin(c),
+                      icon: const Icon(Icons.push_pin_rounded, size: 17),
+                      label: const WordText('찾음'),
+                    ),
+            ),
+          ],
+        ),
       ),
     );
   }
@@ -535,7 +593,10 @@ class _CandidatesPageState extends ConsumerState<CandidatesPage> {
           onPressed: _busy || batch.batchNo <= 1 ? null : () => _run(() => _loadBatch(batchNo: batch.batchNo - 1)),
           child: const _ArrowLabel('이전', next: false),
         ),
-        Text('묶음 ${batch.batchNo} / ${totalBatches(tab, batch.batchNo)}', style: const TextStyle(fontWeight: FontWeight.w600)),
+        WordText(
+          '묶음 ${batch.batchNo} / ${totalBatches(tab, batch.batchNo)}',
+          style: const TextStyle(fontWeight: FontWeight.w600),
+        ),
         if (showFetch)
           // 이름은 [다음 ▶]과 같다. 받은 묶음이 끝이면 13번으로 새 묶음을 받는다 (D-190)
           OutlinedButton(
@@ -561,7 +622,7 @@ class _CandidatesPageState extends ConsumerState<CandidatesPage> {
                 : _pinned.isNotEmpty
                 ? _finish
                 : null,
-            child: const Text('확인 끝내기'),
+            child: const WordText('확인 끝내기'),
           ),
         ),
       ],
@@ -582,7 +643,68 @@ class _ArrowLabel extends StatelessWidget {
     return Row(
       mainAxisSize: MainAxisSize.min,
       spacing: 4,
-      children: next ? [Text(label), arrow] : [arrow, Text(label)],
+      children: next ? [WordText(label), arrow] : [arrow, WordText(label)],
     );
   }
+}
+
+/// 점수 고리: 둘레가 점수(0~100)만큼 분홍으로 차고 가운데에 숫자. 점수가 없으면 "-"와 빈 고리.
+class _ScoreRing extends StatelessWidget {
+  const _ScoreRing({required this.score});
+
+  final double? score;
+
+  @override
+  Widget build(BuildContext context) {
+    final v = ((score ?? 0) / 100).clamp(0.0, 1.0);
+    return ExcludeSemantics(
+      child: SizedBox(
+        width: 52,
+        height: 52,
+        child: TweenAnimationBuilder<double>(
+          tween: Tween(begin: 0, end: v),
+          duration: const Duration(milliseconds: 900),
+          curve: Curves.easeOutCubic,
+          builder: (context, t, _) => CustomPaint(
+            painter: _RingPainter(t),
+            child: Center(
+              child: Text(
+                score == null ? '-' : '${score!.round()}',
+                style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w800),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _RingPainter extends CustomPainter {
+  _RingPainter(this.value);
+
+  final double value;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final rect = (Offset.zero & size).deflate(3);
+    final track = Paint()
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 4
+      ..color = lineColor;
+    canvas.drawArc(rect, 0, 6.283185307179586, false, track);
+    if (value <= 0) return;
+    final arc = Paint()
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 4
+      ..strokeCap = StrokeCap.round
+      ..shader = const SweepGradient(
+        colors: [pillColor, focusLineColor, pillColor],
+        transform: GradientRotation(-1.5707963267948966),
+      ).createShader(rect);
+    canvas.drawArc(rect, -1.5707963267948966, 6.283185307179586 * value, false, arc);
+  }
+
+  @override
+  bool shouldRepaint(_RingPainter old) => old.value != value;
 }

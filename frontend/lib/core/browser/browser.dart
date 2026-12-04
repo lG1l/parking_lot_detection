@@ -59,9 +59,7 @@ abstract class Browser {
 }
 
 // 백엔드 연결 필요: 데모에서는 S3에 올리지 않고 진행률만 흉내 낸다
-final browserProvider = Provider<Browser>(
-  (ref) => useBackend ? createBrowser() : DemoBrowser(createBrowser()),
-);
+final browserProvider = Provider<Browser>((ref) => useBackend ? createBrowser() : DemoBrowser(createBrowser()));
 
 /// 파일 고르기·이미지 크기는 진짜 브라우저로 하고, 업로드(PUT)만 흉내 낸다.
 class DemoBrowser implements Browser {

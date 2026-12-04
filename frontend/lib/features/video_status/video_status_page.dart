@@ -46,6 +46,14 @@ List<String> counterpartNote(WidgetRef ref, int videoId) {
   return [c.counterpart(admin: me.isAdmin)];
 }
 
+/// design_car: 사건 안 화면의 큰 제목은 사건 이름이다. 이름이 없는 옛 사건(D-240)만 영상 파일 이름을 쓴다.
+/// 반환은 (제목, 굵게 보일 부분)이다.
+(String?, String?) caseHeading(WidgetRef ref, int videoId, String? filename) {
+  final name = ref.watch(caseOfVideoProvider).value?[videoId]?.name;
+  if (name != null) return (name, name);
+  return (filename, withoutExtension(filename));
+}
+
 /// 2.5 영상 상태. 목록에서 영상을 누르면 늘 여기부터 온다 (07장 3.7).
 /// 9번을 5초마다 불러 화면을 고른다 (D-138). 갈 화면은 계정 역할에 따라 다르다 (D-204).
 class VideoStatusPage extends ConsumerStatefulWidget {
@@ -193,8 +201,8 @@ class _VideoStatusPageState extends ConsumerState<VideoStatusPage> {
         _ => [...counterpartNote(ref, _id), if (d.viewExpiresAt != null) viewExpiresText(d.viewExpiresAt)],
       },
       // 불러오는 동안은 제목을 비워 둔다. 임시 제목이 보였다가 바뀌지 않게 한다
-      title: d?.originalFilename,
-      titleStrong: d == null ? null : withoutExtension(d.originalFilename),
+      title: d == null ? null : caseHeading(ref, _id, d.originalFilename).$1,
+      titleStrong: d == null ? null : caseHeading(ref, _id, d.originalFilename).$2,
       child: d == null || screen == null ? const Center(child: CircularProgressIndicator()) : _body(context, d, screen),
     );
   }
@@ -249,7 +257,7 @@ class _VideoStatusPageState extends ConsumerState<VideoStatusPage> {
     return FilledButton(
       style: largeButtonStyle,
       onPressed: () => context.go('/cases/${c.id}/upload'),
-      child: const Text('영상 올리기'),
+      child: const WordText('영상 올리기'),
     );
   }
 
@@ -265,7 +273,11 @@ class _VideoStatusPageState extends ConsumerState<VideoStatusPage> {
       ],
       actions: [
         if (notice.action == FailureAction.retry)
-          FilledButton(style: largeButtonStyle, onPressed: _retrying ? null : _retry, child: const Text('분석 다시 시도')),
+          FilledButton(
+            style: largeButtonStyle,
+            onPressed: _retrying ? null : _retry,
+            child: const WordText('분석 다시 시도'),
+          ),
         ?upload,
       ],
     );
@@ -291,28 +303,35 @@ class WaitingCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final icon = this.icon;
+    // 끝난 상태(체크)는 분홍으로 꽉 채운 동그라미, 그 밖의 아이콘은 옅은 빛 동그라미
+    final done = icon == Icons.check_circle_outline;
     return PageCard(
-      padding: const EdgeInsets.symmetric(vertical: 48),
+      padding: const EdgeInsets.symmetric(vertical: 52),
       child: ConstrainedBox(
-        constraints: const BoxConstraints(minHeight: 320),
+        constraints: const BoxConstraints(minHeight: 300),
         child: Column(
           mainAxisAlignment: MainAxisAlignment.center,
           children: [
             if (icon != null)
-              Icon(icon, size: 64, color: progressColor)
+              HaloIcon(icon: done ? Icons.check_rounded : icon, filled: done)
             else if (spinner)
               const BigSpinner(),
-            if (icon != null || spinner) const SizedBox(height: 24),
-            Text(
+            if (icon != null || spinner) const SizedBox(height: 26),
+            WordText(
               messages.first,
               textAlign: TextAlign.center,
-              style: const TextStyle(fontSize: 28, fontWeight: FontWeight.w300, height: 1.4),
+              style: const TextStyle(fontSize: 28, fontWeight: FontWeight.w700, height: 1.4),
             ),
             for (final m in messages.skip(1)) ...[
               const SizedBox(height: 12),
-              Text(m, textAlign: TextAlign.center, style: const TextStyle(fontSize: 15, height: 1.6, color: subColor)),
+              WordText(
+                m,
+                textAlign: TextAlign.center,
+                style: const TextStyle(fontSize: 15, height: 1.6, color: subColor),
+              ),
             ],
-            if (action != null) ...[const SizedBox(height: 24), action!],
+            if (action != null) ...[const SizedBox(height: 28), action!],
           ],
         ),
       ),

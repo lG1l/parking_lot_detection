@@ -267,12 +267,7 @@ class _DamageInputPageState extends ConsumerState<DamageInputPage> {
   Future<void> _save() async {
     if (_saving) return;
     // 저장하면 고칠 수 없으므로 한 번 더 묻는다 (D-190)
-    if (!await confirm(
-      context,
-      '저장한 뒤에는 입력을 고칠 수 없고, 바로 영상 분석을 시작합니다.',
-      title: '입력을 저장할까요?',
-      okLabel: '저장',
-    )) {
+    if (!await confirm(context, '저장한 뒤에는 입력을 고칠 수 없고, 바로 영상 분석을 시작합니다.', title: '입력을 저장할까요?', okLabel: '저장')) {
       return;
     }
     if (!mounted || _saving) return;
@@ -325,13 +320,16 @@ class _DamageInputPageState extends ConsumerState<DamageInputPage> {
       final choice = await showDialog<_PhotoFailChoice>(
         context: context,
         builder: (context) => AlertDialog(
-          content: const Text('사진을 올리지 못했습니다.'),
+          content: const WordText('사진을 올리지 못했습니다.'),
           actions: [
             TextButton(
               onPressed: () => Navigator.pop(context, _PhotoFailChoice.withoutPhoto),
-              child: const Text('사진 없이 저장'),
+              child: const WordText('사진 없이 저장'),
             ),
-            FilledButton(onPressed: () => Navigator.pop(context, _PhotoFailChoice.retry), child: const Text('다시 올리기')),
+            FilledButton(
+              onPressed: () => Navigator.pop(context, _PhotoFailChoice.retry),
+              child: const WordText('다시 올리기'),
+            ),
           ],
         ),
       );
@@ -356,7 +354,7 @@ class _DamageInputPageState extends ConsumerState<DamageInputPage> {
                 FilledButton(
                   style: largeButtonStyle,
                   onPressed: () => _loadStill().catchError(_onError),
-                  child: const Text('다시 불러오기'),
+                  child: const WordText('다시 불러오기'),
                 ),
               ],
             )
@@ -381,7 +379,7 @@ class _DamageInputPageState extends ConsumerState<DamageInputPage> {
       ],
       actions: [
         if (_still!.detections.isNotEmpty)
-          OutlinedButton(onPressed: () => setState(() => _reupload = false), child: const Text('차량 고르기로 돌아가기')),
+          OutlinedButton(onPressed: () => setState(() => _reupload = false), child: const WordText('차량 고르기로 돌아가기')),
       ],
     );
   }
@@ -397,7 +395,7 @@ class _DamageInputPageState extends ConsumerState<DamageInputPage> {
     InputStep.corners => ('차가 바닥에 닿는 네 모서리를 차례로 눌러주세요', '가려진 모서리는 짐작해서 찍어도 됩니다. 점을 드래그하면 이동시킬 수 있습니다.'),
     InputStep.front => ('차의 앞쪽 변을 눌러주세요', '차량 앞쪽이 보이지 않는다면 뒤쪽 변을 눌러주세요.'),
     InputStep.edges => ('파손이 있는 쪽 변을 눌러주세요', '모서리 파손이라면 이웃한 두 변을 눌러주세요.'),
-    InputStep.extras => ('파손 사진과 설명을 남겨주세요', '선택 사항입니다. 비워 두고 다음으로 넘어가도 됩니다.'),
+    InputStep.extras => ('파손 사진과 설명을 남겨주세요', '비워 두고 다음으로 넘어가도 됩니다.'),
     InputStep.confirm => ('입력한 내용을 확인해주세요', '저장한 뒤에는 고칠 수 없습니다.'),
   };
 
@@ -453,23 +451,19 @@ class _DamageInputPageState extends ConsumerState<DamageInputPage> {
     );
   }
 
-  /// 단계 표시줄 · 파일 이름 · 단계 제목, 그 아래 왼쪽 정지 장면과 오른쪽 단계 패널 (캔버스 2.6).
+  /// 파일 이름 · 단계 제목, 그 아래 왼쪽 정지 장면과 오른쪽 입력 패널 (캔버스 2.6).
+  /// design_car: 위쪽 8칸 막대 대신 오른쪽 패널 안에 세로 단계 목록을 두고, 지금 단계만 펼쳐 안내·선택·버튼을 담는다.
   Widget _stepView(BuildContext context) {
-    final (title, hint) = _instruction;
+    final (title, _) = _instruction;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        // 소제목 "입력 N / 8 · 단계 이름" + 파일 이름 | 상대 계정 | 열람기한, 8칸 막대, 큰 제목 (D-305)
+        // 소제목 "입력 N / 8 · 단계 이름" + 파일 이름 | 상대 계정 | 열람기한, 큰 제목 (D-305)
         PageHeading(
           kicker: '입력 ${_step.index + 1} / ${_stepLabels.length} · ${_stepLabels[_step.index]}',
           notes: [?_filename, ...counterpartNote(ref, _id), viewExpiresText(_viewExpiresAt)],
         ),
-        const SizedBox(height: 16),
-        Semantics(
-          label: '입력 단계 ${_step.index + 1} / ${_stepLabels.length}',
-          child: StepBar(steps: _stepLabels, current: _step.index),
-        ),
-        const SizedBox(height: 28),
+        const SizedBox(height: 14),
         PageHeading(title: title, titleSize: 36),
         const SizedBox(height: 28),
         LayoutBuilder(
@@ -477,145 +471,286 @@ class _DamageInputPageState extends ConsumerState<DamageInputPage> {
               ? Row(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Expanded(flex: 760, child: _canvas()),
+                    Expanded(flex: 740, child: _canvas()),
                     const SizedBox(width: 28),
-                    Expanded(
-                      flex: 412,
-                      // 단계 보조 안내는 오른쪽 칸 맨 위(카드 바로 위) 빈 자리에 띄운다. 정지 장면과 카드 윗선이 맞는다 (D-190)
-                      child: Stack(
-                        clipBehavior: Clip.none,
-                        children: [
-                          _panel(context, hintInside: false),
-                          if (hint != null)
-                            Positioned(
-                              left: 0,
-                              right: 0,
-                              top: 0,
-                              // 자기 높이만큼 위로 올려 카드 바로 위에 붙인다
-                              child: FractionalTranslation(
-                                translation: const Offset(0, -1),
-                                child: Padding(padding: const EdgeInsets.only(bottom: 4), child: _hintText(hint)),
-                              ),
-                            ),
-                        ],
-                      ),
-                    ),
+                    Expanded(flex: 432, child: _panel(context)),
                   ],
                 )
               : Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    _canvas(),
-                    const SizedBox(height: 20),
-                    _panel(context, hintInside: true),
-                  ],
+                  children: [_canvas(), const SizedBox(height: 20), _panel(context)],
                 ),
         ),
       ],
     );
   }
 
-  /// 오른쪽 패널: 오류 · 단계별 카드 · 이전/다음 버튼.
   /// 단계 보조 안내 글자. 확인 단계("저장한 뒤에는 고칠 수 없습니다.")만 빨갛고 굵게.
   Widget _hintText(String hint) => _step == InputStep.confirm
-      ? Text(
+      ? WordText(
           hint,
           style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w600, color: failColor),
         )
-      : Text(hint, style: const TextStyle(fontSize: 14, color: noteColor));
+      : WordText(hint, style: const TextStyle(fontSize: 14, height: 1.55, color: noteColor));
 
-  /// [hintInside]: 좁은 화면이라 보조 안내를 패널 안 카드 위에 둔다.
-  Widget _panel(BuildContext context, {required bool hintInside}) {
-    final section = _section(context);
-    final (_, hint) = _instruction;
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
+  /// 오른쪽 입력 패널: 머리(입력 단계 N / 8 + 가는 진행 막대) 아래 8단계 세로 목록.
+  /// 끝난 단계는 분홍 체크, 지금 단계는 분홍 고리로 켜지고 그 아래에 안내 · 오류 · 단계별 칸 · 이전/다음 버튼이 펼쳐진다.
+  Widget _panel(BuildContext context) {
+    final current = _step.index;
+    final total = _stepLabels.length;
+    return Semantics(
+      label: '입력 단계 ${current + 1} / $total',
+      child: DarkGlass(
+        radius: 24,
+        padding: const EdgeInsets.fromLTRB(22, 22, 22, 4),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            // 마지막 확인 단계는 단계 목록·진행 막대 없이 확인 내용만 바로 보인다
+            if (_step == InputStep.confirm) ...[
+              WordText(
+                _stepLabels[current],
+                style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w700, color: inkColor),
+              ),
+              const SizedBox(height: 12),
+              _stepContent(context),
+            ] else ...[
+              Row(
+                children: [
+                  const WordText('입력 단계', style: kickerStyle),
+                  const Spacer(),
+                  Text.rich(
+                    TextSpan(
+                      children: [
+                        TextSpan(
+                          text: '${current + 1}',
+                          style: const TextStyle(color: pointColor, fontWeight: FontWeight.w800),
+                        ),
+                        TextSpan(
+                          text: ' / $total',
+                          style: const TextStyle(color: subColor),
+                        ),
+                      ],
+                    ),
+                    style: const TextStyle(fontSize: 14),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 10),
+              ClipRRect(
+                borderRadius: BorderRadius.circular(2),
+                child: TweenAnimationBuilder<double>(
+                  tween: Tween(end: (current + 1) / total),
+                  duration: const Duration(milliseconds: 400),
+                  curve: Curves.easeOutCubic,
+                  builder: (context, v, _) => LinearProgressIndicator(
+                    value: v,
+                    minHeight: 4,
+                    color: focusLineColor,
+                    backgroundColor: lineColor,
+                  ),
+                ),
+              ),
+              const SizedBox(height: 20),
+              // 끝난 단계는 한 줄로 접어 한 화면에 들어오게 한다 (펼치지 않는다)
+              if (current > 0) _doneSummaryRow(current),
+              for (var i = current; i < total; i++) _stepRow(i, last: i == total - 1),
+            ],
+            // 이전/다음은 단계 목록 밖 맨 아래에 따로 둔다 (단계 안 선택지와 헷갈리지 않게)
+            const Divider(height: 1),
+            Padding(padding: const EdgeInsets.symmetric(vertical: 14), child: _buttons()),
+          ],
+        ),
+      ),
+    );
+  }
+
+  /// 세로 목록 한 줄: 왼쪽 동그라미 + 다음 단계로 이어지는 세로선, 오른쪽 단계 이름 (지금 단계면 펼친 내용).
+  Widget _stepRow(int i, {required bool last}) {
+    final current = _step.index;
+    final done = i < current;
+    final now = i == current;
+    final circle = AnimatedContainer(
+      duration: const Duration(milliseconds: 250),
+      width: 26,
+      height: 26,
+      alignment: Alignment.center,
+      decoration: BoxDecoration(
+        shape: BoxShape.circle,
+        color: done ? pillColor : (now ? pillColor.withValues(alpha: 0.18) : Colors.transparent),
+        border: Border.all(color: done || now ? pillColor : hairColor, width: now ? 2 : 1.5),
+        boxShadow: now ? [BoxShadow(color: pillColor.withValues(alpha: 0.45), blurRadius: 14)] : null,
+      ),
+      child: done
+          ? const Icon(Icons.check_rounded, size: 16, color: whiteColor)
+          : WordText(
+              '${i + 1}',
+              style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: now ? inkColor : noteColor),
+            ),
+    );
+    final label = WordText(
+      _stepLabels[i],
+      style: TextStyle(
+        fontSize: now ? 16 : 14,
+        fontWeight: now ? FontWeight.w700 : FontWeight.w500,
+        color: now ? inkColor : (done ? subColor : noteColor),
+      ),
+    );
+    return Stack(
       children: [
-        if (hintInside && hint != null) ...[_hintText(hint), const SizedBox(height: 8)],
-        if (_stepError != null) ...[
-          Text(_stepError!, style: const TextStyle(fontSize: 14, color: failColor)),
-          const SizedBox(height: 18),
-        ],
-        for (final card in section) ...[card, const SizedBox(height: 18)],
-        _buttons(),
+        // 다음 단계로 이어지는 세로선. 끝난 구간은 분홍
+        if (!last)
+          Positioned(
+            left: 12,
+            top: 29,
+            bottom: 4,
+            child: Container(width: 2, color: done ? focusLineColor.withValues(alpha: 0.7) : lineColor),
+          ),
+        Padding(
+          padding: EdgeInsets.only(bottom: last ? 10 : (now ? 18 : 11)),
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              circle,
+              const SizedBox(width: 14),
+              Expanded(
+                child: AnimatedSize(
+                  duration: const Duration(milliseconds: 300),
+                  curve: Curves.easeOutCubic,
+                  alignment: Alignment.topCenter,
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      Padding(padding: const EdgeInsets.only(top: 4), child: label),
+                      if (now) ...[const SizedBox(height: 12), _stepContent(context)],
+                    ],
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
       ],
     );
   }
 
+  /// 끝난 [count]개 단계를 접은 한 줄: 체크 동그라미 · "1–N단계 완료".
+  Widget _doneSummaryRow(int count) => Stack(
+    children: [
+      Positioned(
+        left: 12,
+        top: 29,
+        bottom: 4,
+        child: Container(width: 2, color: focusLineColor.withValues(alpha: 0.7)),
+      ),
+      Padding(
+        padding: const EdgeInsets.only(bottom: 11),
+        child: Row(
+          children: [
+            Container(
+              width: 26,
+              height: 26,
+              decoration: const BoxDecoration(shape: BoxShape.circle, color: pillColor),
+              child: const Icon(Icons.done_all_rounded, size: 15, color: whiteColor),
+            ),
+            const SizedBox(width: 14),
+            WordText(count == 1 ? '1단계 완료' : '1–$count단계 완료', style: const TextStyle(fontSize: 14, color: subColor)),
+          ],
+        ),
+      ),
+    ],
+  );
+
+  /// 지금 단계에 펼치는 내용: 안내 · 오류 · 단계별 칸 · 이전/다음 버튼.
+  Widget _stepContent(BuildContext context) {
+    final (_, hint) = _instruction;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        if (hint != null) ...[_hintText(hint), const SizedBox(height: 14)],
+        if (_stepError != null) ...[
+          WordText(_stepError!, style: const TextStyle(fontSize: 14, color: failColor)),
+          const SizedBox(height: 14),
+        ],
+        for (final card in _section(context)) ...[card, const SizedBox(height: 14)],
+      ],
+    );
+  }
+
+  /// 단계 안 "다시 고르기" 버튼: 왼쪽 정렬, 되돌림 아이콘 + 글자. 고른 것이 없으면 막힌다.
+  Widget _redoButton(String label, VoidCallback? onPressed) => Align(
+    alignment: Alignment.centerLeft,
+    child: TextButton.icon(
+      onPressed: onPressed,
+      style: TextButton.styleFrom(
+        foregroundColor: pointColor,
+        padding: const EdgeInsets.symmetric(horizontal: 12),
+        minimumSize: const Size(0, 36),
+      ),
+      icon: const Icon(Icons.refresh_rounded, size: 18),
+      label: WordText(label),
+    ),
+  );
+
+  /// 패널 안 작은 칸 (유리 판 안에 다시 유리를 겹치지 않게 옅은 상자로).
+  static Widget _innerBox(Widget child) => Container(
+    padding: const EdgeInsets.all(12),
+    decoration: BoxDecoration(
+      color: Colors.white.withValues(alpha: 0.04),
+      borderRadius: BorderRadius.circular(14),
+      border: Border.all(color: lineColor),
+    ),
+    child: child,
+  );
+
   /// 단계별 카드. 없으면 빈 목록.
   List<Widget> _section(BuildContext context) {
-    Widget card(List<Widget> children) => PageCard(
-      padding: const EdgeInsets.all(20),
-      child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, spacing: 14, children: children),
-    );
-    Text status(String text) => Text(text, style: const TextStyle(fontSize: 15, color: subColor));
+    Widget card(List<Widget> children) =>
+        _innerBox(Column(crossAxisAlignment: CrossAxisAlignment.stretch, spacing: 14, children: children));
     return switch (_step) {
       InputStep.vehicle => const [],
       InputStep.visibility => [
-        card([
-          const SectionTitle('파손 부위는 차의 어느 쪽인가요?'),
-          Row(
-            spacing: 10,
-            children: [
-              // 고르기만 하고 [다음]으로 넘어간다. 고른 쪽은 진한 버튼 (D-190)
-              for (final (value, label) in const [(true, 'CCTV 쪽'), (false, '건너편')])
-                Expanded(
-                  child: Semantics(
-                    selected: _visible == value,
-                    child: _visible == value
-                        ? FilledButton(onPressed: () {}, child: Text(label))
-                        : OutlinedButton(onPressed: () => setState(() => _visible = value), child: Text(label)),
-                  ),
+        // 위 큰 제목은 "파손 상황 입력하기"라 질문을 한 줄 두고 고르는 칸을 둔다 (b77a783 문구)
+        WordText('파손 부위는 차의 어느 쪽인가요?', style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w600)),
+        Row(
+          spacing: 10,
+          children: [
+            // 고르기만 하고 [다음]으로 넘어간다 (D-190). 이동 버튼(알약)과 헷갈리지 않게 라디오가 달린 네모 선택 칸으로 보인다
+            // 저장 값은 그대로 visible이다 (CCTV 쪽 = true, 건너편 = false)
+            for (final (value, label, icon) in const [
+              (true, 'CCTV 쪽', Icons.videocam_outlined),
+              (false, '건너편', Icons.swap_horiz_rounded),
+            ])
+              Expanded(
+                child: _ChoiceTile(
+                  label: label,
+                  icon: icon,
+                  selected: _visible == value,
+                  onTap: () => setState(() => _visible = value),
                 ),
-            ],
-          ),
-        ]),
+              ),
+          ],
+        ),
       ],
-      InputStep.damage => [
-        card([
-          const SectionTitle('파손 부위'),
-          status(_damage == null ? '파손 부위를 드래그해 사각형을 그려 주세요.' : '빨간 사각형 1개를 그렸습니다.'),
-          OutlinedButton(
-            onPressed: _damage == null ? null : () => setState(() => _damage = null),
-            child: const Text('다시 그리기'),
-          ),
-        ]),
-      ],
+      InputStep.damage => [_redoButton('파손 부위 다시 그리기', _damage == null ? null : () => setState(() => _damage = null))],
       InputStep.corners => [
-        card([
-          const SectionTitle('바닥 모서리'),
-          status('4개 중 ${_corners.length}개를 찍었습니다.'),
-          OutlinedButton(
-            onPressed: () => setState(() {
-              _corners = [];
-              _frontEdge = null;
-              _edges = [];
-              _stepError = null;
-            }),
-            child: const Text('다시 찍기'),
-          ),
-        ]),
+        _redoButton(
+          '바닥 모서리 다시 찍기',
+          _corners.isEmpty
+              ? null
+              : () => setState(() {
+                  _corners = [];
+                  _frontEdge = null;
+                  _edges = [];
+                  _stepError = null;
+                }),
+        ),
       ],
+      // 칸 없이 다시 고르는 버튼만 (이동 버튼과 헷갈리지 않게 아이콘 달린 작은 글자 버튼)
       InputStep.front => [
-        card([
-          const SectionTitle('앞쪽 변'),
-          status(_frontEdge == null ? '네 변 중 하나를 눌러 주세요.' : '앞쪽 변을 골랐습니다.'),
-          OutlinedButton(
-            onPressed: _frontEdge == null ? null : () => setState(() => _frontEdge = null),
-            child: const Text('다시 고르기'),
-          ),
-        ]),
+        _redoButton('앞쪽 변 다시 고르기', _frontEdge == null ? null : () => setState(() => _frontEdge = null)),
       ],
-      InputStep.edges => [
-        card([
-          const SectionTitle('고른 파손 변'),
-          status('${_edges.length}개를 골랐습니다.'),
-          OutlinedButton(
-            onPressed: _edges.isEmpty ? null : () => setState(() => _edges = []),
-            child: const Text('다시 고르기'),
-          ),
-        ]),
-      ],
+      InputStep.edges => [_redoButton('파손 변 다시 고르기', _edges.isEmpty ? null : () => setState(() => _edges = []))],
       InputStep.extras => _extras(context),
       InputStep.confirm => [
         card([const SectionTitle('입력 내용'), _summary()]),
@@ -626,9 +761,8 @@ class _DamageInputPageState extends ConsumerState<DamageInputPage> {
   List<Widget> _extras(BuildContext context) {
     final photo = _photo;
     return [
-      PageCard(
-        padding: const EdgeInsets.all(20),
-        child: Column(
+      _innerBox(
+        Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           spacing: 10,
           children: [
@@ -640,7 +774,7 @@ class _DamageInputPageState extends ConsumerState<DamageInputPage> {
                 const SectionTitle('파손 사진'),
                 if (photo != null)
                   Expanded(
-                    child: Text(
+                    child: WordText(
                       photo.name,
                       style: const TextStyle(fontSize: 14, color: subColor),
                       overflow: TextOverflow.ellipsis,
@@ -652,19 +786,17 @@ class _DamageInputPageState extends ConsumerState<DamageInputPage> {
               spacing: 10,
               runSpacing: 8,
               children: [
-                OutlinedButton(onPressed: _pickPhoto, child: Text(photo == null ? '사진 선택' : '사진 바꾸기')),
+                OutlinedButton(onPressed: _pickPhoto, child: WordText(photo == null ? '사진 선택' : '사진 바꾸기')),
                 if (photo != null)
-                  OutlinedButton(onPressed: () => setState(() => _photo = null), child: const Text('사진 빼기')),
+                  OutlinedButton(onPressed: () => setState(() => _photo = null), child: const WordText('사진 빼기')),
               ],
             ),
-            const SmallText('jpg·png·heic · 최대 20MB'),
-            if (_photoError != null) Text(_photoError!, style: const TextStyle(fontSize: 14, color: failColor)),
+            if (_photoError != null) WordText(_photoError!, style: const TextStyle(fontSize: 14, color: failColor)),
           ],
         ),
       ),
-      PageCard(
-        padding: const EdgeInsets.all(20),
-        child: Column(
+      _innerBox(
+        Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           spacing: 10,
           children: [
@@ -672,7 +804,7 @@ class _DamageInputPageState extends ConsumerState<DamageInputPage> {
             TextField(
               controller: _description,
               maxLength: maxDescriptionLength,
-              maxLines: 3,
+              maxLines: 2,
               decoration: const InputDecoration(hintText: '예: 조수석 뒷문 아래가 긁혔어요'),
             ),
           ],
@@ -707,8 +839,8 @@ class _DamageInputPageState extends ConsumerState<DamageInputPage> {
           ),
           child: const Row(
             children: [
-              SizedBox(width: 96, child: Text('항목', style: headStyle)),
-              Expanded(child: Text('입력 내용', style: headStyle)),
+              SizedBox(width: 96, child: WordText('항목', style: headStyle)),
+              Expanded(child: WordText('입력 내용', style: headStyle)),
             ],
           ),
         ),
@@ -723,9 +855,9 @@ class _DamageInputPageState extends ConsumerState<DamageInputPage> {
               children: [
                 SizedBox(
                   width: 96,
-                  child: Text(name, style: const TextStyle(fontSize: 14, color: subColor)),
+                  child: WordText(name, style: const TextStyle(fontSize: 14, color: subColor)),
                 ),
-                Expanded(child: Text(value, style: const TextStyle(fontSize: 14))),
+                Expanded(child: WordText(value, style: const TextStyle(fontSize: 14))),
               ],
             ),
           ),
@@ -733,46 +865,98 @@ class _DamageInputPageState extends ConsumerState<DamageInputPage> {
     );
   }
 
+  /// 패널 맨 아래 이동 버튼: 왼쪽 [← 이전 단계](글자 버튼), 오른쪽 [다음 →](분홍 알약).
   Widget _buttons() {
-    Widget prev(InputStep to) => Expanded(
-      child: OutlinedButton(onPressed: () => _go(to), child: const Text('이전 단계')),
+    Widget prev(InputStep? to) => TextButton.icon(
+      onPressed: to == null || _saving ? null : () => _go(to),
+      style: TextButton.styleFrom(foregroundColor: subColor, padding: const EdgeInsets.symmetric(horizontal: 12)),
+      icon: const Icon(Icons.arrow_back_rounded, size: 18),
+      label: const WordText('이전 단계'),
     );
-    Widget next(InputStep to, {bool enabled = true}) => Expanded(
-      child: FilledButton(onPressed: enabled ? () => _go(to) : null, child: const Text('다음')),
+    Widget next(String label, VoidCallback? onPressed) => FilledButton.icon(
+      onPressed: onPressed,
+      style: FilledButton.styleFrom(minimumSize: const Size(132, 44)),
+      iconAlignment: IconAlignment.end,
+      icon: Icon(label == '저장' ? Icons.check_rounded : Icons.arrow_forward_rounded, size: 18),
+      label: WordText(label),
     );
-    return switch (_step) {
-      InputStep.vehicle => Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        spacing: 18,
-        children: [
-          Row(children: [next(InputStep.visibility, enabled: _detId != null)]),
-          OutlinedButton(onPressed: () => setState(() => _reupload = true), child: const Text('내 차가 목록에 없습니다')),
-        ],
+    VoidCallback? go(InputStep to, bool enabled) => enabled ? () => _go(to) : null;
+    final (Widget left, Widget right) = switch (_step) {
+      InputStep.vehicle => (
+        TextButton(
+          onPressed: () => setState(() => _reupload = true),
+          style: TextButton.styleFrom(foregroundColor: subColor, padding: const EdgeInsets.symmetric(horizontal: 12)),
+          child: const WordText('내 차가 목록에 없습니다'),
+        ),
+        next('다음', go(InputStep.visibility, _detId != null)),
       ),
-      InputStep.confirm => Row(
-        spacing: 12,
-        children: [
-          Expanded(
-            child: OutlinedButton(onPressed: _saving ? null : () => _go(InputStep.extras), child: const Text('이전 단계')),
-          ),
-          Expanded(
-            child: FilledButton(onPressed: _saving ? null : _save, child: const Text('저장')),
-          ),
-        ],
-      ),
-      _ => Row(
-        spacing: 12,
-        children: switch (_step) {
-          InputStep.visibility => [prev(InputStep.vehicle), next(InputStep.damage, enabled: _visible != null)],
-          InputStep.damage => [prev(InputStep.visibility), next(InputStep.corners, enabled: _damage != null)],
-          InputStep.corners => [prev(InputStep.damage), next(InputStep.front, enabled: _corners.length == 4)],
-          InputStep.front => [prev(InputStep.corners), next(InputStep.edges, enabled: _frontEdge != null)],
-          InputStep.edges => [prev(InputStep.front), next(InputStep.extras, enabled: _edges.isNotEmpty)],
-          _ => [prev(InputStep.edges), next(InputStep.confirm)],
-        },
-      ),
+      InputStep.visibility => (prev(InputStep.vehicle), next('다음', go(InputStep.damage, _visible != null))),
+      InputStep.damage => (prev(InputStep.visibility), next('다음', go(InputStep.corners, _damage != null))),
+      InputStep.corners => (prev(InputStep.damage), next('다음', go(InputStep.front, _corners.length == 4))),
+      InputStep.front => (prev(InputStep.corners), next('다음', go(InputStep.edges, _frontEdge != null))),
+      InputStep.edges => (prev(InputStep.front), next('다음', go(InputStep.extras, _edges.isNotEmpty))),
+      InputStep.extras => (prev(InputStep.edges), next('다음', go(InputStep.confirm, true))),
+      InputStep.confirm => (prev(InputStep.extras), next('저장', _saving ? null : _save)),
     };
+    return Row(children: [left, const Spacer(), right]);
   }
+}
+
+/// 단계 안 선택 칸 (예: 보임 / 안 보임). 네모 칸에 아이콘 · 이름 · 오른쪽 라디오 동그라미.
+/// 고른 칸은 분홍 테두리와 옅은 분홍 바탕. 이동 버튼(알약)과 모양을 다르게 해 헷갈리지 않게 한다.
+class _ChoiceTile extends StatelessWidget {
+  const _ChoiceTile({required this.label, required this.icon, required this.selected, required this.onTap});
+
+  final String label;
+  final IconData icon;
+  final bool selected;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) => Semantics(
+    selected: selected,
+    button: true,
+    child: Material(
+      color: selected ? pillColor.withValues(alpha: 0.16) : Colors.white.withValues(alpha: 0.04),
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(12),
+        side: BorderSide(color: selected ? focusLineColor : lineColor, width: selected ? 1.5 : 1),
+      ),
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(12),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 14),
+          child: Row(
+            spacing: 10,
+            children: [
+              Icon(icon, size: 20, color: selected ? pointColor : subColor),
+              Expanded(
+                child: WordText(
+                  label,
+                  style: TextStyle(
+                    fontSize: 15,
+                    fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
+                    color: selected ? inkColor : subColor,
+                  ),
+                ),
+              ),
+              // 라디오 동그라미
+              AnimatedContainer(
+                duration: const Duration(milliseconds: 200),
+                width: 18,
+                height: 18,
+                decoration: BoxDecoration(
+                  shape: BoxShape.circle,
+                  border: Border.all(color: selected ? focusLineColor : hairColor, width: selected ? 5 : 1.5),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    ),
+  );
 }
 
 /// 입력 여덟 단계 이름 (07장 2.6). 소제목과 단계 막대가 같이 쓴다.

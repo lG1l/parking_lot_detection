@@ -25,18 +25,12 @@ class Detection {
 }
 
 class Still {
-  Still({
-    required this.stillFrameId,
-    required this.imageUrl,
-    required this.detections,
-  });
+  Still({required this.stillFrameId, required this.imageUrl, required this.detections});
 
   factory Still.fromJson(Map<String, dynamic> j) => Still(
     stillFrameId: j['still_frame_id'] as int,
     imageUrl: j['image_url'] as String,
-    detections: (j['detections'] as List)
-        .map((e) => Detection.fromJson(e as Map<String, dynamic>))
-        .toList(),
+    detections: (j['detections'] as List).map((e) => Detection.fromJson(e as Map<String, dynamic>)).toList(),
   );
 
   final int stillFrameId;
@@ -79,8 +73,7 @@ class ListSummary {
 }
 
 Map<String, ListSummary> listsFromJson(Map<String, dynamic> j) => {
-  for (final e in j.entries)
-    e.key: ListSummary.fromJson(e.value as Map<String, dynamic>),
+  for (final e in j.entries) e.key: ListSummary.fromJson(e.value as Map<String, dynamic>),
 };
 
 class CandidateClip {
@@ -123,9 +116,7 @@ class Batch {
     list: j['list'] as String,
     batchNo: j['batch_no'] as int,
     unavailable: j['unavailable'] as int? ?? 0,
-    candidates: (j['candidates'] as List)
-        .map((e) => CandidateClip.fromJson(e as Map<String, dynamic>))
-        .toList(),
+    candidates: (j['candidates'] as List).map((e) => CandidateClip.fromJson(e as Map<String, dynamic>)).toList(),
     lists: listsFromJson(j['lists'] as Map<String, dynamic>),
   );
 
@@ -139,10 +130,8 @@ class Batch {
 class NextBatchResult {
   NextBatchResult(this.status, this.lists);
 
-  factory NextBatchResult.fromJson(Map<String, dynamic> j) => NextBatchResult(
-    j['status'] as String,
-    listsFromJson(j['lists'] as Map<String, dynamic>),
-  );
+  factory NextBatchResult.fromJson(Map<String, dynamic> j) =>
+      NextBatchResult(j['status'] as String, listsFromJson(j['lists'] as Map<String, dynamic>));
 
   final String status;
   final Map<String, ListSummary> lists;
@@ -178,6 +167,5 @@ class PinnedIncident {
   final String? clipUrl;
 }
 
-List<PinnedIncident> pinsFromJson(dynamic j) => (j as List)
-    .map((e) => PinnedIncident.fromJson(e as Map<String, dynamic>))
-    .toList();
+List<PinnedIncident> pinsFromJson(dynamic j) =>
+    (j as List).map((e) => PinnedIncident.fromJson(e as Map<String, dynamic>)).toList();

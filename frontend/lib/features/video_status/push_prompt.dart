@@ -43,7 +43,7 @@ class _PushPromptCardState extends ConsumerState<PushPromptCard> {
       child: Container(
         padding: const EdgeInsets.fromLTRB(20, 16, 12, 16),
         decoration: BoxDecoration(
-          color: offWhiteColor,
+          color: glassFillColor,
           borderRadius: BorderRadius.circular(16),
           border: Border.all(color: lineColor),
         ),
@@ -62,15 +62,12 @@ class _PushPromptCardState extends ConsumerState<PushPromptCard> {
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Text(
+                      WordText(
                         '분석이 끝나면 알려 드릴까요?',
                         style: TextStyle(fontSize: 16, fontWeight: FontWeight.w600, color: inkColor),
                       ),
                       SizedBox(height: 2),
-                      Text(
-                        '이 창을 닫아도 크롬 알림으로 알려 드립니다.',
-                        style: TextStyle(fontSize: 13, color: subColor),
-                      ),
+                      WordText('이 창을 닫아도 크롬 알림으로 알려 드립니다.', style: TextStyle(fontSize: 13, color: subColor)),
                     ],
                   ),
                 ),
@@ -79,9 +76,9 @@ class _PushPromptCardState extends ConsumerState<PushPromptCard> {
             Row(
               mainAxisSize: MainAxisSize.min,
               children: [
-                TextButton(onPressed: _busy ? null : _dismiss, child: const Text('닫기')),
+                TextButton(onPressed: _busy ? null : _dismiss, child: const WordText('닫기')),
                 const SizedBox(width: 4),
-                FilledButton(onPressed: _busy ? null : _enable, child: const Text('알림 받기')),
+                FilledButton(onPressed: _busy ? null : _enable, child: const WordText('알림 받기')),
               ],
             ),
           ],

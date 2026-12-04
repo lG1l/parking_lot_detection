@@ -702,12 +702,6 @@ class _InputsScene extends StatelessWidget {
   Widget build(BuildContext context) {
     return StickyScene(
       length: 4.2,
-      // 멈춤: 첫 화면 · 차가 작게 나타남 · 조금 더 커짐 · 가장 커짐(주차 크기보다 큼)
-      //       · 가운데 칸에 주차(차 5대 모두 선명) · 기능 꼬리표 3개가 다 붙음
-      // 멈춤: 첫 화면 · 차 나타남(≈62%) · 조금 더 커짐(≈80%, 약 59°) · 거의 앞모습(≈94%, 약 18°) · 가장 커짐(앞모습)
-      //       · 칸으로 들어가는 중 · 주차(차 5대 선명)
-      //       · 떠오르는 중 · 가운데로 떠오름 · 꼬리표 1 · 꼬리표 2 · 꼬리표 3 · 완전히 오른쪽을 봄 · 오른쪽으로 떠나는 중
-      stops: const [0, 0.17, 0.20, 0.27, 0.34, 0.40, 0.47, 0.54, 0.61, 0.70, 0.77, 0.84, 0.90, 0.96],
       builder: (context, p, view) {
         final w = view.width;
         final h = view.height;
@@ -801,7 +795,7 @@ class _InputsScene extends StatelessWidget {
                           ),
                   ),
                 ),
-              // 살구·라벤더 바탕 (하얗게 뜨지 않게 조금 진하게)
+              // 살구·라벤더 바탕. 흰 물감을 탄 듯 채도를 낮췄다
               if (bgIn > 0)
                 Positioned.fill(
                   child: IgnorePointer(
@@ -814,7 +808,11 @@ class _InputsScene extends StatelessWidget {
                             gradient: RadialGradient(
                               center: Alignment(-0.6 + 0.3 * math.sin(math.pi * 2 * t), -0.8),
                               radius: 1.4,
-                              colors: const [Color(0xFFE6D6EE), Color(0xFFF4ECF4), Color(0xFFF3DDD3)],
+                              colors: const [
+                                Color(0xFFF4ECF5),
+                                Color(0xFFFAF6FA),
+                                Color(0xFFFAF0EA),
+                              ], // 원래 색에 흰색 55%를 섞었다
                               stops: const [0, 0.5, 1],
                             ),
                           ),
@@ -1042,9 +1040,6 @@ class _StillScene extends StatelessWidget {
   @override
   Widget build(BuildContext context) => StickyScene(
     length: 3.0,
-    // 멈춤: 장면·제목이 나타남 · 장면이 가운데로 커지는 중(차가 들어옴) · 가운데로 커짐 · 차가 자리에 섬
-    //       · 표시 1 · 표시 2 · 표시 3 · 표시 4
-    stops: const [0.12, 0.28, 0.40, 0.52, 0.62, 0.72, 0.82, 0.92],
     builder: (context, p, view) {
       final w = view.width;
       final h = view.height;

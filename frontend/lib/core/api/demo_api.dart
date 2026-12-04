@@ -83,21 +83,10 @@ class DemoApi extends Api {
     add(4, 1, '04_대기중.mp4', VideoStatus.queued, {'queue_ahead': 2});
     add(5, 1, '05_분석중.mp4', VideoStatus.stage2Running);
     add(6, 1, '06_업로드중.mp4', VideoStatus.uploading, {'view_expires_at': null, 'duration_sec': null});
-    add(7, 2, '07_분석실패_재시도.mp4', VideoStatus.failed, {
-      'error_kind': 'temporary',
-      'can_retry': true,
-      'retry_left': 2,
-    });
-    add(8, 2, '08_분석실패_파일문제.mp4', VideoStatus.failed, {
-      'error_kind': 'file',
-      'can_retry': false,
-      'retry_left': 3,
-    });
+    add(7, 2, '07_분석실패_재시도.mp4', VideoStatus.failed, {'error_kind': 'temporary', 'can_retry': true, 'retry_left': 2});
+    add(8, 2, '08_분석실패_파일문제.mp4', VideoStatus.failed, {'error_kind': 'file', 'can_retry': false, 'retry_left': 3});
     add(9, 2, '09_후보없음.mp4', VideoStatus.exhausted, {'candidate_total': 0, 'candidate_unavailable': 0});
-    add(10, 2, '10_후보확인완료.mp4', VideoStatus.exhausted, {
-      'candidate_total': 12,
-      'candidate_unavailable': 2,
-    });
+    add(10, 2, '10_후보확인완료.mp4', VideoStatus.exhausted, {'candidate_total': 12, 'candidate_unavailable': 2});
     add(11, 2, '11_보관기간종료.mp4', VideoStatus.finished, {
       'masked_deleted': true,
       'raw_deleted': true,
@@ -205,12 +194,7 @@ class DemoApi extends Api {
         'done': mainDone,
         'unavailable': 1,
       },
-      'parse_failed': {
-        'latest_batch_no': 1,
-        'remaining': 0,
-        'done': _failedSeen.contains(id),
-        'unavailable': 0,
-      },
+      'parse_failed': {'latest_batch_no': 1, 'remaining': 0, 'done': _failedSeen.contains(id), 'unavailable': 0},
     };
   }
 
@@ -326,8 +310,7 @@ class DemoApi extends Api {
 
   static int _victimUserId(String name) => 100 + (int.tryParse(name.replaceAll(RegExp(r'\D'), '')) ?? 0);
 
-  bool _hasAccepted(String victim) =>
-      _cases.values.any((c) => c['victim_name'] == victim && c['accepted_at'] != null);
+  bool _hasAccepted(String victim) => _cases.values.any((c) => c['victim_name'] == victim && c['accepted_at'] != null);
 
   /// 상대 계정 번호로 대화의 피해자 이름을 찾는다. 수락한 사건이 없으면 404 (D-287)
   String _chatVictim(int peerUserId) {
@@ -376,7 +359,8 @@ class DemoApi extends Api {
       if (_admin) {
         name = v;
       } else {
-        name = _cases.values.firstWhere((c) => c['victim_name'] == v && c['accepted_at'] != null)['admin_name'] as String;
+        name =
+            _cases.values.firstWhere((c) => c['victim_name'] == v && c['accepted_at'] != null)['admin_name'] as String;
       }
       peers.add((
         peer: ChatPeer(
@@ -527,15 +511,103 @@ class DemoApi extends Api {
       // 검은 세단(det 5)은 일부러 서로 겹치게 두어 "넓이가 작은 것, 다시 누르면 다음 것"을 볼 수 있다 (D-221).
       'image_url': 'demo/still.jpg',
       'detections': [
-        _demoCar(1, [[0, 1145], [70, 1140], [150, 1160], [178, 1200], [178, 1260], [150, 1310], [70, 1335], [0, 1340]]),
-        _demoCar(2, [[770, 1000], [800, 975], [880, 945], [960, 928], [1010, 928], [1010, 1030], [960, 1050], [880, 1058], [830, 1055], [790, 1040]]),
-        _demoCar(3, [[915, 1000], [940, 960], [1000, 925], [1100, 895], [1310, 893], [1310, 960], [1100, 1000], [1040, 1030], [1010, 1050], [960, 1065], [920, 1050]]),
-        _demoCar(4, [[1045, 1040], [1075, 1005], [1200, 940], [1290, 910], [1400, 900], [1490, 905], [1490, 960], [1400, 990], [1300, 1030], [1220, 1075], [1150, 1105], [1070, 1105], [1045, 1090]]),
-        _demoCar(5, [[1152, 1085], [1175, 1060], [1300, 1000], [1400, 950], [1480, 935], [1500, 940], [1500, 1100], [1420, 1130], [1300, 1170], [1220, 1190], [1165, 1170], [1150, 1120]]),
-        _demoCar(6, [[1355, 1100], [1385, 1060], [1440, 1035], [1500, 1025], [1510, 1030], [1510, 1245], [1440, 1250], [1380, 1235], [1357, 1200]]),
+        _demoCar(1, [
+          [0, 1145],
+          [70, 1140],
+          [150, 1160],
+          [178, 1200],
+          [178, 1260],
+          [150, 1310],
+          [70, 1335],
+          [0, 1340],
+        ]),
+        _demoCar(2, [
+          [770, 1000],
+          [800, 975],
+          [880, 945],
+          [960, 928],
+          [1010, 928],
+          [1010, 1030],
+          [960, 1050],
+          [880, 1058],
+          [830, 1055],
+          [790, 1040],
+        ]),
+        _demoCar(3, [
+          [915, 1000],
+          [940, 960],
+          [1000, 925],
+          [1100, 895],
+          [1310, 893],
+          [1310, 960],
+          [1100, 1000],
+          [1040, 1030],
+          [1010, 1050],
+          [960, 1065],
+          [920, 1050],
+        ]),
+        _demoCar(4, [
+          [1045, 1040],
+          [1075, 1005],
+          [1200, 940],
+          [1290, 910],
+          [1400, 900],
+          [1490, 905],
+          [1490, 960],
+          [1400, 990],
+          [1300, 1030],
+          [1220, 1075],
+          [1150, 1105],
+          [1070, 1105],
+          [1045, 1090],
+        ]),
+        _demoCar(5, [
+          [1152, 1085],
+          [1175, 1060],
+          [1300, 1000],
+          [1400, 950],
+          [1480, 935],
+          [1500, 940],
+          [1500, 1100],
+          [1420, 1130],
+          [1300, 1170],
+          [1220, 1190],
+          [1165, 1170],
+          [1150, 1120],
+        ]),
+        _demoCar(6, [
+          [1355, 1100],
+          [1385, 1060],
+          [1440, 1035],
+          [1500, 1025],
+          [1510, 1030],
+          [1510, 1245],
+          [1440, 1250],
+          [1380, 1235],
+          [1357, 1200],
+        ]),
         // 기둥 뒤에 있는 차: 기둥에 끊긴 조각을 이은 영역이라 기둥 위까지 걸친다
-        _demoCar(7, [[1710, 930], [1900, 925], [2000, 935], [2000, 1070], [1930, 1090], [1830, 1100], [1740, 1085], [1710, 1000]]),
-        _demoCar(8, [[1745, 1260], [1760, 1190], [1850, 1130], [1930, 1095], [2000, 1070], [2000, 1500], [1780, 1500], [1750, 1420], [1745, 1330]]),
+        _demoCar(7, [
+          [1710, 930],
+          [1900, 925],
+          [2000, 935],
+          [2000, 1070],
+          [1930, 1090],
+          [1830, 1100],
+          [1740, 1085],
+          [1710, 1000],
+        ]),
+        _demoCar(8, [
+          [1745, 1260],
+          [1760, 1190],
+          [1850, 1130],
+          [1930, 1095],
+          [2000, 1070],
+          [2000, 1500],
+          [1780, 1500],
+          [1750, 1420],
+          [1745, 1330],
+        ]),
       ],
     });
   }
@@ -594,10 +666,7 @@ class DemoApi extends Api {
         ..['candidate_total'] = _mainBatches * _perBatch + 3
         ..['candidate_unavailable'] = 1;
     }
-    return NextBatchResult.fromJson({
-      'status': allDone ? VideoStatus.exhausted : VideoStatus.ready,
-      'lists': lists,
-    });
+    return NextBatchResult.fromJson({'status': allDone ? VideoStatus.exhausted : VideoStatus.ready, 'lists': lists});
   }
 
   @override
