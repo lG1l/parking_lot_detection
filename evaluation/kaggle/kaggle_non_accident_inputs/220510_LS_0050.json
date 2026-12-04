@@ -1,0 +1,42 @@
+{
+  "vehicle": {
+    "bbox": [
+      74,
+      85,
+      616,
+      426
+    ]
+  },
+  "damage": {
+    "visible": false,
+    "damage_bbox": [
+      519,
+      169,
+      666,
+      304
+    ],
+    "floor_corners": [
+      [
+        423,
+        408
+      ],
+      [
+        176,
+        421
+      ],
+      [
+        282,
+        310
+      ],
+      [
+        516,
+        306
+      ]
+    ],
+    "front_edge": 3,
+    "damage_edges": [
+      3
+    ],
+    "description": "상대 차량이 차량 앞쪽에 부딫힘"
+  }
+}
