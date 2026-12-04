@@ -170,17 +170,28 @@ def track_boxes(tracked: sv.Detections, names: dict[int, str]) -> list[TrackBox]
     ]
 
 
+def update_tracks(
+    channel: ChannelA, detections: sv.Detections, time_sec: float, crop: Crop
+) -> tuple[list[dict], list[TrackBox]]:
+    """한 프레임의 탐지를 추적기에 넣어 트랙 줄들과 확정 트랙들을 돌려준다.
+
+    모델 호출(detect)과 따로 부를 수 있게 나눴다. 모델 호출은 YOLO 단계가, 이 함수는 추적·판정 단계가 부른다 (D-428).
+    프레임은 시간순으로 넣는다. 앞선 시각을 넣으면 추적기가 그 프레임을 건너뛴다.
+    """
+    # 시각을 줘서 YOLO가 꺼져 있던 시간만큼 추적기도 시간이 흐르게 한다 (D-313).
+    # 주지 않으면 호출 1번을 1프레임으로 세어, 공백 뒤 같은 자리에 온 다른 물체가 앞 번호를 이어받는다
+    tracked = channel.tracker.update(detections, timestamp=time_sec)
+    names = channel.model.names
+    return track_lines(tracked, names, time_sec, crop), track_boxes(tracked, names)
+
+
 def process_frame(
     channel: ChannelA, reduced: np.ndarray, time_sec: float, crop: Crop
 ) -> tuple[list[dict], list[TrackBox], np.ndarray]:
     """줄인 프레임 한 장을 탐지·추적해 트랙 줄들, 확정 트랙들, 차량 클래스 마스크들을 돌려준다.
 
     트랙 줄은 파일에 쓸 원본 좌표이고, 확정 트랙과 마스크는 줄인 좌표다.
-    프레임은 시간순으로 넣는다. 앞선 시각을 넣으면 추적기가 그 프레임을 건너뛴다.
     """
     detections, vehicle_masks = detect(channel, reduced)
-    # 시각을 줘서 YOLO가 꺼져 있던 시간만큼 추적기도 시간이 흐르게 한다 (D-313).
-    # 주지 않으면 호출 1번을 1프레임으로 세어, 공백 뒤 같은 자리에 온 다른 물체가 앞 번호를 이어받는다
-    tracked = channel.tracker.update(detections, timestamp=time_sec)
-    names = channel.model.names
-    return track_lines(tracked, names, time_sec, crop), track_boxes(tracked, names), vehicle_masks
+    lines, tracks = update_tracks(channel, detections, time_sec, crop)
+    return lines, tracks, vehicle_masks
