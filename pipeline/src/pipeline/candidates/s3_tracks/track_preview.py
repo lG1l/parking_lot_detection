@@ -101,13 +101,14 @@ from pipeline.candidates.s3_tracks.car_region import (
     region_polygons,
 )
 from pipeline.candidates.s3_tracks.channel_a import (
+    YOLO_BATCH_MAX,
     ChannelA,
     ModelError,
     TrackBox,
+    detect_batch,
     open_channel_a,
     update_tracks,
 )
-from pipeline.candidates.s3_tracks.channel_a import detect as detect_objects
 from pipeline.candidates.s3_tracks.motion_px import (
     blobs_moved_mask,
     changed_pixels,
@@ -131,8 +132,9 @@ RING_FRAMES = YOLO_BEFORE_SEC * SAMPLING_FPS
 TimedFrame = tuple[float, np.ndarray]
 
 # 단계 사이 대기열에 쌓아 둘 수 있는 기록 수. 차면 앞 단계가 기다린다.
-# 기록 하나가 줄인 프레임과 전경 그림을 들고 있어 1~2MB다
-_STAGE_QUEUE_SIZE = 32
+# 기록 하나가 줄인 프레임과 전경 그림을 들고 있어 1~2MB다.
+# YOLO 단계가 한 묶음을 돌리는 동안 다음 묶음이 쌓일 수 있게 묶음 상한의 두 배로 둔다 (D-429)
+_STAGE_QUEUE_SIZE = 2 * YOLO_BATCH_MAX
 # 대기열에서 기다리다 "멈춰라" 신호를 확인하러 깨어나는 간격 (초)
 _QUEUE_POLL_SEC = 0.1
 # 앞 단계가 다 끝났다는 표시
@@ -185,6 +187,15 @@ class BlobFrame:
 
 
 @dataclass
+class YoloBatchStats:
+    """YOLO 단계가 모델을 어떻게 불렀는지 (D-429). 묶음이 실제로 만들어졌는지 보려는 것이다."""
+
+    calls: int = 0  # 모델 호출 수
+    max_batch: int = 0  # 가장 큰 묶음의 프레임 수
+    merged_calls: int = 0  # 기록 둘 이상의 프레임을 합쳐 넣은 호출 수
+
+
+@dataclass
 class DetectResult:
     """탐지를 끝까지 돌린 뒤 남는 것. 트랙 줄은 돌면서 파일에 바로 쓰므로 여기 없다."""
 
@@ -202,6 +213,8 @@ class DetectResult:
     blob_counts: dict[str, int] = field(default_factory=lambda: dict.fromkeys(BLOB_STATUSES, 0))
     # 클래스 없는 트랙 번호 → [처음 시각, 마지막 시각, 줄 수]
     blob_tracks: dict[int, list] = field(default_factory=dict)
+    # YOLO 묶음 처리 통계. YOLO 단계가 채우고, 영상을 다 본 뒤에만 읽는다
+    yolo_batches: "YoloBatchStats" = field(default_factory=lambda: YoloBatchStats())
     car_frames: int = 0  # 내 차를 찾아본 프레임 수 (= YOLO를 돌린 프레임 수)
     car_not_found: int = 0  # 그 가운데 내 차를 찾지 못한 프레임 수
     # 아래 둘은 확인용 영상을 만들 때만 모은다. 긴 영상에서 프레임마다의 테두리를 끝까지 쥐지 않으려는 것이다
@@ -426,22 +439,47 @@ def _put(out: queue.Queue, item: Any, stop: threading.Event) -> None:
             continue
 
 
-def _read(source: queue.Queue, stop: threading.Event) -> Iterator[Any]:
-    """대기열에서 앞 단계가 끝날 때까지 하나씩 꺼내 준다."""
-    while True:
-        if stop.is_set():
-            raise _Stopped
+class _Reader:
+    """대기열에서 앞 단계가 끝날 때까지 하나씩 꺼내 주는 반복자."""
+
+    def __init__(self, source: queue.Queue, stop: threading.Event) -> None:
+        self._source = source
+        self._stop = stop
+        self._done = False
+
+    def __iter__(self) -> "_Reader":
+        return self
+
+    def __next__(self) -> Any:
+        while not self._done:
+            if self._stop.is_set():
+                raise _Stopped
+            try:
+                item = self._source.get(timeout=_QUEUE_POLL_SEC)
+            except queue.Empty:
+                continue
+            if item is not _DONE:
+                return item
+            self._done = True
+        raise StopIteration
+
+    def take_ready(self) -> Any | None:
+        """지금 쌓여 있는 것 하나를 기다리지 않고 꺼낸다. 없거나 앞 단계가 끝났으면 None이다."""
+        if self._done:
+            return None
         try:
-            item = source.get(timeout=_QUEUE_POLL_SEC)
+            item = self._source.get_nowait()
         except queue.Empty:
-            continue
+            return None
         if item is _DONE:
-            return
-        yield item
+            # 끝 표시를 여기서 꺼냈으니 기억해 둔다. 잊으면 다음 읽기가 끝없이 기다린다
+            self._done = True
+            return None
+        return item
 
 
 def run_stages(
-    source: Iterable[Any], stages: list[Callable[[Iterator[Any]], Iterable[Any]]]
+    source: Iterable[Any], stages: list[Callable[[_Reader], Iterable[Any]]]
 ) -> Iterator[Any]:
     """source를 읽는 스레드 하나와 단계마다 스레드 하나를 띄워 잇고, 마지막 단계가 낸 것을 차례로 내준다.
 
@@ -471,7 +509,7 @@ def run_stages(
 
     threads = [threading.Thread(target=work, args=(source, queues[0]), name="stage-0", daemon=True)]
     for number, stage in enumerate(stages, start=1):
-        items = stage(_read(queues[number - 1], stop))
+        items = stage(_Reader(queues[number - 1], stop))
         threads.append(
             threading.Thread(
                 target=work, args=(items, queues[number]), name=f"stage-{number}", daemon=True
@@ -481,7 +519,7 @@ def run_stages(
         thread.start()
     try:
         # 오류가 났으면 대기열에 남은 것은 버린다. 틀린 결과를 이어 쓰지 않는다
-        yield from _read(queues[-1], stop)
+        yield from _Reader(queues[-1], stop)
     except _Stopped:
         pass
     finally:
@@ -540,11 +578,50 @@ def _mog2_stage(
         )
 
 
-def _yolo_stage(works: Iterable[FrameWork], channel: ChannelA) -> Iterator[FrameWork]:
-    """YOLO 단계: 켜진 프레임(거슬러 돌릴 프레임 포함)의 모델 호출만 한다. 꺼진 기록은 그대로 넘긴다."""
-    for work in works:
-        work.detections = [detect_objects(channel, image) for _, image in work.to_run]
-        yield work
+def _take_group(first: FrameWork, works: _Reader) -> list[FrameWork]:
+    """first에 지금 쌓여 있는 기록을 더해, 돌릴 프레임이 묶음 상한에 닿을 때까지 모은다.
+
+    묶음을 채우려고 기다리지 않는다. 쌓인 것이 없으면 first 하나다 (D-429).
+    """
+    group = [first]
+    frames = len(first.to_run)
+    while frames < YOLO_BATCH_MAX:
+        more = works.take_ready()
+        if more is None:
+            break
+        group.append(more)
+        frames += len(more.to_run)
+    return group
+
+
+def _yolo_stage(
+    works: _Reader,
+    detect_many: Callable[[list[np.ndarray]], list[tuple[sv.Detections, np.ndarray]]],
+    stats: YoloBatchStats,
+) -> Iterator[FrameWork]:
+    """YOLO 단계: 켜진 프레임(거슬러 돌릴 프레임 포함)의 모델 호출만 한다. 꺼진 기록은 그대로 넘긴다.
+
+    쌓여 있는 기록들의 프레임을 묶음 상한까지 모아 모델을 한 번 부른다. 기록의 순서는 바뀌지 않는다.
+    """
+    for first in works:
+        if not first.to_run:
+            # 꺼진 기록은 모으지 않고 바로 넘긴다. 뒤 단계가 기다리지 않게 한다
+            yield first
+            continue
+        group = _take_group(first, works)
+        # 프레임마다 그것이 속한 기록의 자리를 같이 둔다. 결과를 제 기록에 붙이고, 합친 호출을 세는 데 쓴다
+        owners = [n for n, work in enumerate(group) for _ in work.to_run]
+        images = [image for work in group for _, image in work.to_run]
+        # 기록 하나가 상한보다 많은 프레임을 들고 올 수 있어(거슬러 돌릴 프레임) 상한 크기로 잘라 부른다
+        for start in range(0, len(images), YOLO_BATCH_MAX):
+            batch = images[start : start + YOLO_BATCH_MAX]
+            batch_owners = owners[start : start + YOLO_BATCH_MAX]
+            for owner, detection in zip(batch_owners, detect_many(batch), strict=True):
+                group[owner].detections.append(detection)
+            stats.calls += 1
+            stats.max_batch = max(stats.max_batch, len(batch))
+            stats.merged_calls += len(set(batch_owners)) > 1
+        yield from group
 
 
 def detect(
@@ -575,7 +652,9 @@ def detect(
     frames = iter_chunked_frames(video_path, transform=lambda image: crop_frame(image, roi.crop))
     stages = [
         lambda items: _mog2_stage(items, roi, switch),
-        lambda items: _yolo_stage(items, channel),
+        lambda items: _yolo_stage(
+            items, lambda images: detect_batch(channel, images), result.yolo_batches
+        ),
     ]
     for work in run_stages(frames, stages):
         small = work.small
@@ -715,6 +794,11 @@ def print_summary(result: DetectResult) -> None:
         print(
             f"  {n:>3}  {_format_time(r.start_sec)} ~ {_format_time(r.end_sec)}  프레임 {count}장"
         )
+    batches = result.yolo_batches
+    print(
+        f"YOLO 호출 {batches.calls}번 (가장 큰 묶음 {batches.max_batch}장, "
+        f"여러 기록을 합친 호출 {batches.merged_calls}번)"
+    )
     print_blob_summary(result)
     print_car_summary(result)
 

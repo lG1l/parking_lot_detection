@@ -25,6 +25,8 @@ YOLO_INPUT_SIZE = 640
 TRACK_START_CONF = 0.5
 # 이만큼 연속으로 잡혀야 트랙 번호가 확정된다 (D-255). 라이브러리 기본값은 2다
 TRACK_CONFIRM_FRAMES = 3
+# 01장 1.6 "YOLO 묶음 상한" (시작값, D-429). 모델을 한 번 부를 때 넣는 프레임 수의 위쪽 끝이다
+YOLO_BATCH_MAX = 16
 
 # 받는 클래스: 사람, 차량, COCO 동물 전체 (D-196). 번호는 모델의 이름 표에서 찾는다
 CLASS_NAMES = (
@@ -101,14 +103,19 @@ def open_channel_a(weights: Path) -> ChannelA:
     return ChannelA(model, class_ids, mask_class_ids, device, tracker)
 
 
-def detect(channel: ChannelA, reduced: np.ndarray) -> tuple[sv.Detections, np.ndarray]:
-    """줄인 프레임 한 장에서 사각형·신뢰도·클래스 번호와 차량 클래스 마스크를 얻는다.
+def detect_batch(
+    channel: ChannelA, images: list[np.ndarray]
+) -> list[tuple[sv.Detections, np.ndarray]]:
+    """줄인 프레임 여러 장을 모델에 한 번에 넣어, 넣은 순서대로 (탐지, 차량 클래스 마스크)를 얻는다 (D-429).
 
     좌표는 줄인 프레임 기준이다. 마스크는 (차량 탐지 수, 높이, 폭)의 참·거짓 그림이고,
     추적기를 거치기 전의 탐지 전부에서 꺼낸다. 내 차를 고르는 데는 트랙 번호가 필요 없다 (D-264).
     """
-    result = channel.model(
-        reduced,
+    # 크기가 섞이면 Ultralytics가 묶음 안에서 패딩을 다르게 잡아 한 장씩 넣을 때와 결과가 달라진다
+    if len({image.shape for image in images}) > 1:
+        raise ValueError("한 묶음의 프레임은 크기가 모두 같아야 합니다")
+    results = channel.model(
+        images,
         conf=YOLO_CONF,
         imgsz=YOLO_INPUT_SIZE,
         classes=channel.class_ids,
@@ -119,7 +126,17 @@ def detect(channel: ChannelA, reduced: np.ndarray) -> tuple[sv.Detections, np.nd
         # 기본 설정이면 마스크가 모델 입력 크기(패딩 포함 640×384)로 나온다.
         # 켜면 넣은 이미지 크기(640×360)로 나와 줄인 프레임과 픽셀 자리가 맞는다
         retina_masks=True,
-    )[0]
+    )
+    return [
+        _detections_and_masks(channel, result, image.shape[:2])
+        for result, image in zip(results, images, strict=True)
+    ]
+
+
+def _detections_and_masks(
+    channel: ChannelA, result, image_size: tuple[int, int]
+) -> tuple[sv.Detections, np.ndarray]:
+    """모델이 프레임 한 장에 낸 결과를 탐지와 차량 클래스 마스크로 바꾼다."""
     boxes = result.boxes
     class_id = boxes.cls.cpu().numpy().astype(int)
     detections = sv.Detections(
@@ -129,9 +146,14 @@ def detect(channel: ChannelA, reduced: np.ndarray) -> tuple[sv.Detections, np.nd
     )
     if result.masks is None:
         # 탐지가 하나도 없으면 마스크 자체가 없다
-        return detections, np.zeros((0, *reduced.shape[:2]), bool)
+        return detections, np.zeros((0, *image_size), bool)
     is_vehicle = np.isin(class_id, channel.mask_class_ids)
     return detections, result.masks.data.cpu().numpy()[is_vehicle] > 0
+
+
+def detect(channel: ChannelA, reduced: np.ndarray) -> tuple[sv.Detections, np.ndarray]:
+    """줄인 프레임 한 장에서 사각형·신뢰도·클래스 번호와 차량 클래스 마스크를 얻는다."""
+    return detect_batch(channel, [reduced])[0]
 
 
 def track_lines(
