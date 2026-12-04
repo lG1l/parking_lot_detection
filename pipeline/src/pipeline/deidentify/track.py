@@ -25,7 +25,7 @@ from pipeline.candidates.s1_base.preview import video_size
 from pipeline.deidentify.clips import ClipError, video_fps
 from pipeline.deidentify.detect import (
     LARGE_BOX_PX,
-    LARGE_THRESHOLD,
+    LARGE_THRESHOLDS,
     THRESHOLDS,
     Det,
     DetectError,
@@ -40,6 +40,10 @@ _TRACKER_SCRIPT = "offline_tracker.py"
 # 사람 박스는 분석 프레임(초당 10장)에서만 나온다. 클립 프레임의 박스는 앞·뒤 박스를 이어서 구하는데,
 # 앞·뒤가 이 시간보다 멀면 잇지 않는다 (저자 추적기가 얼굴·번호판 틈을 메우는 한도와 같은 값)
 PERSON_MAX_GAP_SEC = 0.5
+# 저자 추적기를 보수적으로 쓰는 값 (D-420. 저자 기본값은 IoU 0.1 또는 중심 거리, 크기 3배, 연장 자격 2장)
+TRACK_MIN_IOU = 0.3  # 예상 박스와 IoU가 이 값 이상일 때만 잇는다
+TRACK_MAX_AREA_RATIO = 1.5  # 넓이 차이가 이 배수 이하일 때만 잇는다
+TRACK_MIN_EXTRAPOLATE = 5  # 탐지가 이 장수 이상인 트랙만 끝을 연장한다
 # 얼굴 대신 사람 전체를 가리는 박스의 클래스 이름과 "어떻게 얻었나" 값
 PERSON_CLS = "person"
 PERSON_KIND = "fallback"
@@ -164,7 +168,8 @@ def load_tracker(model_dir: str):
 def tracker_inputs(run: list[Row], tracker):
     """묶음 한 개를 저자 추적기가 받는 모양으로 바꾼다: (상수 묶음, {프레임 순서: [(종류, 점수, 박스)]}).
 
-    임계값은 우리 탐지 임계값(D-346)을 주고, 나머지 상수(틈 0.5초, 연장 0.25초 등)는 저자 기본값이다.
+    임계값은 우리 탐지 임계값(D-346, D-420)을 주고, 잇는 조건은 보수적으로 바꿨다(D-420).
+    나머지 상수(틈 0.5초, 연장 0.25초 등)는 저자 기본값이다.
     탐지 파일에는 가리는 박스만 있다. 잇기 하한도 임계값과 같게 줘서 더 낮은 박스를 이어 붙이지 않는다.
     """
     thresholds = {_CATEGORY[name]: value for name, value in THRESHOLDS.items()}
@@ -173,7 +178,14 @@ def tracker_inputs(run: list[Row], tracker):
         confirm=dict(thresholds),
         floors=dict(thresholds),
         large_px=LARGE_BOX_PX,
-        large_confirm=LARGE_THRESHOLD,
+        # 큰 박스는 탐지 파일에서 이미 클래스별 점수로 걸렀다. 추적기 값은 하나라 작은 쪽(번호판 0.3)을 준다
+        large_confirm=min(LARGE_THRESHOLDS.values()),
+        # 오탐 박스에 트랙이 옮겨 붙어 모자이크가 튀지 않게 보수적으로 잇는다 (D-420)
+        min_iou=TRACK_MIN_IOU,
+        center_gate=-1.0,  # 중심 거리로는 잇지 않는다 (거리는 0 이상이라 -1이면 꺼진다)
+        max_area_ratio=TRACK_MAX_AREA_RATIO,
+        inflate=0.0,  # 끝을 연장할 때 박스를 키우지 않는다
+        min_extrapolate=TRACK_MIN_EXTRAPOLATE,
     )
     detections = {
         i: [(_CATEGORY[det["cls"]], det["conf"], det["bbox"]) for det in dets]

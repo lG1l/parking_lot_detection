@@ -51,12 +51,12 @@ CLASS_NAMES = {0: "face", 1: "plate"}
 # 얼굴은 저자 기본값 0.1에서 0.2로 올렸다. 0.1~0.2의 박스는 거의 유리창·차 지붕 같은 오탐이었다.
 # 번호판은 저자 기본값 0.2다. 0.1로 내려 봤지만 새로 잡힌 것은 후미등·주차 턱 같은 오탐이었고,
 # 실제 번호판이 다시 잡히는 때만 조금 빨라져 0.2로 되돌렸다.
-# 시작값이고, 값은 측정(19번) 뒤 재검토에서 다시 정한다 (D-346 나-6)
-THRESHOLDS = {"face": 0.2, "plate": 0.2}
-# 큰 박스(높이가 이 픽셀 이상)는 이 점수 이상이어야 가린다. 저자 추적기가 트랙을 확정할 때 쓰는
-# 규칙(large_px·large_confirm)과 같은 값이다. 크면서 점수가 낮은 박스는 거의 얼굴·번호판이 아니다
+# 얼굴은 그 뒤 0.3으로 다시 올렸다. 시연 영상의 가린 클립을 보고 팀장이 정했다 (D-420)
+THRESHOLDS = {"face": 0.3, "plate": 0.2}
+# 큰 박스(높이가 이 픽셀 이상)는 클래스별로 이 점수 이상이어야 가린다.
+# 크면서 점수가 낮은 박스는 거의 얼굴·번호판이 아니다. 얼굴은 0.4, 번호판은 0.3이다 (D-402, D-420)
 LARGE_BOX_PX = 60
-LARGE_THRESHOLD = 0.3
+LARGE_THRESHOLDS = {"face": 0.4, "plate": 0.3}
 
 # 확인용 영상에 그리는 색 (BGR)
 _COLORS = {"face": (0, 0, 255), "plate": (0, 255, 255)}  # 얼굴 빨강, 번호판 노랑
@@ -76,7 +76,7 @@ def is_low(det: Det) -> bool:
     """
     need = THRESHOLDS[det["cls"]]
     if det["bbox"][3] - det["bbox"][1] >= LARGE_BOX_PX:
-        need = max(need, LARGE_THRESHOLD)
+        need = max(need, LARGE_THRESHOLDS[det["cls"]])
     return det["conf"] < need
 
 
