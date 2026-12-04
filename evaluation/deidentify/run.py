@@ -8,7 +8,7 @@ prep.py가 만든 영상을 읽는다. 영상 하나마다:
   ② 얼굴·번호판 탐지: 모든 프레임에 detect_frame. 화면 전체를 넣는다 (D-390)
   ③ 틈 메우기·사람 전체 가리기: 서비스의 run_track 그대로
 결과는 work/<데이터>/out/<영상 이름>/에 쓴다. mask_boxes.jsonl이 있는 영상은 건너뛴다.
-서비스 코드가 2d69fc0과 다르면 돌지 않는다 (D-418).
+서비스 코드가 fb32ce4와 다르면 돌지 않는다 (D-418).
 """
 
 import contextlib
@@ -30,7 +30,7 @@ from pipeline.deidentify.track import run_track
 
 ROOT = Path(__file__).resolve().parents[2]
 WORK = ROOT / "local_storage" / "evaluation" / "deidentify" / "work"
-SERVICE_COMMIT = "2d69fc0"  # D-418
+SERVICE_COMMIT = "fb32ce4"  # D-418
 
 # 데이터 → (영상 폴더, 원본 크기, 채널 A에 넣는 줄인 크기 D-393)
 DATASETS = {
@@ -44,7 +44,7 @@ def fail(message: str):
 
 
 def check_service_commit():
-    """pipeline/이 2d69fc0과 같고 커밋하지 않은 변경이 없는지 본다 (D-418)."""
+    """pipeline/이 fb32ce4와 같고 커밋하지 않은 변경이 없는지 본다 (D-418)."""
     def git(*args):
         return subprocess.run(["git", "-C", str(ROOT), *args], capture_output=True, text=True)
 

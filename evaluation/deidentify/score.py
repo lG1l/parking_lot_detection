@@ -26,7 +26,7 @@ ROOT = Path(__file__).resolve().parents[2]
 TOOL_DIR = ROOT / "evaluation" / "deidentify"
 DATA = ROOT / "local_storage" / "evaluation" / "deidentify"
 WORK = DATA / "work"
-SERVICE_COMMIT = "2d69fc0"  # D-418
+SERVICE_COMMIT = "fb32ce4"  # D-418
 
 # 데이터 → (영상 폴더, 채점할 라벨 수). 라벨 수로 정답을 끝까지 준비했는지 본다
 DATASETS = {
@@ -51,7 +51,7 @@ def git(*args) -> str:
 
 
 def check_commits() -> str:
-    """서비스 코드가 2d69fc0이고(D-418) 측정 도구가 커밋된 상태인지 본다. 도구 커밋을 돌려준다."""
+    """서비스 코드가 fb32ce4이고(D-418) 측정 도구가 커밋된 상태인지 본다. 도구 커밋을 돌려준다."""
     if subprocess.run(["git", "-C", str(ROOT), "diff", "--quiet", SERVICE_COMMIT, "--", "pipeline/"]).returncode != 0 \
             or git("status", "--porcelain", "--", "pipeline/").strip():
         fail(f"pipeline/이 {SERVICE_COMMIT}과 다르거나 커밋하지 않은 변경이 있습니다")
