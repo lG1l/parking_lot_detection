@@ -1,4 +1,6 @@
-"""후보 클립의 모든 프레임에서 얼굴·번호판 박스를 찾아 탐지 파일로 쓴다 (D-346).
+"""후보 클립에서 10fps로 고른 프레임마다 얼굴·번호판 박스를 찾아 탐지 파일로 쓴다 (D-346, D-440).
+
+탐지 파일의 줄은 클립의 모든 프레임이다. 탐지하지 않은 프레임은 "dets": null로 쓴다.
 
 여기서는 가리지 않는다. 가리는 것은 8-다가 탐지 파일 deid_boxes.jsonl을 읽어서 한다.
 확인용 영상(c03_boxes.mp4)은 가리기 전 화면이다. local_storage/ 밖으로 내보내지 않는다 (불변 조건 3).
@@ -16,6 +18,8 @@ import math
 import os
 import sys
 import time
+from collections.abc import Iterable, Iterator
+from itertools import tee
 
 import cv2
 import numpy as np
@@ -24,6 +28,7 @@ from pipeline.candidates.s1_base.crop import CropError
 from pipeline.candidates.s1_base.inputs import InputError, load_input
 from pipeline.candidates.s1_base.preview import video_size
 from pipeline.candidates.s1_base.roi import RoiError, build_roi
+from pipeline.candidates.s1_base.video import select_by_time
 from pipeline.deidentify.clips import (
     ClipError,
     H264Writer,
@@ -33,6 +38,10 @@ from pipeline.deidentify.clips import (
     video_fps,
 )
 from pipeline.vlm.frames import load_clips
+
+# 얼굴·번호판을 탐지하는 fps. 원본의 모든 프레임(30fps)을 모델에 넣으면 처리 시간이 길다.
+# 탐지하지 않은 사이 프레임의 박스는 8단계 틈 메우기(track.py)가 채운다 (D-440)
+DETECT_FPS = 10
 
 # 모델 입력 크기 (D-FINE-X 1408). 저자 코드가 넣은 그림을 이 크기의 정사각형으로 늘린다.
 # 찌그러지지 않게 detect_frame이 여백을 붙여 정사각형으로 만들어 넣는다 (D-414)
@@ -159,9 +168,27 @@ def merge_overlapping(dets: list[Det]) -> list[Det]:
     return merged
 
 
-def make_line(time_sec: float, dets: list[Det]) -> str:
+def iter_detect_flags(frame_times: Iterable[float], fps: float = DETECT_FPS) -> Iterator[bool]:
+    """프레임 시각을 차례로 받아, 그 프레임에서 탐지하는지를 하나씩 내준다 (D-440).
+
+    고르는 규칙은 후보 탐지의 분석 프레임과 같다 (select_by_time, D-300).
+    클립 사이를 건너뛰어 읽는 흐름 전체에 한 번만 건다. 건너뛴 뒤의 첫 프레임은 탐지한다.
+    """
+    last_picked = None  # 바로 앞에 탐지한 프레임의 시각
+    for t in frame_times:
+        # select_by_time은 받은 첫 시각을 늘 고르고, 다음 시각은 첫 시각의 다음 목표를 넘었을 때 고른다.
+        # 그래서 (앞에 탐지한 시각, 이번 시각)만 넣어도 흐름 전체를 넣은 것과 같은 답이 나온다.
+        # 프레임을 받을 때마다 바로 답하려고 이렇게 한다 (뒤 프레임을 미리 읽지 않는다)
+        picked = last_picked is None or 1 in select_by_time((last_picked, t), fps)
+        if picked:
+            last_picked = t
+        yield picked
+
+
+def make_line(time_sec: float, dets: list[Det] | None) -> str:
     """탐지 파일의 한 줄 (프레임 한 장). 박스가 없어도 빈 목록으로 쓴다 (나-5).
 
+    탐지하지 않은 프레임은 dets를 None으로 받아 null로 쓴다. "탐지했는데 없었다"와 구분한다 (D-440).
     8-다는 프레임 시각을 같은 방법(소수 넷째 자리)으로 반올림해 이 줄을 찾는다.
     """
     return json.dumps({"t": round(time_sec, 4), "dets": dets})
@@ -291,7 +318,9 @@ def run_detect(
     numbers_text: str | None,
     write_preview: bool = True,
 ) -> None:
-    """고른 후보의 모든 프레임을 탐지해 deid_boxes.jsonl과 후보별 확인용 영상을 쓴다.
+    """고른 후보에서 10fps로 고른 프레임을 탐지해 deid_boxes.jsonl과 후보별 확인용 영상을 쓴다.
+
+    탐지하지 않은 프레임도 줄은 쓴다 ("dets": null). 확인용 영상에는 박스 없이 넣는다 (D-440).
 
     write_preview를 끄면 확인용 영상 cNN_boxes.mp4를 만들지 않는다 (D-438).
     탐지 파일과 찍는 통계는 켰을 때와 같다.
@@ -319,21 +348,27 @@ def run_detect(
     os.makedirs(out_dir, exist_ok=True)
 
     writers: dict[int, H264Writer] = {}  # 지금 쓰고 있는 확인용 영상 (후보 번호 → ffmpeg)
-    # 후보 번호 → [프레임 수, 얼굴 박스 수, 번호판 박스 수, 박스 없는 프레임 수]
-    stats = {n: [0, 0, 0, 0] for n in numbers}
+    # 후보 번호 → [프레임 수, 탐지한 프레임 수, 얼굴 박스 수, 번호판 박스 수, 박스 없는 프레임 수]
+    # 박스 없는 프레임은 탐지한 프레임 가운데서만 센다
+    stats = {n: [0, 0, 0, 0, 0] for n in numbers}
     frame_count, model_seconds = 0, 0.0
     with open(os.path.join(out_dir, "deid_boxes.jsonl"), "w") as boxes_file:
-        for frame in iter_clip_frames(video_path, clips):
+        # 프레임 흐름을 둘로 나눠 한쪽에서 시각만 읽는다. 두 흐름이 한 장씩 같이 나아가 쌓이는 프레임은 없다
+        frames, timed = tee(iter_clip_frames(video_path, clips))
+        flags = iter_detect_flags(frame.time_sec for frame in timed)
+        for frame, detected in zip(frames, flags):
             # iter_clip_frames는 넘겨준 목록 안의 순서(1부터)를 준다. 원래 후보 번호로 되돌린다
             frame_numbers = [numbers[i - 1] for i in frame.clip_numbers]
-            started = time.perf_counter()
-            dets = detect_frame(detector, frame.image, crop)
-            model_seconds += time.perf_counter() - started
-            frame_count += 1
+            dets = None  # 탐지하지 않은 프레임
+            if detected:
+                started = time.perf_counter()
+                dets = detect_frame(detector, frame.image, crop)
+                model_seconds += time.perf_counter() - started
+                frame_count += 1
             boxes_file.write(make_line(frame.time_sec, dets) + "\n")
 
-            faces = sum(det["cls"] == "face" for det in dets)
-            plates = len(dets) - faces
+            faces = sum(det["cls"] == "face" for det in dets or [])
+            plates = len(dets or []) - faces
             for number in [n for n in writers if n not in frame_numbers]:
                 writers.pop(number).close()  # 이 프레임이 안 들어가는 후보는 끝났다
             for number in frame_numbers:
@@ -343,22 +378,26 @@ def run_detect(
                         writers[number] = H264Writer(
                             out_path, size, fps, video_path, all_clips[number - 1]
                         )
-                    label = f"c{number:02d} {frame.time_sec:.2f}s face {faces} plate {plates}"
-                    writers[number].write(draw_preview(frame.image, dets, view, display, label))
+                    label = f"c{number:02d} {frame.time_sec:.2f}s "
+                    label += f"face {faces} plate {plates}" if detected else "no detect"
+                    writers[number].write(
+                        draw_preview(frame.image, dets or [], view, display, label)
+                    )
                 stat = stats[number]
                 stat[0] += 1
-                stat[1] += faces
-                stat[2] += plates
-                stat[3] += not (faces or plates)
+                stat[1] += detected
+                stat[2] += faces
+                stat[3] += plates
+                stat[4] += detected and not (faces or plates)
     for writer in writers.values():
         writer.close()
 
     for number in numbers:
         start, end = all_clips[number - 1]
-        frames, faces, plates, empty = stats[number]
+        frames, detected_frames, faces, plates, empty = stats[number]
         print(
-            f"후보 {number} · {start:g}~{end:g}초 · {frames}장 · 얼굴 박스 {faces} · "
-            f"번호판 박스 {plates} · 박스 없는 프레임 {empty}"
+            f"후보 {number} · {start:g}~{end:g}초 · {frames}장 · 탐지한 프레임 {detected_frames} · "
+            f"얼굴 박스 {faces} · 번호판 박스 {plates} · 박스 없는 프레임 {empty}"
         )
     if frame_count:
         # 참고값이다. 모델에 넣고 받는 시간만 잰 것이고 영상 읽기·쓰기는 들어 있지 않다

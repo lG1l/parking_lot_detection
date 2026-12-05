@@ -1,6 +1,6 @@
 """deidentify/detect.py의 박스 바꾸기·한 줄 만들기 테스트 (D-346). 영상·모델 없이 돈다."""
 
-from pipeline.deidentify.detect import make_line, to_dets
+from pipeline.deidentify.detect import iter_detect_flags, make_line, to_dets
 
 # 보임_1변 입력의 분석 크롭 (원본 픽셀)
 CROP = (470, 232, 1765, 960)
@@ -32,6 +32,21 @@ def test_box_is_cut_at_crop_edge_and_dropped_when_outside():
 
 def test_line_without_boxes_has_empty_list():
     assert make_line(104.40834, []) == '{"t": 104.4083, "dets": []}'
+
+
+def test_line_of_frame_not_detected_has_null():
+    # 탐지하지 않은 프레임은 빈 목록이 아니라 null이다 (D-440)
+    assert make_line(104.44181, None) == '{"t": 104.4418, "dets": null}'
+
+
+def test_detect_frames_are_picked_at_10fps_across_a_clip_gap():
+    # 30fps 프레임. 5.0667초 뒤에 다음 클립(12.07초)으로 건너뛴다
+    times = [5.0000, 5.0333, 5.0667, 12.0700, 12.1033, 12.1367, 12.1700, 12.2033]
+
+    flags = list(iter_detect_flags(times))
+
+    # 건너뛴 뒤의 첫 프레임(12.07)은 탐지하고, 그다음 목표는 12.1초·12.2초다
+    assert flags == [True, False, False, True, True, False, False, True]
 
 
 def test_overlapping_boxes_of_same_class_become_one():
