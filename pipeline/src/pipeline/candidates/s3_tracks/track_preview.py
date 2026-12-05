@@ -336,6 +336,38 @@ class LineWatcher(Protocol):
         """영상이 끝났다."""
 
 
+class CropKeeper(Protocol):
+    """detect가 푼 프레임의 원본 크롭(줄이기 전 조각)을 받아 가는 쪽 (D-435)."""
+
+    # 풀고 있거나 풀어 둔 청크를 몇 개까지 둘지. 원본 크롭은 줄인 프레임보다 커서 받는 쪽이 정한다
+    decoder_count: int
+
+    def put(self, index: int, time_sec: float, image: np.ndarray) -> None:
+        """프레임 한 장의 원본 크롭. 프레임 번호 순서대로 한 번씩 부른다."""
+
+
+def _keep_crops(video_path: str, crop: Crop, keeper: CropKeeper) -> Iterator[AnalysisFrame]:
+    """디코더가 원본 크롭을 함께 남기게 해 keeper에 넘기고, 줄인 프레임만 내준다.
+
+    원본 크롭이 단계 사이 대기열에 들어가지 않게 여기서 떼어 낸다.
+    """
+    x1, y1, x2, y2 = crop.rect
+
+    def both(image: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+        # 복사하지 않으면 잘라낸 조각이 원본 화면 전체를 메모리에 붙잡아 둔다
+        return crop_frame(image, crop), image[y1:y2, x1:x2].copy()
+
+    frames = iter_chunked_frames(video_path, transform=both, decoder_count=keeper.decoder_count)
+    try:
+        for frame in frames:
+            small, part = frame.image
+            keeper.put(frame.index, frame.time_sec, part)
+            yield AnalysisFrame(frame.index, frame.time_sec, small)
+    finally:
+        # 받는 쪽이 중간에 그만둬도 디코더 스레드를 이 스레드에서 끝낸다
+        frames.close()
+
+
 def _write_lines(tracks_file: TextIO, lines: list[dict], watcher: LineWatcher | None) -> None:
     """트랙 줄을 만든 순서대로 한 줄씩 쓴다 (04장 4.8, D-258).
 
@@ -655,12 +687,14 @@ def detect(
     tracks_file: TextIO,
     keep_drawings: bool = True,
     watcher: LineWatcher | None = None,
+    crop_keeper: CropKeeper | None = None,
 ) -> DetectResult:
     """영상을 처음부터 끝까지 한 번 읽으며 채널 A·B의 트랙 줄을 파일에 쓴다.
 
     디코더 → MOG2 → YOLO 단계는 스레드로 돌고, 추적·판정 단계는 이 함수를 부른 스레드에서 돈다.
     keep_drawings가 거짓이면 확인용 영상에만 쓰는 그리기 자료를 모으지 않는다.
     watcher를 주면 줄을 쓸 때·구간이 열릴 때·프레임이 끝날 때 알린다. 없으면 파일만 쓴다.
+    crop_keeper를 주면 푼 프레임의 원본 크롭을 넘긴다 (D-435). 탐지 결과는 주든 안 주든 같다.
     """
     history: History = {}
     parking = ParkingSpots()
@@ -674,6 +708,8 @@ def detect(
     roi_in = roi.mask > 0
     # 디코더가 프레임을 풀자마자 분석 크롭으로 잘라 줄인다. 원본 1080p를 들고 차례를 기다리지 않게 한다
     frames = iter_chunked_frames(video_path, transform=lambda image: crop_frame(image, roi.crop))
+    if crop_keeper is not None:
+        frames = _keep_crops(video_path, roi.crop, crop_keeper)
     stages = [
         lambda items: _mog2_stage(items, roi, switch),
         lambda items: _yolo_stage(
@@ -1059,6 +1095,7 @@ def make_track_preview(
     scenes_path: str | None,
     make_video: bool = True,
     watcher: LineWatcher | None = None,
+    crop_keeper: CropKeeper | None = None,
 ) -> None:
     width, height = video_size(video_path)
     data = load_input(input_path, width, height)
@@ -1081,6 +1118,7 @@ def make_track_preview(
             tracks_file,
             keep_drawings=make_video,
             watcher=watcher,
+            crop_keeper=crop_keeper,
         )
 
     ranges_path = os.path.join(out_dir, "yolo_ranges.json")

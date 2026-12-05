@@ -29,8 +29,7 @@ def test_하한보다_앞의_프레임은_버리고_나머지는_넣은_그대�
     keep, images = _keep(10)
     keep.drop_before(keep.times()[4])
 
-    assert not keep.has_all([3])
-    assert keep.has_all(list(range(4, 10)))
+    assert keep.take([3, 4]) is None
     for taken, image in zip(keep.take(list(range(4, 10))), images[4:], strict=True):
         assert taken is image
     # 안내 프레임을 만들 첫 프레임은 버리지 않는다
@@ -42,10 +41,9 @@ def test_하한보다_앞의_프레임은_버리고_나머지는_넣은_그대�
 def test_상한을_넘으면_오래된_프레임부터_버린다():
     keep, images = _keep(5, limit_bytes=3 * _image(0).nbytes)
 
-    assert keep.has_all([2, 3, 4])
     assert keep.take([2, 3, 4])[0] is images[2]
     # 앞 프레임을 고른 후보는 쥐는 경로로 꺼낼 수 없다
-    assert not keep.has_all([1, 2, 3])
+    assert keep.take([1, 2, 3]) is None
     assert keep.first is images[0]
 
 

@@ -8,6 +8,7 @@ run_candidate_list)이 쓰는 것을 그대로 부른다. 결과 파일도 같�
 import json
 import shutil
 from pathlib import Path
+from typing import Protocol
 
 from pipeline.candidates.s1_base.inputs import AnalysisInput, load_input
 from pipeline.candidates.s1_base.preview import video_size
@@ -44,14 +45,31 @@ CONFIRM_LOG_FILE = "confirm_log.jsonl"
 TIME_DIGITS = 3
 
 
+class ClipWatcher(Protocol):
+    """후보가 확정되는 대로 받아 가는 쪽 (D-435). VLM에 넣을 프레임을 꺼내는 데 쓴다."""
+
+    def on_candidate(self, line: dict) -> None:
+        """후보 하나가 확정됐다. line은 후보 목록 파일의 그 줄을 읽은 것과 같다 (04장 4.8)."""
+
+    def on_keep_from(self, time_sec: float) -> None:
+        """앞으로 확정될 후보는 이 시각보다 앞의 프레임을 쓰지 않는다. 프레임마다 알린다."""
+
+
 class FlowJudge:
     """detect의 알림을 받아 트랙 판정과 후보 확정을 그때그때 한다. 영상 하나에 하나 만든다."""
 
-    def __init__(self, scene: Scene, damage: Damage, crop_area: int) -> None:
+    def __init__(
+        self,
+        scene: Scene,
+        damage: Damage,
+        crop_area: int,
+        clip_watcher: ClipWatcher | None = None,
+    ) -> None:
         # scene.regions는 비어 있는 채로 받아, 구간이 열리고 늘어나는 대로 여기서 채운다
         self.scene = scene
         self.damage = damage
         self.crop_area = crop_area
+        self.clip_watcher = clip_watcher
         self.confirmer = ClipConfirmer()
         self.by_time: dict[float, list[dict]] = {}
         self.tracks: dict[int, list[dict]] = {}
@@ -99,7 +117,15 @@ class FlowJudge:
         for track_id in self.confirmer.due_tracks():
             self.confirmer.set_judged(track_id, self._judge_track(track_id))
         for confirmed in self.confirmer.due_clips():
-            self.confirmed.append((confirmed, self._measure_clip(confirmed)))
+            reports = self._measure_clip(confirmed)
+            self.confirmed.append((confirmed, reports))
+            if self.clip_watcher is not None:
+                # 후보 목록 파일을 읽은 것과 같은 값이 되게 JSON으로 한 번 거친다
+                line = json.loads(json.dumps(candidate_line(confirmed.clip, reports)))
+                self.clip_watcher.on_candidate(line)
+        # 확정된 후보를 넘긴 뒤에 알린다. 먼저 알리면 방금 확정된 후보의 프레임이 버려진다
+        if self.clip_watcher is not None:
+            self.clip_watcher.on_keep_from(self.confirmer.keep_from_sec())
 
     def _judge_track(self, track_id: int) -> list[Range]:
         """트랙 하나를 빼기 규칙으로 판정하고 후보 구간을 돌려준다. 빠진 트랙은 빈 목록이다."""
@@ -135,7 +161,9 @@ class FlowJudge:
         ]
 
 
-def new_flow_judge(data: AnalysisInput, frame: tuple[int, int]) -> FlowJudge:
+def new_flow_judge(
+    data: AnalysisInput, frame: tuple[int, int], clip_watcher: ClipWatcher | None = None
+) -> FlowJudge:
     """입력 하나로 FlowJudge를 만든다. frame은 원본 영상의 (너비, 높이)다."""
     roi = build_roi(data, frame)
     near_edges = camera_side_edges(data.floor_corners)
@@ -148,7 +176,8 @@ def new_flow_judge(data: AnalysisInput, frame: tuple[int, int]) -> FlowJudge:
         is_trusted(trust_range(data.floor_corners, data.front_edge, data.damage_edges)),
     )
     width, height = roi.crop.reduced_size
-    return FlowJudge(scene, build_damage(data, scene.floor_map, scene.far_edges), width * height)
+    damage = build_damage(data, scene.floor_map, scene.far_edges)
+    return FlowJudge(scene, damage, width * height, clip_watcher)
 
 
 def confirm_line(number: int, confirmed: ConfirmedClip) -> dict:

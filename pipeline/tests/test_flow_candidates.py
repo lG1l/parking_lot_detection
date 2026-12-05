@@ -28,6 +28,7 @@ from pipeline.candidates.s5_clips.flow_candidates import (
     CONFIRM_LOG_FILE,
     new_flow_judge,
     run_flow_detection,
+    write_results,
 )
 
 FRAME_SIZE = (1920, 1080)
@@ -240,3 +241,32 @@ def test_구간과_기준_영역은_파일에_적힌_것과_같다(tmp_path, mon
     for (_, _, mine), (_, _, theirs) in zip(flow.scene.regions, loaded, strict=True):
         assert (mine is None) == (theirs is None)
         assert mine is None or (mine == theirs).all()
+
+
+class _Recorder:
+    """후보와 하한을 받은 순서대로 적는다."""
+
+    def __init__(self):
+        self.candidates = []
+        self.keep_from = []  # 후보를 받은 순간까지 알려진 하한 가운데 가장 늦은 것
+        self._latest = float("-inf")
+
+    def on_candidate(self, line):
+        self.candidates.append(line)
+        self.keep_from.append(self._latest)
+
+    def on_keep_from(self, time_sec):
+        self._latest = max(self._latest, time_sec)
+
+
+def test_확정된_후보는_파일의_줄과_같고_하한은_후보_시작보다_앞이다(tmp_path):
+    recorder = _Recorder()
+    input_path = _write_input(tmp_path, CORNERS)
+    flow = new_flow_judge(load_input(str(input_path), *FRAME_SIZE), FRAME_SIZE, recorder)
+    _play(flow, tmp_path / "tracks")
+    write_results(flow, str(tmp_path / "tracks"), str(tmp_path / "filter"), str(tmp_path / "clips"))
+
+    assert recorder.candidates == _read(tmp_path / "clips" / CANDIDATES_FILE)
+    assert recorder.candidates
+    for line, keep_from in zip(recorder.candidates, recorder.keep_from, strict=True):
+        assert keep_from <= line["start_sec"]
