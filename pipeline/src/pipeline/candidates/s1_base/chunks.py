@@ -244,6 +244,9 @@ def _compare_with_plain_read(path: str) -> None:
         # 화면을 통째로 들고 견주면 메모리가 크다. 픽셀 전체의 해시로 견준다 (한 픽셀만 달라도 달라진다)
         return hashlib.blake2b(image.tobytes(), digest_size=16).digest()
 
+    if os.environ.get("APP_MODE") == "aws":
+        _compare_nvdec_with_plain_read(path, digest)
+        return
     chunk_count = len(split_chunks(video_duration_sec(path)))
     chunked_count = plain_count = time_diff = image_diff = 0
     examples = []
@@ -270,6 +273,53 @@ def _compare_with_plain_read(path: str) -> None:
     if examples:
         print("처음 다른 것:")
         print("\n".join(examples))
+
+
+def _compare_nvdec_with_plain_read(path: str, digest: Callable[[Any], bytes]) -> None:
+    """NVDEC 청크 디코더를 기존 iter_analysis_frames(CPU)와 견준다. 화면은 쌓지 않고 합과 최댓값만 센다.
+
+    NVDEC과 CPU는 색 변환이 조금 달라 화면 해시가 같을 수 없다. 그래서 픽셀 차이를 숫자로 찍고,
+    같은 청크를 두 번 풀어 NVDEC끼리는 똑같은지 따로 본다.
+    """
+    from itertools import zip_longest
+
+    import numpy as np
+
+    from pipeline.candidates.s1_base.video import iter_analysis_frames
+
+    chunks = split_chunks(video_duration_sec(path))
+    chunked_count = plain_count = pixel_count = 0
+    time_diff_max = 0.0
+    diff_sum = np.zeros(3, dtype=np.int64)  # B, G, R 순서
+    diff_max = np.zeros(3, dtype=np.int64)
+    for chunked, plain in zip_longest(iter_chunked_frames(path), iter_analysis_frames(path)):
+        chunked_count += chunked is not None
+        plain_count += plain is not None
+        if chunked is None or plain is None:
+            continue
+        time_diff_max = max(time_diff_max, abs(chunked.time_sec - plain.time_sec))
+        diff = np.abs(chunked.image.astype(np.int16) - plain.image.astype(np.int16))
+        diff_sum += diff.sum(axis=(0, 1))
+        diff_max = np.maximum(diff_max, diff.max(axis=(0, 1)))
+        pixel_count += diff.shape[0] * diff.shape[1]
+    same = "같음" if chunked_count == plain_count else "다름"
+    means = [round(float(total) / max(pixel_count, 1), 3) for total in diff_sum]
+    print(f"청크 {len(chunks)}개 (청크 길이 {CHUNK_SEC}초, 디코더 {DECODER_COUNT}개, NVDEC)")
+    print(f"분석 프레임 수: 청크 디코더 {chunked_count}장 / 기존 {plain_count}장 → {same}")
+    print(f"같은 순번 프레임의 시각 차이 최대: {time_diff_max:.9f}초 (기준 0.001초 이하)")
+    print(f"픽셀 차이 B/G/R 평균 {means}, 최대 {diff_max.tolist()}")
+
+    for chunk in (chunks[len(chunks) // 2], chunks[-1]):
+        first = list(decode_chunk(path, chunk, transform=digest))
+        second = list(decode_chunk(path, chunk, transform=digest))
+        # 장 수가 다르면 남는 장은 시각·화면 모두 다른 것으로 센다
+        extra = abs(len(first) - len(second))
+        time_diff = sum(a[0] != b[0] for a, b in zip(first, second)) + extra
+        image_diff = sum(a[1] != b[1] for a, b in zip(first, second)) + extra
+        print(
+            f"청크 {chunk.index} 두 번 풀기: {len(first)}장 / {len(second)}장, "
+            f"시각이 다른 프레임 {time_diff}장, 화면이 다른 프레임 {image_diff}장 (기준 0장)"
+        )
 
 
 if __name__ == "__main__":
