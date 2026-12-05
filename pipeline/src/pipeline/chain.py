@@ -26,6 +26,7 @@ from pipeline.deidentify.mask import MaskError, run_mask
 from pipeline.deidentify.track import TrackError, run_track
 from pipeline.still import StillError, run_still
 from pipeline.vlm.call import CallError
+from pipeline.vlm.flow_score import OnDetected, run_flow_analysis
 from pipeline.vlm.score import SCORES_NAME, OnAnswer, run_score
 
 # 처음에 준비하는 후보 클립 수 (01장 1.6). 후보군 목록·파싱 실패 목록 각각이다 (D-68, D-93)
@@ -98,10 +99,31 @@ def run_score_job(
     )
 
 
-def run_analysis_job(video_path: str, input_path: str, weights_path: str, out_dir: str) -> None:
-    """작업 2: 후보 탐지 뒤에 VLM 점수를 매긴다."""
-    run_detection_job(video_path, input_path, weights_path, out_dir)
-    run_score_job(video_path, input_path, out_dir)
+def run_analysis_job(
+    video_path: str,
+    input_path: str,
+    weights_path: str,
+    out_dir: str,
+    on_answer: OnAnswer | None = None,
+    use_saved: bool = False,
+    on_detected: OnDetected | None = None,
+) -> None:
+    """작업 2: 후보 탐지 도중에 후보가 확정되는 대로 VLM 점수를 매긴다 (D-436).
+
+    on_detected는 후보 파일을 쓴 직후에 불린다 (AWS 모드의 워커가 버킷에 올리는 데 쓴다).
+    """
+    run_flow_analysis(
+        video_path,
+        input_path,
+        weights_path,
+        os.path.join(out_dir, DIR_TRACKS),
+        os.path.join(out_dir, DIR_FILTER),
+        os.path.join(out_dir, DIR_CANDIDATES),
+        os.path.join(out_dir, DIR_SCORES),
+        on_answer,
+        use_saved,
+        on_detected,
+    )
 
 
 def read_scores(out_dir: str) -> list[dict]:

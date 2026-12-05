@@ -8,11 +8,10 @@ import pytest
 from pipeline import chain
 from pipeline.vlm.call import CallError
 
-# chain이 부르는 순서대로의 실행 함수 여섯 개. 후보 탐지 세 단계는 흐름 길 하나가 됐다 (D-430)
+# chain이 부르는 순서대로의 실행 함수 다섯 개. 후보 탐지와 VLM 점수는 작업 경로 하나가 됐다 (D-436)
 STEP_NAMES = [
     "run_still",
-    "run_flow_detection",
-    "run_score",
+    "run_flow_analysis",
     "run_detect",
     "run_track",
     "run_mask",
@@ -45,7 +44,7 @@ def test_pick_top_one_of_each_list_and_empty():
 
 @pytest.fixture
 def fake_steps(monkeypatch):
-    """여섯 실행 함수를 부른 이름과 인자만 적는 가짜로 바꾼다. 적은 목록을 준다.
+    """다섯 실행 함수를 부른 이름과 인자만 적는 가짜로 바꾼다. 적은 목록을 준다.
 
     이름 붙여 준 인자는 calls.kwargs에 함수 이름별로 적는다.
     """
@@ -65,53 +64,55 @@ def fake_steps(monkeypatch):
     return calls
 
 
-def _fake_score(monkeypatch, calls, rows=None, error=None):
-    """run_score만 점수 파일을 쓰거나(rows) 오류를 내는(error) 가짜로 다시 바꾼다."""
+def _fake_analysis(monkeypatch, calls, rows=None, error=None):
+    """run_flow_analysis만 점수 파일을 쓰거나(rows) 오류를 내는(error) 가짜로 다시 바꾼다."""
 
-    def fake(video_path, input_path, candidates_path, out_dir, on_answer, use_saved):
-        # 한 번에 도는 명령은 답마다 부를 함수가 없고 저장된 답을 쓰지 않는다 (D-363 라-12)
-        assert on_answer is None and use_saved is False
-        calls.append(("run_score", (video_path, input_path, candidates_path, out_dir)))
+    def fake(*args):
+        scores_dir, on_answer, use_saved, on_detected = args[6:]
+        # 한 번에 도는 명령은 훅이 없고 저장된 답을 쓰지 않는다 (D-363 라-12)
+        assert on_answer is None and use_saved is False and on_detected is None
+        calls.append(("run_flow_analysis", args[:7]))
         if error:
             raise error
-        os.makedirs(out_dir)
-        with open(os.path.join(out_dir, chain.SCORES_NAME), "w") as f:
+        os.makedirs(scores_dir)
+        with open(os.path.join(scores_dir, chain.SCORES_NAME), "w") as f:
             f.writelines(json.dumps(row) + "\n" for row in rows)
 
-    monkeypatch.setattr(chain, "run_score", fake)
+    monkeypatch.setattr(chain, "run_flow_analysis", fake)
 
 
 def _run(tmp_path):
     return chain.main(["v.mp4", "in.json", "yolo.pt", "models", str(tmp_path)])
 
 
-def test_calls_six_steps_in_order(tmp_path, monkeypatch, fake_steps):
-    _fake_score(monkeypatch, fake_steps, rows=[_row("main", 2, 10), _row("main", 1, 30)])
+def test_calls_five_steps_in_order(tmp_path, monkeypatch, fake_steps):
+    _fake_analysis(monkeypatch, fake_steps, rows=[_row("main", 2, 10), _row("main", 1, 30)])
     assert _run(tmp_path) == 0
     assert [name for name, _ in fake_steps] == STEP_NAMES
     args = dict(fake_steps)
     # 탐지와 가리기가 같은 후보 번호 글을 받는다
     assert args["run_detect"][-1] == "1,2"
     assert args["run_mask"][-1] == "1,2"
-    # 후보 탐지는 단계별 폴더 셋을 받는다. 확인용 영상을 만드는 인자는 없다 (D-425)
+    # 작업 경로는 단계별 폴더 넷을 받는다. 확인용 영상을 만드는 인자는 없다 (D-425)
     out = str(tmp_path)
-    assert args["run_flow_detection"] == (
+    assert args["run_flow_analysis"] == (
         "v.mp4",
         "in.json",
         "yolo.pt",
         os.path.join(out, chain.DIR_TRACKS),
         os.path.join(out, chain.DIR_FILTER),
         os.path.join(out, chain.DIR_CANDIDATES),
+        os.path.join(out, chain.DIR_SCORES),
     )
 
 
 def test_no_candidates_ends_normally_without_masking(tmp_path, monkeypatch, fake_steps):
-    _fake_score(monkeypatch, fake_steps, rows=[])
+    _fake_analysis(monkeypatch, fake_steps, rows=[])
     assert _run(tmp_path) == 0
-    assert [name for name, _ in fake_steps] == STEP_NAMES[:3]
+    assert [name for name, _ in fake_steps] == STEP_NAMES[:2]
 
 
 def test_score_error_stops_chain(tmp_path, monkeypatch, fake_steps):
-    _fake_score(monkeypatch, fake_steps, error=CallError("LLM_API_KEY가 없다"))
+    _fake_analysis(monkeypatch, fake_steps, error=CallError("LLM_API_KEY가 없다"))
     assert _run(tmp_path) == 1
-    assert [name for name, _ in fake_steps] == STEP_NAMES[:3]
+    assert [name for name, _ in fake_steps] == STEP_NAMES[:2]

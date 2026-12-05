@@ -324,6 +324,22 @@ def print_lists(rows: list[dict]) -> None:
             print(line)
 
 
+def write_ranked(
+    clips: list[tuple[float, float]], results: list[CandidateScore], out_dir: str
+) -> None:
+    """번호순 결과에 순위를 매겨 점수 파일을 쓰고, 두 목록과 호출 수를 출력한다."""
+    rows = rank_scores(clips, [(r.score, r.reason) for r in results])
+    path = write_scores(out_dir, rows)
+    print_lists(rows)
+    print(
+        f"\n호출 {sum(r.calls for r in results)}회"
+        f" (형식 오류 {sum(r.format_errors for r in results)}회)"
+        f" · 토큰: 입력 {sum(r.input_tokens for r in results)}"
+        f" · 출력 {sum(r.output_tokens for r in results)}"
+    )
+    print(f"점수 파일 → {path}")
+
+
 def run_score(
     video_path: str,
     input_path: str,
@@ -363,16 +379,7 @@ def run_score(
         use_saved,
     )
 
-    rows = rank_scores(clips, [(r.score, r.reason) for r in results])
-    path = write_scores(out_dir, rows)
-    print_lists(rows)
-    print(
-        f"\n호출 {sum(r.calls for r in results)}회"
-        f" (형식 오류 {sum(r.format_errors for r in results)}회)"
-        f" · 토큰: 입력 {sum(r.input_tokens for r in results)}"
-        f" · 출력 {sum(r.output_tokens for r in results)}"
-    )
-    print(f"점수 파일 → {path}")
+    write_ranked(clips, results, out_dir)
 
 
 if __name__ == "__main__":
