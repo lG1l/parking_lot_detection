@@ -5,6 +5,7 @@
 """
 
 import math
+import os
 import threading
 from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass
@@ -105,7 +106,25 @@ def decode_chunk(
     fps: float = SAMPLING_FPS,
     transform: Callable[[Any], Any] | None = None,
 ) -> Iterator[tuple[float, Any]]:
-    """청크 하나를 풀어 (시각, 화면)을 차례로 내준다 (CPU, cv2.VideoCapture).
+    """청크 하나를 풀어 (시각, 화면)을 차례로 내준다.
+
+    APP_MODE=aws이면 GPU의 NVDEC으로, 그 밖에는 CPU(cv2)로 푼다. 부를 때마다 APP_MODE를 읽는다.
+    NVDEC이 실패하면 CPU로 넘기지 않고 오류를 그대로 올린다.
+    """
+    if os.environ.get("APP_MODE") == "aws":
+        from pipeline.candidates.s1_base import nvdec
+
+        return nvdec.decode_chunk_nvdec(path, chunk, fps, transform)
+    return _decode_chunk_cpu(path, chunk, fps, transform)
+
+
+def _decode_chunk_cpu(
+    path: str,
+    chunk: Chunk,
+    fps: float = SAMPLING_FPS,
+    transform: Callable[[Any], Any] | None = None,
+) -> Iterator[tuple[float, Any]]:
+    """청크 하나를 CPU(cv2.VideoCapture)로 풀어 (시각, 화면)을 차례로 내준다.
 
     transform을 주면 프레임을 풀자마자 적용한 결과를 화면 자리에 싣는다.
     탐지는 여기서 분석 크롭으로 잘라 줄인다. 원본 1080p를 들고 차례를 기다리면 청크 하나가 약 1.9GB이기 때문이다.
