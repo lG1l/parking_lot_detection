@@ -42,7 +42,9 @@ _PEER_COL = {"admin": "victim_user_id", "victim": "admin_user_id"}
 
 _ITEM = """
 SELECT c.id, a.name AS admin_name, v.name AS victim_name, c.created_at, c.accepted_at,
-       c.{name_col} AS case_name, c.{peer_col} AS peer_user_id, r.notices_seen_at
+       c.{name_col} AS case_name, c.{peer_col} AS peer_user_id, r.notices_seen_at,
+       EXISTS (SELECT 1 FROM cases k WHERE k.admin_user_id = c.admin_user_id
+                  AND k.victim_user_id = c.victim_user_id AND k.accepted_at IS NOT NULL) AS name_known
   FROM cases c JOIN users a ON a.id = c.admin_user_id
   JOIN users v ON v.id = c.victim_user_id
   LEFT JOIN chat_reads r ON r.user_id = :u AND r.peer_user_id = c.{peer_col}
@@ -50,11 +52,14 @@ SELECT c.id, a.name AS admin_name, v.name AS victim_name, c.created_at, c.accept
 """
 
 
-def _item(r) -> dict:
+def _item(r, role: str) -> dict:
     return {
         "id": r.id,
         "admin_name": r.admin_name,
-        "victim_name": r.victim_name,
+        # 피해자가 이 관리자의 사건을 한 번도 수락하지 않았으면 관리자에게 가린 이름을 준다 (D-206)
+        "victim_name": r.victim_name
+        if role == "victim" or r.name_known
+        else mask_name(r.victim_name),
         "case_name": r.case_name,
         "created_at": _iso(r.created_at),
         "accepted_at": _iso(r.accepted_at) if r.accepted_at else None,
@@ -134,8 +139,16 @@ def create_case(body: CaseBody, request: Request, user: Annotated[dict, Depends(
             ),
             {"a": user["id"], "v": victim.id, "n": body.case_name},
         ).one()
+        known = conn.execute(
+            text(
+                "SELECT EXISTS (SELECT 1 FROM cases WHERE admin_user_id = :a AND victim_user_id = :v "
+                "AND accepted_at IS NOT NULL)"
+            ),
+            {"a": user["id"], "v": victim.id},
+        ).scalar()
     access_log.write_access_log(access_log.CREATE_CASE, request, user_id=user["id"])
-    return {"id": row.id, "victim_name": victim.name, "created_at": _iso(row.created_at)}
+    name = victim.name if known else mask_name(victim.name)
+    return {"id": row.id, "victim_name": name, "created_at": _iso(row.created_at)}
 
 
 @router.get("/cases")
@@ -145,7 +158,7 @@ def list_cases(user: Annotated[dict, Depends(current_user)]):
             text(_item_sql(user["role"], " ORDER BY c.created_at DESC, c.id DESC")),
             {"u": user["id"]},
         ).all()
-    return {"items": [_item(r) for r in rows]}
+    return {"items": [_item(r, user["role"]) for r in rows]}
 
 
 @router.post("/cases/{case_id}/accept", status_code=204)
@@ -177,7 +190,7 @@ def rename_case(case_id: int, body: RenameBody, user: Annotated[dict, Depends(cu
         row = conn.execute(
             text(_item_sql(user["role"], " AND c.id = :c")), {"u": user["id"], "c": case_id}
         ).one()
-    return _item(row)
+    return _item(row, user["role"])
 
 
 @router.delete("/cases/{case_id}", status_code=204)
