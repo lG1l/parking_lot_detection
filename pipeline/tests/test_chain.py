@@ -116,3 +116,9 @@ def test_score_error_stops_chain(tmp_path, monkeypatch, fake_steps):
     _fake_analysis(monkeypatch, fake_steps, error=CallError("LLM_API_KEY가 없다"))
     assert _run(tmp_path) == 1
     assert [name for name, _ in fake_steps] == STEP_NAMES[:2]
+
+
+def test_masking_job_turns_off_preview_video(tmp_path, fake_steps):
+    # 작업 경로는 확인용 영상 cNN_boxes.mp4를 만들지 않는다 (D-437)
+    chain.run_masking_job("v.mp4", "in.json", "models", str(tmp_path), [1, 2])
+    assert fake_steps.kwargs["run_detect"] == {"write_preview": False}

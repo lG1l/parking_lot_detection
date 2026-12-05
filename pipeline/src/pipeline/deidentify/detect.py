@@ -289,15 +289,21 @@ def run_detect(
     model_dir: str,
     out_dir: str,
     numbers_text: str | None,
+    write_preview: bool = True,
 ) -> None:
-    """고른 후보의 모든 프레임을 탐지해 deid_boxes.jsonl과 후보별 확인용 영상을 쓴다."""
+    """고른 후보의 모든 프레임을 탐지해 deid_boxes.jsonl과 후보별 확인용 영상을 쓴다.
+
+    write_preview를 끄면 확인용 영상 cNN_boxes.mp4를 만들지 않는다 (D-437).
+    탐지 파일과 찍는 통계는 켰을 때와 같다.
+    """
     width, height = video_size(video_path)
     data = load_input(input_path, width, height)
     roi = build_roi(data, (width, height))
     crop, display = roi.crop.rect, roi.display.rect
-    view = even_rect(crop)  # 확인용 영상 크기. H.264는 짝수 크기만 받는다
-    size = (view[2] - view[0], view[3] - view[1])
-    fps = video_fps(video_path)
+    if write_preview:
+        view = even_rect(crop)  # 확인용 영상 크기. H.264는 짝수 크기만 받는다
+        size = (view[2] - view[0], view[3] - view[1])
+        fps = video_fps(video_path)
 
     all_clips = load_clips(candidates_path)
     if not all_clips:
@@ -331,13 +337,14 @@ def run_detect(
             for number in [n for n in writers if n not in frame_numbers]:
                 writers.pop(number).close()  # 이 프레임이 안 들어가는 후보는 끝났다
             for number in frame_numbers:
-                if number not in writers:
-                    out_path = os.path.join(out_dir, f"c{number:02d}_boxes.mp4")
-                    writers[number] = H264Writer(
-                        out_path, size, fps, video_path, all_clips[number - 1]
-                    )
-                label = f"c{number:02d} {frame.time_sec:.2f}s face {faces} plate {plates}"
-                writers[number].write(draw_preview(frame.image, dets, view, display, label))
+                if write_preview:
+                    if number not in writers:
+                        out_path = os.path.join(out_dir, f"c{number:02d}_boxes.mp4")
+                        writers[number] = H264Writer(
+                            out_path, size, fps, video_path, all_clips[number - 1]
+                        )
+                    label = f"c{number:02d} {frame.time_sec:.2f}s face {faces} plate {plates}"
+                    writers[number].write(draw_preview(frame.image, dets, view, display, label))
                 stat = stats[number]
                 stat[0] += 1
                 stat[1] += faces
