@@ -13,7 +13,14 @@ from collections.abc import Callable
 
 import numpy as np
 
-from pipeline.candidates.s1_base.chunks import CHUNK_SEC, DECODER_COUNT, Chunk
+from pipeline.candidates.s1_base.chunks import (
+    CHUNK_SEC,
+    DECODER_COUNT,
+    Chunk,
+    decode_chunk,
+    split_chunks,
+    video_duration_sec,
+)
 from pipeline.candidates.s1_base.crop import Crop
 from pipeline.candidates.s1_base.inputs import AnalysisInput, load_input
 from pipeline.candidates.s1_base.preview import video_size
@@ -40,6 +47,7 @@ CHUNK_WAIT_LIMIT_BYTES = 4 * 1024**3
 
 # 꺼낸 경로 (frames_check.jsonl의 path)
 PATH_HELD = "held"  # 쥐고 있던 것에서 꺼냈다
+PATH_REDECODE = "redecode"  # 쥐고 있지 않은 프레임이 있어 걸친 청크를 다시 풀어 꺼냈다
 
 CHECK_FILE = "frames_check.jsonl"
 _BGR_BYTES = 3  # 픽셀 하나의 바이트 수
@@ -137,21 +145,47 @@ class FrameKeep:
         self._bytes -= self._images.pop(index).nbytes
 
 
+def redecode_crops(
+    video_path: str, crop_rect: Rect, start_sec: float, end_sec: float, times: list[float]
+) -> list[np.ndarray]:
+    """클립에 걸친 청크를 다시 풀어, times의 시각에 해당하는 프레임의 원본 크롭을 그 순서대로 돌려준다.
+
+    청크 경계와 프레임 고르기는 탐지와 같은 것(split_chunks, decode_chunk)을 써서 시각이 정확히 같다.
+    같은 시각의 프레임이 없으면 다른 프레임으로 대신하지 않고 오류를 낸다.
+    """
+    x1, y1, x2, y2 = crop_rect
+    wanted = set(times)
+    found: dict[float, np.ndarray] = {}
+    chunks = split_chunks(video_duration_sec(video_path))
+    for chunk in chunks_over(chunks, start_sec, end_sec):
+        for time_sec, image in decode_chunk(video_path, chunk):
+            if time_sec in wanted:
+                # 복사하지 않으면 잘라낸 조각이 원본 화면 전체를 메모리에 붙잡아 둔다
+                found[time_sec] = image[y1:y2, x1:x2].copy()
+    missing = [t for t in times if t not in found]
+    if missing:
+        raise RuntimeError(f"다시 푼 청크에 없는 프레임 시각이 있습니다: {missing}")
+    return [found[t] for t in times]
+
+
 class FrameTaker:
     """후보가 확정될 때마다 그 후보의 안내 프레임과 판정 프레임을 꺼내 on_frames에 넘긴다.
 
     FlowJudge의 clip_watcher로 쓴다. 고르는 규칙은 영상을 따로 푸는 길(iter_candidate_frames)과 같은
-    pick_frames다.
+    pick_frames다. 고른 프레임을 모두 쥐고 있으면 거기서 꺼내고, 한 장이라도 없으면 걸친 청크를
+    다시 풀어 전부 거기서 꺼낸다. 후보 하나 안에서 두 경로를 섞지 않는다.
     """
 
     def __init__(
         self,
         keep: FrameKeep,
+        video_path: str,
         data: AnalysisInput,
         crop_rect: Rect,
         on_frames: Callable[[CandidateFrames, str], None],
     ) -> None:
         self._keep = keep
+        self._video_path = video_path
         self._data = data
         self._crop_rect = crop_rect
         self._on_frames = on_frames
@@ -165,9 +199,18 @@ class FrameTaker:
         self._count += 1
         times = self._keep.times()
         picks = pick_frames(times, line)
+        path = PATH_HELD
         images = self._keep.take(picks)
         if images is None:
-            raise RuntimeError(f"후보 {self._count}: 쥐고 있지 않은 프레임이 있습니다")
+            path = PATH_REDECODE
+            # 보관함의 잠금 밖에서 푼다. 푸는 동안에도 디코더 쪽은 계속 넣는다
+            images = redecode_crops(
+                self._video_path,
+                self._crop_rect,
+                line["start_sec"],
+                line["end_sec"],
+                [times[i] for i in picks],
+            )
         if self._guide is None and self._keep.first is not None:
             # 안내 프레임은 영상 첫 프레임이고 모든 후보가 같은 것을 쓴다 (D-373)
             self._guide = make_guide(self._keep.first, self._data, self._crop_rect)
@@ -177,7 +220,7 @@ class FrameTaker:
         result = CandidateFrames(
             self._count, line["start_sec"], line["end_sec"], self._guide, frames
         )
-        self._on_frames(result, PATH_HELD)
+        self._on_frames(result, path)
 
 
 def _digest(image: np.ndarray | None) -> str | None:
@@ -214,7 +257,7 @@ def check_frames(
     def on_frames(frames: CandidateFrames, path: str) -> None:
         taken[(frames.start_sec, frames.end_sec)] = (path, frames_digest(frames))
 
-    flow = new_flow_judge(data, size, FrameTaker(keep, data, crop.rect, on_frames))
+    flow = new_flow_judge(data, size, FrameTaker(keep, video_path, data, crop.rect, on_frames))
     tracks_dir = os.path.join(out_dir, DIR_TRACKS)
     candidates_dir = os.path.join(out_dir, DIR_CANDIDATES)
     make_track_preview(
@@ -254,4 +297,7 @@ def check_frames(
         f.writelines(json.dumps(line, ensure_ascii=False) + "\n" for line in lines)
     same = sum(line["same_times"] and line["same_pixels"] and line["same_guide"] for line in lines)
     held = sum(line["path"] == PATH_HELD for line in lines)
-    print(f"후보 {len(lines)}개 · 쥐는 경로 {held}개 · 기존 방식과 같음 {same}개")
+    print(
+        f"후보 {len(lines)}개 · 쥐는 경로 {held}개 · 다시 푸는 경로 {len(lines) - held}개"
+        f" · 기존 방식과 같음 {same}개"
+    )

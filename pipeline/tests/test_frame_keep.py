@@ -2,7 +2,15 @@ import numpy as np
 import pytest
 
 from pipeline.candidates.s1_base.chunks import split_chunks
-from pipeline.vlm.frame_keep import FrameKeep, chunks_over, waiting_chunk_count
+from pipeline.vlm import frame_keep
+from pipeline.vlm.frame_keep import (
+    PATH_HELD,
+    PATH_REDECODE,
+    FrameKeep,
+    FrameTaker,
+    chunks_over,
+    waiting_chunk_count,
+)
 
 GB = 1024**3
 
@@ -59,3 +67,38 @@ def test_상한을_넘으면_오래된_프레임부터_버린다():
 def test_클립이_걸친_청크를_찾는다(start_sec, end_sec, expected):
     chunks = split_chunks(100.0, 30)
     assert [chunk.index for chunk in chunks_over(chunks, start_sec, end_sec)] == expected
+
+
+FRAME = np.zeros((2, 2, 3), np.uint8)
+# 0.0~0.9초 프레임 10장, 클립은 0.2~0.7초. 후보 구간이 없어 클립의 첫 프레임 한 장을 고른다
+LINE = {"start_sec": 0.2, "end_sec": 0.7, "likely_moments": [], "motion_ranges": []}
+
+
+@pytest.mark.parametrize(
+    ("keep_from", "expected_path", "expected_value"),
+    [(0.0, PATH_HELD, 2), (0.5, PATH_REDECODE, 99)],
+)
+def test_쥐고_있으면_거기서_꺼내고_한_장이라도_없으면_다시_풀어_꺼낸다(
+    monkeypatch, keep_from, expected_path, expected_value
+):
+    asked = []
+
+    def fake_redecode(video_path, crop_rect, start_sec, end_sec, times):
+        asked.append((start_sec, end_sec, times))
+        return [FRAME + 99 for _ in times]
+
+    monkeypatch.setattr(frame_keep, "redecode_crops", fake_redecode)
+    monkeypatch.setattr(frame_keep, "make_guide", lambda image, data, rect: image)
+    keep = FrameKeep()
+    for index in range(10):
+        keep.put(index, index / 10, FRAME + index)
+    got = []
+    taker = FrameTaker(keep, "v.mp4", None, (0, 0, 2, 2), lambda f, path: got.append((f, path)))
+
+    taker.on_keep_from(keep_from)
+    taker.on_candidate(LINE)
+
+    frames, path = got[0]
+    assert path == expected_path
+    assert [(f.time_sec, int(f.image[0, 0, 0])) for f in frames.frames] == [(0.2, expected_value)]
+    assert asked == ([] if path == PATH_HELD else [(0.2, 0.7, [0.2])])
