@@ -17,6 +17,7 @@ from dataclasses import dataclass
 from pipeline.candidates.s1_base.video import SAMPLING_FPS
 from pipeline.candidates.s3_tracks.yolo_switch import YOLO_BEFORE_SEC
 from pipeline.candidates.s5_clips.candidate_clips import (
+    CLIP_MARGIN_SEC,
     CLIP_MAX_SEC,
     CLIP_TIME_DIGITS,
     MERGE_GAP_SEC,
@@ -150,6 +151,18 @@ class ClipConfirmer:
             index += count
             self._done_bundles += 1
         return confirmed
+
+    def keep_from_sec(self) -> float:
+        """앞으로 확정될 클립은 이 시각보다 앞의 프레임을 쓰지 않는다 (D-435 "쥐는 범위").
+
+        새 후보 구간이 생길 수 있는 가장 이른 시각은 다음 셋 가운데 가장 이른 것이다:
+        확정선(앞으로 나올 줄), 아직 판정하지 않은 트랙의 첫 줄, 아직 확정하지 않은 묶음의 시작.
+        클립은 거기서 앞뒤 여유만큼 앞에서 시작하고, 시작을 0.1초로 반올림하면서 그만큼 더 당겨질 수 있다.
+        """
+        waiting = [first for track_id, first in self._first.items() if track_id not in self._judged]
+        bundles = merge_near(join_overlapping([r for rs in self._kept.values() for r in rs]))
+        pending = [start for start, _ in bundles[self._done_bundles :]]
+        return min([self._line_sec, *waiting, *pending]) - CLIP_MARGIN_SEC - ROUND_SLACK_SEC
 
     def _range_closed(self) -> bool:
         """마지막 YOLO 구간의 끝이 정해졌는지. 꺼진 뒤에도 확정선이 끝을 넘기 전에는 같은 구간이 늘어날 수 있다."""

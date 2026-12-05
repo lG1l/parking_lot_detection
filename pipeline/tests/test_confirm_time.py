@@ -208,3 +208,25 @@ def test_영상이_끝나면_남은_트랙과_묶음을_모두_eof로_확정한�
     # 클립 끝을 영상 길이로 자르는 것은 여기서만 필요하다
     assert video.clips() == make_clips(video.kept, video.now)
     assert video.clips()[0].end_sec == pytest.approx(video.now)
+
+
+@pytest.mark.parametrize(
+    ("yolo_on", "first_line", "judged_range", "expected"),
+    [
+        # D-435의 하한 예시 표. 100초에 해당하는 시각이 BASE다
+        (False, None, None, BASE - YOLO_BEFORE_SEC),  # 기다리는 것 없음 → 확정선
+        (True, BASE - 28, None, BASE - 28),  # 판정 안 된 트랙의 첫 줄
+        (False, BASE - 60, (BASE - 60, BASE - 45), BASE - 60),  # 확정 안 된 묶음의 시작
+    ],
+)
+def test_하한은_가장_이른_시각에서_클립_앞뒤_여유와_반올림_여유를_뺀다(
+    yolo_on, first_line, judged_range, expected
+):
+    confirmer = ClipConfirmer()
+    lines = [] if first_line is None else [(1, first_line)]
+    confirmer.step(BASE, [BASE] if yolo_on else [], yolo_on, lines)
+    if judged_range is not None:
+        # 판정은 끝났지만 due_clips()를 부르기 전이라 묶음이 아직 확정되지 않았다
+        confirmer.set_judged(1, [judged_range])
+
+    assert confirmer.keep_from_sec() == pytest.approx(expected - CLIP_MARGIN_SEC - ROUND_SLACK_SEC)
