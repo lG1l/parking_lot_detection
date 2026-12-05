@@ -65,9 +65,12 @@ def _decode_from_before(path: str, chunk: Chunk) -> Iterator[tuple[float, Any]]:
     packets: Iterable[Any] = demuxer
     if chunk.index > 0:
         # Seek는 초가 아니라 프레임 순번을 받고, 그 순번 앞의 키프레임에 선다.
-        # 돌려준 첫 패킷(키프레임)도 풀어야 하므로 앞에 붙인다
+        # 순번은 실제 프레임 시각으로 찾는다. 초 × 평균 fps로 구하면 fps가 바뀌는 영상에서
+        # 청크 시작보다 뒤에 서서 첫 프레임을 놓친다
         target = chunk.start_sec - _SEEK_BACK_SEC
-        packets = chain([demuxer.Seek(int(target * demuxer.FrameRate()))], demuxer)
+        index = nvc.SimpleDecoder(path, gpu_id=0).get_index_from_time_in_seconds(target)
+        # 돌려준 첫 패킷(키프레임)도 풀어야 하므로 앞에 붙인다
+        packets = chain([demuxer.Seek(index)], demuxer)
     first = True
     for packet in packets:
         for frame in decoder.Decode(packet):
