@@ -293,7 +293,7 @@ def run_detect(
 ) -> None:
     """고른 후보의 모든 프레임을 탐지해 deid_boxes.jsonl과 후보별 확인용 영상을 쓴다.
 
-    write_preview를 끄면 확인용 영상 cNN_boxes.mp4를 만들지 않는다 (D-437).
+    write_preview를 끄면 확인용 영상 cNN_boxes.mp4를 만들지 않는다 (D-438).
     탐지 파일과 찍는 통계는 켰을 때와 같다.
     """
     width, height = video_size(video_path)

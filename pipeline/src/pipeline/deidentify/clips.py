@@ -29,7 +29,7 @@ from pipeline.vlm.frames import load_clips
 _TIME_EPS = 1e-6
 # 읽을 구간으로 건너뛸 때 구간 시작보다 이만큼 앞으로 간다 (초).
 # 건너뛴 자리가 조금 어긋나도 구간의 첫 프레임을 놓치지 않게 하기 위해서다.
-# 청크 디코더(candidates/s1_base/chunks.py)와 같은 값이다. 바꾸면 함께 고친다 (D-427, D-437)
+# 청크 디코더(candidates/s1_base/chunks.py)와 같은 값이다. 바꾸면 함께 고친다 (D-427, D-438)
 _SEEK_BACK_SEC = 2.0
 
 Rect = tuple[int, int, int, int]  # x1, y1, x2, y2 (원본 픽셀)
@@ -71,7 +71,7 @@ def clip_numbers_at(time_sec: float, clips: list[Clip]) -> list[int]:
 
 
 def read_ranges(clips: list[Clip]) -> list[Clip]:
-    """영상에서 읽을 구간을 시작 시각순으로 돌려준다 (D-437).
+    """영상에서 읽을 구간을 시작 시각순으로 돌려준다 (D-438).
 
     클립을 시작 시각순으로 놓고 겹치거나 맞닿는 것끼리 합친 것이다.
     받은 목록은 바꾸지 않는다. 클립 번호는 받은 목록의 순서이기 때문이다.
@@ -96,7 +96,7 @@ def seek_target(position_sec: float, range_start: float) -> float | None:
 
 
 def check_first_frame_after_seek(time_sec: float, range_start: float) -> None:
-    """건너뛴 뒤 처음 읽은 프레임이 구간 시작보다 앞이 아니면 멈춘다 (D-437 결정 3).
+    """건너뛴 뒤 처음 읽은 프레임이 구간 시작보다 앞이 아니면 멈춘다 (D-438 결정 3).
 
     앞이 아니면 구간의 첫 프레임을 이미 지나쳤을 수 있다.
     빠진 채로 계속하면 가리지 않은 프레임이 클립에서 빠진다.
@@ -113,7 +113,7 @@ def iter_clip_frames(video_path: str, clips: list[Clip]) -> Iterator[ClipFrame]:
 
     프레임을 번호가 아니라 영상이 알려 주는 시각으로 고른다. 프레임이 빠진 영상에서
     구간이 밀리지 않게 하기 위해서다 (D-300과 같은 방식).
-    클립 사이의 빈 곳은 읽지 않고 건너뛴다 (D-437). 내주는 프레임은 처음부터 다 읽을 때와 같다.
+    클립 사이의 빈 곳은 읽지 않고 건너뛴다 (D-438). 내주는 프레임은 처음부터 다 읽을 때와 같다.
     """
     cap = cv2.VideoCapture(video_path)
     if not cap.isOpened():

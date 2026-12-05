@@ -150,7 +150,7 @@ def run_masking_job(
     mask_boxes_path = os.path.join(deid_dir, MASK_BOXES_NAME)
     # 기존 명령은 후보 번호를 "1,2,3" 꼴의 글로 받는다
     numbers_text = ",".join(str(n) for n in numbers)
-    # 확인용 영상은 사람이 눈으로 볼 때만 쓴다. 작업 경로에서는 만들지 않는다 (D-437)
+    # 확인용 영상은 사람이 눈으로 볼 때만 쓴다. 작업 경로에서는 만들지 않는다 (D-438)
     run_detect(
         video_path,
         input_path,
