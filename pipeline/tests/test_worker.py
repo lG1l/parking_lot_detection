@@ -397,18 +397,28 @@ def test_s3_store_local_mode_does_nothing(tmp_path):
 RAW_KEY = "videos/7/original.mp4"
 
 
-def _resume_setup(monkeypatch, status, candidate_ids):
-    """stage2 처리의 탐지·점수·결과 쓰기·클립·DB를 가짜로 바꾸고 부른 순서를 적는 목록을 준다."""
+def _resume_setup(monkeypatch, status, candidate_ids, analysis_error=None):
+    """stage2 처리의 분석·점수·결과 쓰기·클립·DB를 가짜로 바꾸고 부른 순서를 적는 목록을 준다.
+
+    analysis_error를 주면 가짜 분석이 on_detected를 부른 뒤 그 오류로 끝난다.
+    """
     calls = []
 
-    def fake_detection(video_path, input_path, weights_path, out_dir):
-        calls.append("detect")
+    def fake_analysis(
+        video_path, input_path, weights_path, out_dir, on_answer, use_saved, on_detected
+    ):
+        # 불리는 순간 작업 폴더에 답 파일이 있는지도 적는다 (탐지 전에 가져오는지 보려는 것이다)
+        answers_path = Path(out_dir) / stage2.DIR_SCORES / stage2.ANSWERS_NAME
+        calls.append(f"analysis(use_saved={use_saved}, answers={answers_path.is_file()})")
         path = Path(out_dir) / stage2.DIR_CANDIDATES / stage2.CANDIDATES_NAME
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(json.dumps(_candidate_line(50.0, 60.0)) + "\n")
         tracks_path = Path(out_dir) / stage2.DIR_TRACKS / stage2.TRACKS_NAME
         tracks_path.parent.mkdir(parents=True, exist_ok=True)
         tracks_path.write_text("tracks\n")
+        on_detected()
+        if analysis_error is not None:
+            raise analysis_error
 
     def fake_score(video_path, input_path, out_dir, on_answer, use_saved):
         calls.append(f"score(use_saved={use_saved})")
@@ -433,7 +443,7 @@ def _resume_setup(monkeypatch, status, candidate_ids):
     monkeypatch.setattr(
         stage2.db, "insert_candidates", lambda *args: calls.append("insert_candidates")
     )
-    monkeypatch.setattr(stage2, "run_detection_job", fake_detection)
+    monkeypatch.setattr(stage2, "run_analysis_job", fake_analysis)
     monkeypatch.setattr(stage2, "run_score_job", fake_score)
     monkeypatch.setattr(stage2, "write_results", lambda *args: calls.append("write_results"))
     monkeypatch.setattr(stage2, "make_clips", fake_make_clips)
@@ -443,7 +453,7 @@ def _resume_setup(monkeypatch, status, candidate_ids):
 
 @mock_aws
 def test_resume_stage2_from_empty_bucket(tmp_path, monkeypatch):
-    # 켬·후보 행 없음·버킷 비어 있음: 탐지 → 후보 목록 올리기 → 점수(저장된 답 쓰기 켬)
+    # 켬·후보 행 없음·버킷 비어 있음: 분석(저장된 답 쓰기 켬) → 결과 쓰기. 후보 목록은 분석 안에서 올린다
     store = _s3_store()
     store.client.put_object(Bucket="p-raw", Key=RAW_KEY, Body=b"video")
     calls = _resume_setup(monkeypatch, "stage1_done", [])
@@ -451,12 +461,60 @@ def test_resume_stage2_from_empty_bucket(tmp_path, monkeypatch):
 
     assert stage2.handle_stage2(None, tmp_path, 42, "w.pt", "models", mode) is True
 
-    assert calls == ["detect", "score(use_saved=True)", "write_results"]
+    assert calls == ["analysis(use_saved=True, answers=False)", "write_results"]
     assert paths.raw_video_path(tmp_path, RAW_KEY).read_bytes() == b"video"
+    _assert_detected_uploaded(store)
+
+
+def _assert_detected_uploaded(store):
+    """가짜 분석이 쓴 후보 목록과 트랙 결과가 분석 결과 버킷에 있다."""
     uploaded = store.client.get_object(Bucket="p-analysis", Key=s3_store.candidates_key(7))
     assert json.loads(uploaded["Body"].read()) == _candidate_line(50.0, 60.0)
     uploaded = store.client.get_object(Bucket="p-analysis", Key=s3_store.tracks_key(7))
     assert uploaded["Body"].read() == b"tracks\n"
+
+
+@mock_aws
+def test_resume_stage2_fetches_answers_before_detection(tmp_path, monkeypatch):
+    # 켬·버킷에 답 파일만 있음(후보 목록 없음): 분석이 불리는 순간 작업 폴더에 그 답이 있다 (D-436 결정 6)
+    store = _s3_store()
+    store.client.put_object(Bucket="p-raw", Key=RAW_KEY, Body=b"video")
+    answer = json.dumps({"start_sec": 50.0, "end_sec": 60.0, "vlm_score": 7, "reason": "이유"})
+    store.client.put_object(Bucket="p-analysis", Key=s3_store.answers_key(7), Body=answer + "\n")
+    calls = _resume_setup(monkeypatch, "stage2_running", [])
+    mode = s3_store.Mode(store, resume=True)
+
+    assert stage2.handle_stage2(None, tmp_path, 42, "w.pt", "models", mode) is True
+
+    assert calls == ["analysis(use_saved=True, answers=True)", "write_results"]
+    out_dir = paths.job_dir(tmp_path, 42)
+    assert read_answers(str(out_dir / stage2.DIR_SCORES)) == {(50.0, 60.0): (7, "이유")}
+    _assert_detected_uploaded(store)
+
+
+@mock_aws
+def test_resume_stage2_vlm_error_keeps_detection_in_bucket(tmp_path, monkeypatch):
+    # 분석이 후보 파일을 쓴 뒤 VLM 오류로 끝난다: 결과 쓰기는 없고 버킷에 탐지 결과가 남는다 (D-436 결정 5)
+    store = _s3_store()
+    store.client.put_object(Bucket="p-raw", Key=RAW_KEY, Body=b"video")
+    error = _status_error(openai.RateLimitError, 429)
+    calls = _resume_setup(monkeypatch, "stage1_done", [], analysis_error=error)
+    mode = s3_store.Mode(store, resume=True)
+
+    with pytest.raises(stage2.StoppedError, match="분석"):
+        stage2.handle_stage2(None, tmp_path, 42, "w.pt", "models", mode)
+
+    assert calls == ["analysis(use_saved=True, answers=False)"]
+    _assert_detected_uploaded(store)
+
+    # 다시 받으면 버킷의 후보 목록으로 탐지를 건너뛰고 점수만 부른다
+    calls.clear()
+    job = SimpleNamespace(
+        status="stage2_running", video_id=7, s3_key=RAW_KEY, input_completed_at="2026-01-01"
+    )
+    monkeypatch.setattr(stage2.db, "read_job", lambda engine, job_id: job)
+    assert stage2.handle_stage2(None, tmp_path, 42, "w.pt", "models", mode) is True
+    assert calls == ["score(use_saved=True)", "write_results"]
 
 
 @mock_aws

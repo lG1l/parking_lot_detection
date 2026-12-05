@@ -37,7 +37,6 @@ from pipeline.chain import (
     READY_CLIPS,
     TRACKS_NAME,
     run_analysis_job,
-    run_detection_job,
     run_masking_job,
     run_score_job,
 )
@@ -253,6 +252,7 @@ def require_candidates(storage: Path, job_id: int, job, mode: Mode) -> None:
 def resume_analysis(storage: Path, job_id: int, job, weights_path: str, mode: Mode) -> None:
     """순서 2~3: 버킷에 후보 목록이 있으면 탐지를 건너뛰고, 답이 있는 후보는 VLM을 부르지 않는다.
 
+    후보 목록이 없으면 탐지 도중에 후보가 확정되는 대로 VLM을 부른다 (D-436).
     후보 목록과 트랙 결과 파일은 만들자마자, VLM 답은 하나 적을 때마다 분석 결과 버킷에 올린다 (라-9).
     """
     out_dir = job_dir(storage, job_id)
@@ -266,21 +266,33 @@ def resume_analysis(storage: Path, job_id: int, job, weights_path: str, mode: Mo
     def upload_answers(path: str) -> None:
         s3_store.upload_resume_file(mode.store, Path(path), answers_key)
 
+    def upload_detected() -> None:
+        # 트랙 결과를 먼저 올린다. 후보 목록이 버킷에 있으면 트랙 결과도 있어야 탐지를 건너뛸 수 있다
+        s3_store.upload_resume_file(
+            mode.store, out_dir / DIR_TRACKS / TRACKS_NAME, s3_store.tracks_key(job.video_id)
+        )
+        s3_store.upload_resume_file(mode.store, candidates_path, candidates_key)
+
     with stopping_at("분석"):
-        if s3_store.fetch_resume_file(mode.store, candidates_key, candidates_path):
-            print(f"job {job_id}: 후보 목록을 버킷에서 가져왔다 (탐지를 건너뛴다)", flush=True)
-            require_tracks(storage, job_id, job, mode)
-        else:
-            run_detection_job(video_path, input_path, weights_path, str(out_dir))
-            # 트랙 결과를 먼저 올린다. 후보 목록이 버킷에 있으면 트랙 결과도 있어야 탐지를 건너뛸 수 있다
-            s3_store.upload_resume_file(
-                mode.store, out_dir / DIR_TRACKS / TRACKS_NAME, s3_store.tracks_key(job.video_id)
-            )
-            s3_store.upload_resume_file(mode.store, candidates_path, candidates_key)
+        # 답 파일은 탐지보다 먼저 가져온다. 탐지 도중에 확정된 후보가 저장된 답을 쓴다 (D-436 결정 6)
         if not s3_store.fetch_resume_file(mode.store, answers_key, answers_path):
             # 버킷에 있는 것이 기준이다. 올리지 못한 채 작업 폴더에만 남은 답은 쓰지 않는다
             answers_path.unlink(missing_ok=True)
-        run_score_job(video_path, input_path, str(out_dir), upload_answers, use_saved=True)
+        if s3_store.fetch_resume_file(mode.store, candidates_key, candidates_path):
+            print(f"job {job_id}: 후보 목록을 버킷에서 가져왔다 (탐지를 건너뛴다)", flush=True)
+            require_tracks(storage, job_id, job, mode)
+            run_score_job(video_path, input_path, str(out_dir), upload_answers, use_saved=True)
+        else:
+            # 트랙 결과와 후보 목록은 VLM 오류가 올라오기 전에 올라간다 (D-436 결정 5)
+            run_analysis_job(
+                video_path,
+                input_path,
+                weights_path,
+                str(out_dir),
+                upload_answers,
+                use_saved=True,
+                on_detected=upload_detected,
+            )
 
 
 def resume_clips(
