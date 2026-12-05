@@ -62,15 +62,42 @@ def test_create_case_and_list_for_both_accounts():
         "/api/cases", json={"victim_login_id": "victim1", "case_name": "사건"}
     )  # 다시 초대하면 새 사건
     assert first.status_code == 201
-    assert first.json()["victim_name"] == "홍길동"
+    assert first.json()["victim_name"] == "홍*동"  # 수락 전에는 가린 이름 (D-206)
     assert second.json()["id"] != first.json()["id"]
     assert "create_case" in actions()
 
     expected = [second.json()["id"], first.json()["id"]]
-    for c in [admin, victim]:
+    for c, victim_name in [(admin, "홍*동"), (victim, "홍길동")]:
         items = c.get("/api/cases").json()["items"]
         assert [i["id"] for i in items] == expected
-        assert items[0]["admin_name"] == "관리자" and items[0]["victim_name"] == "홍길동"
+        assert items[0]["admin_name"] == "관리자" and items[0]["victim_name"] == victim_name
+
+
+def test_victim_name_is_masked_until_accepted():
+    """관리자는 피해자가 자기 사건을 한 번이라도 수락해야 실명을 본다 (D-206)"""
+    admin = login("admin1", "admin", "관리자")
+    victim = login("victim1", "victim", "홍길동")
+    other = login("admin2", "admin", "다른관리자")
+    first = admin.post(
+        "/api/cases", json={"victim_login_id": "victim1", "case_name": "사건"}
+    ).json()
+    other.post("/api/cases", json={"victim_login_id": "victim1", "case_name": "사건"})
+    assert (
+        admin.patch(f"/api/cases/{first['id']}", json={"case_name": "새"}).json()["victim_name"]
+        == "홍*동"
+    )
+
+    victim.post(f"/api/cases/{first['id']}/accept")
+    assert [i["victim_name"] for i in admin.get("/api/cases").json()["items"]] == ["홍길동"]
+    # 다시 초대한 사건은 수락 전이어도 이미 아는 이름이다
+    again = admin.post("/api/cases", json={"victim_login_id": "victim1", "case_name": "또"}).json()
+    assert again["victim_name"] == "홍길동"
+    assert [i["victim_name"] for i in admin.get("/api/cases").json()["items"]] == [
+        "홍길동",
+        "홍길동",
+    ]
+    # 다른 관리자의 사건 수락은 영향이 없다
+    assert [i["victim_name"] for i in other.get("/api/cases").json()["items"]] == ["홍*동"]
 
 
 def test_peer_user_id_is_the_other_account():
