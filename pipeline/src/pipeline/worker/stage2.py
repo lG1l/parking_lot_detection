@@ -1,6 +1,6 @@
 """stage2·next_batch 메시지 처리 (10-다, D-362).
 
-stage2: 후보 탐지 + VLM 점수 → candidates → 가린 클립 → ready.
+stage2: 후보 탐지 + VLM 점수 → candidates → 묶음 1의 가린 클립 → ready → 이어서 묶음 2 (D-439).
 next_batch: 남은 클립 → 다음 묶음 번호 매기기 → 가린 클립 → ready (04장 4.4).
 
 분석(run_analysis)과 결과 쓰기(write_results)를 함수 둘로 나눴다.
@@ -34,7 +34,6 @@ from pipeline.chain import (
     DIR_CLIPS,
     DIR_SCORES,
     DIR_TRACKS,
-    READY_CLIPS,
     TRACKS_NAME,
     run_analysis_job,
     run_masking_job,
@@ -49,8 +48,9 @@ from pipeline.worker.s3_store import LOCAL_MODE, Mode
 
 # 후보 묶음 하나의 후보 수 (01장 1.5 "후보 묶음"). 가짜 워커의 BATCH_SIZE와 같다
 BATCH_SIZE = 10
-# 처음에 준비하는 묶음 수. "처음에 준비하는 후보 클립 수"(01장 1.6)를 묶음 크기로 나눈 것이다
-READY_BATCHES = READY_CLIPS // BATCH_SIZE
+# ready로 바꾸기 전에 클립을 만드는 묶음 수. "처음에 준비하는 후보 클립 수"(01장 1.6)가 묶음 하나다.
+# 묶음 2는 ready 뒤에 이어서 만든다 (D-439)
+READY_BATCHES = 1
 
 # 작업 폴더에 쓰는 입력 JSON의 이름 (다-2)
 INPUT_NAME = "input.json"
@@ -189,7 +189,10 @@ def make_clips(
 def write_results(
     engine: Engine, storage: Path, job_id: int, job, model_dir: str, mode: Mode = LOCAL_MODE
 ) -> None:
-    """작업 폴더의 후보 목록·점수 파일을 DB에 넣고, 클립을 만들고, 끝 상태로 바꾼다."""
+    """작업 폴더의 후보 목록·점수 파일을 DB에 넣고, 묶음 1의 클립을 만들고, 끝 상태로 바꾼다.
+
+    ready로 바꾼 뒤에는 멈추지 않고 다음 묶음(묶음 2)을 준비한다 (D-439).
+    """
     out_dir = job_dir(storage, job_id)
     with stopping_at("결과 쓰기"):
         rows = merge_rows(
@@ -213,6 +216,8 @@ def write_results(
         f"parse_failed {failed}, 클립 {clip_count})",
         flush=True,
     )
+    # 사용자가 묶음 1을 보는 동안 묶음 2를 가린다. 순서는 next_batch를 받았을 때와 같다
+    run_next_batch(engine, storage, job_id, job, model_dir, mode)
 
 
 # ---- 이어서 하기 (D-363 라-7·라-9·라-12·라-13) ----
@@ -304,6 +309,7 @@ def resume_clips(
     clip_count = make_clips(engine, storage, job_id, job, model_dir, mode)
     db.finish_stage2_ready(engine, job_id)
     print(f"job {job_id}: stage2 → ready (클립부터 이었다, 클립 {clip_count})", flush=True)
+    run_next_batch(engine, storage, job_id, job, model_dir, mode)
 
 
 def resume_stage2(

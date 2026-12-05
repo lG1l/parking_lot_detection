@@ -29,7 +29,8 @@ from pipeline.vlm.call import CallError
 from pipeline.vlm.flow_score import OnDetected, run_flow_analysis
 from pipeline.vlm.score import SCORES_NAME, OnAnswer, run_score
 
-# 처음에 준비하는 후보 클립 수 (01장 1.6). 후보군 목록·파싱 실패 목록 각각이다 (D-68, D-93)
+# CLI가 한 번에 가리는 후보 클립 수 (두 묶음). 후보군 목록·파싱 실패 목록 각각이다 (D-68, D-93).
+# 워커는 이 값을 쓰지 않는다. 묶음 1 뒤에 ready로 바꾸고 이어서 묶음 2를 가린다 (D-439)
 READY_CLIPS = 20
 
 # 출력 폴더 아래의 단계별 폴더 (가-6). 가린 클립만 든 폴더와 가리기 전 화면이 든 폴더를 나눈다

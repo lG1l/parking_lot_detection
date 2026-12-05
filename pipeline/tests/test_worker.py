@@ -397,10 +397,11 @@ def test_s3_store_local_mode_does_nothing(tmp_path):
 RAW_KEY = "videos/7/original.mp4"
 
 
-def _resume_setup(monkeypatch, status, candidate_ids, analysis_error=None):
+def _resume_setup(monkeypatch, status, candidate_ids, analysis_error=None, fake_write=True):
     """stage2 처리의 분석·점수·결과 쓰기·클립·DB를 가짜로 바꾸고 부른 순서를 적는 목록을 준다.
 
     analysis_error를 주면 가짜 분석이 on_detected를 부른 뒤 그 오류로 끝난다.
+    fake_write를 끄면 결과 쓰기(write_results)는 진짜를 쓴다.
     """
     calls = []
 
@@ -441,11 +442,21 @@ def _resume_setup(monkeypatch, status, candidate_ids, analysis_error=None):
         stage2.db, "finish_stage2_ready", lambda engine, job_id: calls.append("ready")
     )
     monkeypatch.setattr(
-        stage2.db, "insert_candidates", lambda *args: calls.append("insert_candidates")
+        stage2.db,
+        "insert_candidates",
+        lambda *args: calls.append(f"insert_candidates(batches={args[4]})"),
     )
+    monkeypatch.setattr(
+        stage2.db, "number_ahead", lambda *args: calls.append("number_ahead") or True
+    )
+    monkeypatch.setattr(
+        stage2.db, "finish_batch", lambda engine, job_id: calls.append("finish_batch")
+    )
+    monkeypatch.setattr(stage2, "clip_crop_bbox", lambda video_path, input_path: [0, 0, 2, 2])
     monkeypatch.setattr(stage2, "run_analysis_job", fake_analysis)
     monkeypatch.setattr(stage2, "run_score_job", fake_score)
-    monkeypatch.setattr(stage2, "write_results", lambda *args: calls.append("write_results"))
+    if fake_write:
+        monkeypatch.setattr(stage2, "write_results", lambda *args: calls.append("write_results"))
     monkeypatch.setattr(stage2, "make_clips", fake_make_clips)
     monkeypatch.setenv(KEY_ENV, "test-key")
     return calls
@@ -551,7 +562,8 @@ def test_resume_stage2_from_saved_files(tmp_path, monkeypatch):
 @mock_aws
 @pytest.mark.parametrize("status", ["stage1_done", "stage2_running"])
 def test_resume_stage2_with_candidate_rows(tmp_path, monkeypatch, status):
-    # 켬·후보 행 있음: 탐지·점수·후보 넣기를 부르지 않고 클립 되돌리기 → 클립 만들기 → ready
+    # 켬·후보 행 있음: 탐지·점수·후보 넣기를 부르지 않고 클립 되돌리기 → 클립 만들기 → ready.
+    # 그 뒤 이어서 다음 묶음: 남은 클립 → 번호 매기기 → 새 클립 → 전이 11 (D-439)
     store = _s3_store()
     store.client.put_object(Bucket="p-raw", Key=RAW_KEY, Body=b"video")
     store.client.put_object(Bucket="p-analysis", Key=s3_store.candidates_key(7), Body=b"")
@@ -561,7 +573,7 @@ def test_resume_stage2_with_candidate_rows(tmp_path, monkeypatch, status):
 
     assert stage2.handle_stage2(None, tmp_path, 42, "w.pt", "models", mode) is True
 
-    assert calls == ["reset", "clips", "ready"]
+    assert calls == ["reset", "clips", "ready", *NEXT_BATCH_CALLS]
     tracks_path = paths.job_dir(tmp_path, 42) / stage2.DIR_TRACKS / stage2.TRACKS_NAME
     assert tracks_path.read_text() == "tracks\n"
 
@@ -575,6 +587,73 @@ def test_resume_clips_stops_when_tracks_are_nowhere(tmp_path):
 
     with pytest.raises(stage2.StoppedError, match="트랙 결과 파일"):
         stage2.require_candidates(tmp_path, 42, job, s3_store.Mode(store, resume=True))
+
+
+# run_next_batch가 부르는 순서: 남은 클립 → 번호 매기기 → 새 클립 → 전이 11 (04장 4.4)
+NEXT_BATCH_CALLS = ["clips", "number_ahead", "clips", "finish_batch"]
+
+
+def _write_result_files(storage):
+    """작업 폴더에 후보 한 줄짜리 후보 목록·점수 파일을 쓴다 (분석이 끝난 모양)."""
+    out_dir = paths.job_dir(storage, 42)
+    for folder, name, line in (
+        (stage2.DIR_CANDIDATES, stage2.CANDIDATES_NAME, _candidate_line(50.0, 60.0)),
+        (stage2.DIR_SCORES, stage2.SCORES_NAME, _score_line(50.0, 60.0, 7, "main", 1)),
+    ):
+        (out_dir / folder).mkdir(parents=True, exist_ok=True)
+        (out_dir / folder / name).write_text(json.dumps(line) + "\n")
+
+
+def _fail_second_clips(monkeypatch, calls):
+    """클립 만들기가 첫 번째(묶음 1)는 되고 두 번째(묶음 2)부터 알려진 오류로 멈추게 한다."""
+
+    def fake_make_clips(*args):
+        if "clips" in calls:
+            raise stage2.StoppedError("클립", ClipError("인코딩 실패"))
+        calls.append("clips")
+        return 1
+
+    monkeypatch.setattr(stage2, "make_clips", fake_make_clips)
+
+
+def test_write_results_readies_batch1_then_prepares_batch2(tmp_path, monkeypatch):
+    # 묶음 1에만 번호를 매겨 클립을 만들고 ready로 바꾼 뒤, 이어서 다음 묶음을 준비한다 (D-439)
+    calls = _resume_setup(monkeypatch, "stage2_running", [], fake_write=False)
+    _write_result_files(tmp_path)
+    job = SimpleNamespace(video_id=7, s3_key=RAW_KEY)
+
+    stage2.write_results(None, tmp_path, 42, job, "models")
+
+    assert calls == ["insert_candidates(batches=1)", "clips", "ready", *NEXT_BATCH_CALLS]
+
+
+def test_stage2_local_keeps_message_when_batch2_fails(tmp_path, monkeypatch):
+    # 로컬: ready까지 간 뒤 묶음 2의 클립 만들기가 멈춘다. ready는 이미 불렸고 메시지를 남긴다
+    calls = _resume_setup(monkeypatch, "stage1_done", [], fake_write=False)
+    monkeypatch.setattr(stage2, "run_analysis", lambda *args: None)
+    _fail_second_clips(monkeypatch, calls)
+    _write_result_files(tmp_path)
+
+    assert stage2.handle_stage2(None, tmp_path, 42, "w.pt", "models") is False
+
+    assert calls == ["insert_candidates(batches=1)", "clips", "ready"]
+
+
+@mock_aws
+def test_stage2_aws_raises_when_batch2_fails(tmp_path, monkeypatch):
+    # AWS: 같은 경우에 오류가 올라가 메시지가 다시 전달된다. ready는 이미 불렸다
+    store = _s3_store()
+    store.client.put_object(Bucket="p-raw", Key=RAW_KEY, Body=b"video")
+    store.client.put_object(Bucket="p-analysis", Key=s3_store.candidates_key(7), Body=b"")
+    store.client.put_object(Bucket="p-analysis", Key=s3_store.tracks_key(7), Body=b"tracks\n")
+    calls = _resume_setup(monkeypatch, "stage2_running", [41, 42])
+    _fail_second_clips(monkeypatch, calls)
+    mode = s3_store.Mode(store, resume=True)
+
+    with pytest.raises(stage2.StoppedError, match="클립"):
+        stage2.handle_stage2(None, tmp_path, 42, "w.pt", "models", mode)
+
+    assert calls == ["reset", "clips", "ready"]
 
 
 def test_resume_off_keeps_stopped_job(tmp_path, monkeypatch):
