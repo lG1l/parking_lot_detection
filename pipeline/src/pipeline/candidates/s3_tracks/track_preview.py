@@ -22,7 +22,7 @@ from collections import deque
 from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, TextIO
+from typing import Any, Protocol, TextIO
 
 import cv2
 import numpy as np
@@ -320,9 +320,31 @@ def _backfill_frames(ring: deque[TimedFrame], decision: Decision) -> list[TimedF
     return [(time_sec, image) for time_sec, image in ring if time_sec in wanted]
 
 
-def _write_lines(tracks_file: TextIO, lines: list[dict]) -> None:
-    """트랙 줄을 만든 순서대로 한 줄씩 쓴다 (04장 4.8, D-258)."""
-    tracks_file.writelines(json.dumps(line, ensure_ascii=False) + "\n" for line in lines)
+class LineWatcher(Protocol):
+    """detect가 줄을 쓰는 대로 받아 가는 쪽 (D-430). 영상을 보는 도중에 후보를 확정하는 데 쓴다."""
+
+    def on_range(self, polygons: list[Polygon]) -> None:
+        """새 YOLO 구간이 열렸다. polygons는 그 구간의 기준 영역(yolo_ranges.json의 car_region)이다."""
+
+    def on_lines(self, texts: list[str]) -> None:
+        """트랙 줄을 파일에 썼다. texts는 파일에 쓴 JSON 글 그대로다."""
+
+    def on_frame(self, time_sec: float, run_times: list[float], new_range: bool) -> None:
+        """분석 프레임 한 장의 줄을 다 썼다. run_times는 이 프레임에서 YOLO를 돌린 프레임 시각이다."""
+
+    def finish(self, duration_sec: float) -> None:
+        """영상이 끝났다."""
+
+
+def _write_lines(tracks_file: TextIO, lines: list[dict], watcher: LineWatcher | None) -> None:
+    """트랙 줄을 만든 순서대로 한 줄씩 쓴다 (04장 4.8, D-258).
+
+    받는 쪽에는 파일에 쓴 글을 그대로 준다. 메모리에서 판정한 값과 파일을 읽어 판정한 값이 같아진다.
+    """
+    texts = [json.dumps(line, ensure_ascii=False) for line in lines]
+    tracks_file.writelines(text + "\n" for text in texts)
+    if watcher is not None:
+        watcher.on_lines(texts)
 
 
 def _my_car(vehicle_masks: np.ndarray, spot: CarSpot | None) -> np.ndarray | None:
@@ -632,11 +654,13 @@ def detect(
     blob_tracker: ByteTrackTracker,
     tracks_file: TextIO,
     keep_drawings: bool = True,
+    watcher: LineWatcher | None = None,
 ) -> DetectResult:
     """영상을 처음부터 끝까지 한 번 읽으며 채널 A·B의 트랙 줄을 파일에 쓴다.
 
     디코더 → MOG2 → YOLO 단계는 스레드로 돌고, 추적·판정 단계는 이 함수를 부른 스레드에서 돈다.
     keep_drawings가 거짓이면 확인용 영상에만 쓰는 그리기 자료를 모으지 않는다.
+    watcher를 주면 줄을 쓸 때·구간이 열릴 때·프레임이 끝날 때 알린다. 없으면 파일만 쓴다.
     """
     history: History = {}
     parking = ParkingSpots()
@@ -688,6 +712,8 @@ def detect(
                     polygons = [] if my_car is None else region_polygons(my_car)
                     result.car_regions.append(polygons)
                     base = base_region(polygons, small.shape[:2])
+                    if watcher is not None:
+                        watcher.on_range(polygons)
                 # 거슬러 돌린 프레임의 위치도 적어야 켜자마자 멈춘 차를 알아본다 (D-314 결정 4)
                 remember_positions(history, time_sec, tracks)
                 # 주차 자리도 같은 프레임들로 기억한다. 거슬러 돌린 프레임을 빼면 자리가 그만큼 늦게 생긴다
@@ -711,7 +737,7 @@ def detect(
                 # 거슬러 돈 프레임은 MOG2를 다시 돌리지 않아 전경이 없다. moved_px도 쓰지 않는다.
                 # stable은 지금 프레임의 값을 쓴다
                 _add_car_keys(lines, [track.bbox for track in tracks], base, my_car, None, stable)
-                _write_lines(tracks_file, lines)
+                _write_lines(tracks_file, lines, watcher)
             # 방금 돌린 프레임은 모두 마지막 구간의 것이다
             result.yolo_frames[-1] += len(work.to_run)
         blobs, changed, pixels = work.blobs, work.changed, work.pixels
@@ -730,7 +756,7 @@ def detect(
             ),
         )
         _add_car_keys(current_lines, [track.bbox for track in tracks], base, my_car, pixels, stable)
-        _write_lines(tracks_file, current_lines)
+        _write_lines(tracks_file, current_lines, watcher)
         for status in statuses:
             if status is not None:
                 result.blob_counts[status] += 1
@@ -748,11 +774,15 @@ def detect(
         )
         # 채널 B 줄에도 같은 규칙으로 쓴다 (D-319 결정 2)
         _add_car_keys(blob_lines, blob_bboxes, base, my_car, pixels, stable)
-        _write_lines(tracks_file, blob_lines)
+        _write_lines(tracks_file, blob_lines, watcher)
         _count_blob_tracks(result, blob_lines)
         result.roi_motion.append(work.roi_motion)
         result.times.append(work.time_sec)
         result.duration_sec = work.time_sec
+        if watcher is not None:
+            watcher.on_frame(work.time_sec, [t for t, _ in work.to_run], work.new_range)
+    if watcher is not None:
+        watcher.finish(result.duration_sec)
     return result
 
 
@@ -1028,6 +1058,7 @@ def make_track_preview(
     out_dir: str,
     scenes_path: str | None,
     make_video: bool = True,
+    watcher: LineWatcher | None = None,
 ) -> None:
     width, height = video_size(video_path)
     data = load_input(input_path, width, height)
@@ -1042,7 +1073,14 @@ def make_track_preview(
     tracks_path = os.path.join(out_dir, "tracks.jsonl")
     with open(tracks_path, "w", encoding="utf-8") as tracks_file:
         result = detect(
-            video_path, roi, spot, channel, blob_tracker, tracks_file, keep_drawings=make_video
+            video_path,
+            roi,
+            spot,
+            channel,
+            blob_tracker,
+            tracks_file,
+            keep_drawings=make_video,
+            watcher=watcher,
         )
 
     ranges_path = os.path.join(out_dir, "yolo_ranges.json")

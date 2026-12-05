@@ -18,10 +18,8 @@ from pipeline.candidates.s1_base.crop import CropError
 from pipeline.candidates.s1_base.inputs import InputError
 from pipeline.candidates.s1_base.roi import RoiError
 from pipeline.candidates.s3_tracks.channel_a import ModelError
-from pipeline.candidates.s3_tracks.track_preview import make_track_preview
 from pipeline.candidates.s4_filter.filter_preview import PreviewError
-from pipeline.candidates.s4_filter.track_filter import run_track_filter
-from pipeline.candidates.s5_clips.candidate_list import run_candidate_list
+from pipeline.candidates.s5_clips.flow_candidates import run_flow_detection
 from pipeline.deidentify.clips import ClipError
 from pipeline.deidentify.detect import DetectError, run_detect
 from pipeline.deidentify.mask import MaskError, run_mask
@@ -71,16 +69,12 @@ def run_still_job(video_path: str, weights_path: str, model_dir: str, out_dir: s
 
 
 def run_detection_job(video_path: str, input_path: str, weights_path: str, out_dir: str) -> None:
-    """작업 2의 앞 토막: 후보 탐지(트랙 → 트랙 빼기 → 후보 목록)."""
+    """작업 2의 앞 토막: 후보 탐지. 영상을 한 번 읽으며 트랙 빼기와 후보 확정까지 한다 (D-430)."""
     tracks_dir = os.path.join(out_dir, DIR_TRACKS)
     filter_dir = os.path.join(out_dir, DIR_FILTER)
     candidates_dir = os.path.join(out_dir, DIR_CANDIDATES)
-    # 작업 경로에서는 확인용 영상을 하나도 만들지 않는다 (가-2, D-425)
-    make_track_preview(video_path, input_path, weights_path, tracks_dir, None, make_video=False)
-    run_track_filter(video_path, input_path, tracks_dir, filter_dir, make_video=False)
-    run_candidate_list(
-        video_path, input_path, filter_dir, candidates_dir, scenes_path=None, make_video=False
-    )
+    # 확인용 영상은 하나도 만들지 않는다 (가-2, D-425). 흐름 길은 영상을 만드는 인자가 아예 없다
+    run_flow_detection(video_path, input_path, weights_path, tracks_dir, filter_dir, candidates_dir)
 
 
 def run_score_job(
