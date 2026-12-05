@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 
 import '../../app/theme.dart';
 import '../../core/models/analysis.dart';
+import '../../core/widgets/common.dart' show WordText;
 import 'geometry.dart';
 
 /// 정지 장면 위에 그릴 것. 좌표는 모두 원본 픽셀이다.
@@ -137,10 +138,8 @@ class _StillCanvasState extends State<StillCanvas> {
 
   double get _zoom => stillZoomLevels[_zoomIndex];
 
-  Offset _clampPan(Offset p, Size view, double zoom) => Offset(
-    p.dx.clamp(0, view.width * (zoom - 1)),
-    p.dy.clamp(0, view.height * (zoom - 1)),
-  );
+  Offset _clampPan(Offset p, Size view, double zoom) =>
+      Offset(p.dx.clamp(0, view.width * (zoom - 1)), p.dy.clamp(0, view.height * (zoom - 1)));
 
   /// 표시 영역 가운데를 그대로 두고 확대 단계를 바꾼다.
   void _setZoom(int index) {
@@ -191,7 +190,11 @@ class _StillCanvasState extends State<StillCanvas> {
         if (size != _view) {
           _pan = _view == Size.zero
               ? Offset.zero
-              : _clampPan(Offset(_pan.dx * size.width / _view.width, _pan.dy * size.height / _view.height), size, _zoom);
+              : _clampPan(
+                  Offset(_pan.dx * size.width / _view.width, _pan.dy * size.height / _view.height),
+                  size,
+                  _zoom,
+                );
           _view = size;
         }
         final zoom = _zoom;
@@ -357,12 +360,12 @@ class _DragTargetButtons extends StatelessWidget {
             padding: const EdgeInsets.symmetric(horizontal: 12),
             alignment: Alignment.center,
             decoration: BoxDecoration(
-              color: selected ? inkColor : Colors.transparent,
+              color: selected ? pillColor : Colors.transparent,
               borderRadius: BorderRadius.circular(8),
             ),
-            child: Text(
+            child: WordText(
               label,
-              style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: selected ? offWhiteColor : inkColor),
+              style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: selected ? whiteColor : inkColor),
             ),
           ),
         ),
@@ -371,7 +374,7 @@ class _DragTargetButtons extends StatelessWidget {
 
     return DecoratedBox(
       decoration: BoxDecoration(
-        color: offWhiteColor.withValues(alpha: 0.92),
+        color: surfaceColor.withValues(alpha: 0.9), // 사진 위 어두운 판
         borderRadius: BorderRadius.circular(10),
         border: Border.all(color: lineColor),
         boxShadow: cardShadow,
@@ -397,7 +400,7 @@ class _ZoomButtons extends StatelessWidget {
     final label = zoom == zoom.roundToDouble() ? '${zoom.round()}배' : '$zoom배';
     return DecoratedBox(
       decoration: BoxDecoration(
-        color: offWhiteColor.withValues(alpha: 0.92),
+        color: surfaceColor.withValues(alpha: 0.9), // 사진 위 어두운 판
         borderRadius: BorderRadius.circular(10),
         border: Border.all(color: lineColor),
         boxShadow: cardShadow,
@@ -405,26 +408,16 @@ class _ZoomButtons extends StatelessWidget {
       child: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
-          IconButton(
-            tooltip: '사진 축소',
-            onPressed: onZoomOut,
-            color: inkColor,
-            icon: const Icon(Icons.zoom_out),
-          ),
+          IconButton(tooltip: '사진 축소', onPressed: onZoomOut, color: inkColor, icon: const Icon(Icons.zoom_out)),
           SizedBox(
             width: 40,
-            child: Text(
+            child: WordText(
               label,
               textAlign: TextAlign.center,
               style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: inkColor),
             ),
           ),
-          IconButton(
-            tooltip: '사진 확대',
-            onPressed: onZoomIn,
-            color: inkColor,
-            icon: const Icon(Icons.zoom_in),
-          ),
+          IconButton(tooltip: '사진 확대', onPressed: onZoomIn, color: inkColor, icon: const Icon(Icons.zoom_in)),
         ],
       ),
     );

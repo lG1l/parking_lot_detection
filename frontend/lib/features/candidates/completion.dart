@@ -14,5 +14,4 @@ String completionMessage(VideoDetail d) {
 }
 
 /// "일부 열람 불가" 문구. 결과 화면 위에도 보인다 (07장 2.9, D-109).
-String partialUnavailableMessage(int unavailable) =>
-    '열람 가능한 후보를 모두 확인했습니다. 열람 불가 $unavailable건이 있습니다.';
+String partialUnavailableMessage(int unavailable) => '열람 가능한 후보를 모두 확인했습니다. 열람 불가 $unavailable건이 있습니다.';

@@ -7,6 +7,7 @@ import '../../core/api/api.dart';
 import '../../core/api/api_error.dart';
 import '../../core/browser/browser.dart';
 import '../../core/widgets/common.dart';
+import 'auth_stage.dart';
 import 'signup_rules.dart';
 
 /// 카카오 버튼 색 (카카오 디자인 가이드: 노랑 바탕 + 85% 검정 글자).
@@ -107,70 +108,85 @@ class _SignupPageState extends ConsumerState<SignupPage> {
 
   Widget _field({
     required String label,
+    required IconData icon,
     required TextEditingController controller,
     String? error,
     String? help,
     bool obscure = false,
     Widget? suffix,
-    List<String>? autofill,
     ValueChanged<String>? onChanged,
     int? maxLength,
-  }) => UnderlineField(
+  }) => AuthField(
     label: label,
-    child: TextField(
-      controller: controller,
-      obscureText: obscure,
-      maxLength: maxLength,
-      autofillHints: autofill,
-      textInputAction: TextInputAction.next,
-      onChanged: (v) {
-        onChanged?.call(v);
-        setState(() {});
-      },
-      decoration: InputDecoration(
-        errorText: _tried ? error : null,
-        helperText: help,
-        helperMaxLines: 2,
-        counterText: '',
-        suffixIcon: suffix,
-      ),
-    ),
+    icon: icon,
+    controller: controller,
+    obscure: obscure,
+    maxLength: maxLength,
+    textInputAction: TextInputAction.next,
+    error: _tried ? error : null,
+    help: help,
+    suffix: suffix,
+    onChanged: (v) {
+      onChanged?.call(v);
+      setState(() {});
+    },
   );
 
-  Widget _roleChoice(String role, String title, String detail) {
+  /// design_car: 역할 고르기 타일. 위에 둥근 아이콘, 고르면 분홍 테두리·빛과 오른쪽 위 체크.
+  Widget _roleChoice(String role, IconData icon, String title, String detail) {
     final selected = _role == role;
     return Expanded(
       child: Semantics(
         button: true,
         selected: selected,
         child: InkWell(
-          borderRadius: BorderRadius.circular(12),
+          borderRadius: BorderRadius.circular(16),
           onTap: () => setState(() => _role = role),
-          child: Container(
+          child: AnimatedContainer(
+            duration: const Duration(milliseconds: 200),
             padding: const EdgeInsets.all(14),
             decoration: BoxDecoration(
-              borderRadius: BorderRadius.circular(12),
-              border: Border.all(color: selected ? focusLineColor : lineColor, width: selected ? 2 : 1),
+              borderRadius: BorderRadius.circular(16),
+              color: selected ? const Color(0x24E06AAE) : const Color(0x0DFFFFFF),
+              border: Border.all(color: selected ? focusLineColor : const Color(0x2EFFFFFF), width: selected ? 1.5 : 1),
+              boxShadow: selected ? const [BoxShadow(color: Color(0x33C92A85), blurRadius: 16)] : null,
             ),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Row(
                   children: [
-                    Icon(
-                      selected ? Icons.radio_button_checked : Icons.radio_button_unchecked,
-                      size: 18,
-                      color: selected ? focusLineColor : subColor,
+                    Container(
+                      width: 34,
+                      height: 34,
+                      decoration: BoxDecoration(
+                        shape: BoxShape.circle,
+                        gradient: selected
+                            ? const LinearGradient(
+                                begin: Alignment.topLeft,
+                                end: Alignment.bottomRight,
+                                colors: [Color(0xFFF08BC4), Color(0xFFC92A85)],
+                              )
+                            : null,
+                        color: selected ? null : const Color(0x14FFFFFF),
+                      ),
+                      child: Icon(icon, size: 18, color: selected ? Colors.white : subColor),
                     ),
-                    const SizedBox(width: 6),
-                    Text(
-                      title,
-                      style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w600, color: inkColor),
+                    const Spacer(),
+                    Icon(
+                      selected ? Icons.check_circle_rounded : Icons.radio_button_unchecked,
+                      size: 20,
+                      color: selected ? pointColor : noteColor,
                     ),
                   ],
                 ),
-                const SizedBox(height: 6),
-                Text(detail, style: const TextStyle(fontSize: 13, color: subColor, height: 1.4)),
+                const SizedBox(height: 10),
+                WordText(
+                  title,
+                  style: TextStyle(fontSize: 15, fontWeight: FontWeight.w700, color: selected ? pointColor : inkColor),
+                ),
+                const SizedBox(height: 4),
+                WordText(detail, style: const TextStyle(fontSize: 12.5, color: subColor, height: 1.45)),
               ],
             ),
           ),
@@ -181,150 +197,150 @@ class _SignupPageState extends ConsumerState<SignupPage> {
 
   @override
   Widget build(BuildContext context) {
-    final narrow = isNarrow(context);
     final serverError = _serverError;
     final roleError = _tried ? _roleError : null;
-    // 오른쪽: 로그인 화면과 같은 검은 윗선 + 밑줄 입력칸 + 넓은 알약 버튼 (D-305)
-    final form = Container(
-      padding: const EdgeInsets.only(top: 8),
-      decoration: const BoxDecoration(
-        border: Border(top: BorderSide(color: inkColor)),
-      ),
-      // 웹에서 새 비밀번호 자동 완성 힌트(newPassword)가 비밀번호 칸 입력을 막아, 가입 화면은 자동 완성 힌트를 달지 않는다
-      child: AutofillGroup(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            const SizedBox(height: 12),
-            const Text(
-              '역할',
-              style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: subColor),
-            ),
-            const SizedBox(height: 8),
-            Row(
-              crossAxisAlignment: CrossAxisAlignment.start,
+    // design_car: 로그인 화면과 같은 카드 머리 + 역할 타일 + 아이콘 달린 유리 입력칸 + 카카오 알약 버튼
+    // 웹에서 새 비밀번호 자동 완성 힌트(newPassword)가 비밀번호 칸 입력을 막아, 가입 화면은 자동 완성 힌트를 달지 않는다
+    final form = AutofillGroup(
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          const AuthCardHeader(icon: Icons.person_add_alt_1_rounded, title: '회원가입', subtitle: '역할을 고르고 계정 정보를 적어 주세요.'),
+          const SizedBox(height: 24),
+          const WordText(
+            '역할',
+            style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700, color: subColor, letterSpacing: 0.3),
+          ),
+          const SizedBox(height: 8),
+          IntrinsicHeight(
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                _roleChoice('admin', '주차장 관리자', 'CCTV 영상을 올리고 피해자와 함께 후보를 확인합니다.'),
+                _roleChoice('admin', Icons.local_parking_rounded, '주차장 관리자', 'CCTV 영상을 올리고 피해자와 함께 후보를 확인합니다.'),
                 const SizedBox(width: 12),
-                _roleChoice('victim', '피해자', '내 차량과 파손 부위를 입력하고 사건 시각을 확인합니다.'),
+                _roleChoice('victim', Icons.directions_car_rounded, '피해자', '내 차량과 파손 부위를 입력하고 사건 시각을 확인합니다.'),
               ],
             ),
-            const SizedBox(height: 8),
-            Text(
-              roleError ?? roleNotice,
-              style: TextStyle(fontSize: 12.5, color: roleError != null ? failColor : noteColor, height: 1.4),
+          ),
+          const SizedBox(height: 8),
+          WordText(
+            roleError ?? roleNotice,
+            style: TextStyle(fontSize: 12.5, color: roleError != null ? failColor : noteColor, height: 1.4),
+          ),
+          const SizedBox(height: 20),
+          _field(
+            label: '아이디',
+            icon: Icons.alternate_email_rounded,
+            controller: _id,
+            error: _idError,
+            help: '영문 소문자와 숫자 4~20자',
+            maxLength: 20,
+            onChanged: (_) => _idTaken = null,
+          ),
+          const SizedBox(height: 16),
+          _field(label: '이름', icon: Icons.person_outline_rounded, controller: _name, error: _nameError, maxLength: 20),
+          const SizedBox(height: 16),
+          _field(
+            label: '비밀번호',
+            icon: Icons.key_rounded,
+            controller: _password,
+            error: _passwordError,
+            help: passwordHelp,
+            obscure: !_showPassword,
+            suffix: IconButton(
+              icon: Icon(_showPassword ? Icons.visibility_off : Icons.visibility, size: 20, color: noteColor),
+              tooltip: _showPassword ? '비밀번호 숨기기' : '비밀번호 보기',
+              onPressed: () => setState(() => _showPassword = !_showPassword),
             ),
-            const SizedBox(height: 12),
-            _field(
-              label: '아이디',
-              controller: _id,
-              error: _idError,
-              help: '영문 소문자와 숫자 4~20자',
-              maxLength: 20,
-              onChanged: (_) => _idTaken = null,
+          ),
+          const SizedBox(height: 16),
+          _field(
+            label: '비밀번호 확인',
+            icon: Icons.verified_user_outlined,
+            controller: _confirm,
+            error: _confirmError,
+            obscure: !_showConfirm,
+            suffix: IconButton(
+              icon: Icon(_showConfirm ? Icons.visibility_off : Icons.visibility, size: 20, color: noteColor),
+              tooltip: _showConfirm ? '비밀번호 확인 숨기기' : '비밀번호 확인 보기',
+              onPressed: () => setState(() => _showConfirm = !_showConfirm),
             ),
-            const SizedBox(height: 6),
-            _field(
-              label: '이름',
-              controller: _name,
-              error: _nameError,
-              maxLength: 20,
-            ),
-            const SizedBox(height: 6),
-            _field(
-              label: '비밀번호',
-              controller: _password,
-              error: _passwordError,
-              help: passwordHelp,
-              obscure: !_showPassword,
-              suffix: IconButton(
-                icon: Icon(_showPassword ? Icons.visibility_off : Icons.visibility),
-                tooltip: _showPassword ? '비밀번호 숨기기' : '비밀번호 보기',
-                onPressed: () => setState(() => _showPassword = !_showPassword),
-              ),
-            ),
-            const SizedBox(height: 6),
-            _field(
-              label: '비밀번호 확인',
-              controller: _confirm,
-              error: _confirmError,
-              obscure: !_showConfirm,
-              suffix: IconButton(
-                icon: Icon(_showConfirm ? Icons.visibility_off : Icons.visibility),
-                tooltip: _showConfirm ? '비밀번호 확인 숨기기' : '비밀번호 확인 보기',
-                onPressed: () => setState(() => _showConfirm = !_showConfirm),
-              ),
-            ),
-            if (serverError != null) ...[
-              const SizedBox(height: 12),
-              Text(serverError, style: const TextStyle(fontSize: 13, color: failColor)),
-            ],
-            const SizedBox(height: 24),
-            FilledButton(
-              style: FilledButton.styleFrom(backgroundColor: _kakaoYellow, foregroundColor: _kakaoText),
-              onPressed: _busy ? null : _submit,
-              child: _busy
-                  ? const SizedBox(
-                      width: 20,
-                      height: 20,
-                      child: CircularProgressIndicator(strokeWidth: 2, color: _kakaoText),
-                    )
-                  : const Text('카카오 인증하고 가입하기'),
-            ),
-            const SizedBox(height: 8),
-            const Text(
-              '카카오에서는 회원번호만 받습니다. 카카오 계정 하나로 계정 하나를 만들 수 있습니다.',
-              style: TextStyle(fontSize: 12.5, color: noteColor, height: 1.4),
-            ),
+          ),
+          if (serverError != null) ...[
             const SizedBox(height: 16),
-            Row(
-              mainAxisAlignment: MainAxisAlignment.center,
-              children: [
-                const Text('이미 계정이 있으신가요?', style: TextStyle(fontSize: 14, color: subColor)),
-                TextButton(onPressed: () => context.go('/login'), child: const Text('로그인')),
-              ],
+            Container(
+              padding: const EdgeInsets.fromLTRB(12, 10, 12, 10),
+              decoration: BoxDecoration(
+                borderRadius: BorderRadius.circular(12),
+                color: const Color(0x1AFF9A9A),
+                border: const Border(left: BorderSide(color: failColor, width: 3)),
+              ),
+              child: Row(
+                spacing: 8,
+                children: [
+                  const Icon(Icons.error_outline_rounded, size: 18, color: failColor),
+                  Expanded(
+                    child: WordText(serverError, style: const TextStyle(fontSize: 13, color: failColor)),
+                  ),
+                ],
+              ),
             ),
           ],
-        ),
-      ),
-    );
-    final heading = Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        Image.asset('assets/images/logo.png', height: 56, semanticLabel: '서비스 로고'),
-        const SizedBox(height: 24),
-        const PageHeading(title: '카카오 인증으로 가입하세요', strong: '가입'),
-      ],
-    );
-    return Scaffold(
-      body: Stack(
-        children: [
-          const Positioned.fill(child: PageGlow()),
-          Center(
-            child: SingleChildScrollView(
-              padding: EdgeInsets.symmetric(horizontal: narrow ? 16 : 96, vertical: 24),
-              child: ConstrainedBox(
-                constraints: const BoxConstraints(maxWidth: 1200),
-                child: narrow
-                    ? Column(
-                        crossAxisAlignment: CrossAxisAlignment.stretch,
-                        children: [heading, const SizedBox(height: 32), form],
-                      )
-                    : Row(
-                        crossAxisAlignment: CrossAxisAlignment.center,
-                        children: [
-                          Expanded(child: heading),
-                          const SizedBox(width: 96),
-                          SizedBox(width: 480, child: form),
-                        ],
-                      ),
+          const SizedBox(height: 26),
+          SizedBox(
+            height: 52,
+            child: FilledButton.icon(
+              style: FilledButton.styleFrom(
+                backgroundColor: _kakaoYellow,
+                foregroundColor: _kakaoText,
+                shape: const StadiumBorder(),
               ),
+              onPressed: _busy ? null : _submit,
+              icon: _busy
+                  ? const SizedBox(
+                      width: 18,
+                      height: 18,
+                      child: CircularProgressIndicator(strokeWidth: 2, color: _kakaoText),
+                    )
+                  : const Icon(Icons.chat_bubble_rounded, size: 18),
+              label: const WordText('카카오 인증하고 가입하기', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700)),
             ),
+          ),
+          const SizedBox(height: 10),
+          const WordText(
+            '카카오 계정 하나로 계정 하나를 만들 수 있습니다.',
+            textAlign: TextAlign.center,
+            style: TextStyle(fontSize: 12.5, color: noteColor, height: 1.4),
+          ),
+          const SizedBox(height: 18),
+          const Row(
+            spacing: 12,
+            children: [
+              Expanded(child: Divider(color: lineColor)),
+              WordText('또는', style: TextStyle(fontSize: 12, color: noteColor)),
+              Expanded(child: Divider(color: lineColor)),
+            ],
+          ),
+          const SizedBox(height: 10),
+          Row(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              const WordText('이미 계정이 있으신가요?', style: TextStyle(fontSize: 14, color: subColor)),
+              TextButton(
+                onPressed: () => context.go('/login'),
+                child: const WordText('로그인', style: TextStyle(fontWeight: FontWeight.w700)),
+              ),
+            ],
           ),
         ],
       ),
+    );
+    // design_car: 사진 무대 위 흰 제목 + 유리 카드 양식
+    return AuthStage(
+      heading: const AuthHeading(title: '카카오 인증으로 가입하세요', strong: '가입'),
+      form: form,
+      formWidth: 480,
     );
   }
 }

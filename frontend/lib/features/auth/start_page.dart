@@ -6,6 +6,7 @@ import '../../core/api/api_error.dart';
 import '../../core/browser/browser.dart';
 import '../../core/push.dart';
 import '../../core/widgets/common.dart';
+import 'auth_stage.dart';
 import 'signup_rules.dart';
 
 /// 앱이 처음 열릴 때 3번으로 로그인 여부를 본다. 200이면 목록, 401이면 로그인 (07장 2.1).
@@ -43,6 +44,5 @@ class _StartPageState extends ConsumerState<StartPage> {
   }
 
   @override
-  Widget build(BuildContext context) =>
-      const Scaffold(body: Center(child: CircularProgressIndicator()));
+  Widget build(BuildContext context) => const AuthStage();
 }

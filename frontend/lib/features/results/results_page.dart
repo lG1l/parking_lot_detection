@@ -105,17 +105,15 @@ class _ResultsPageState extends ConsumerState<ResultsPage> {
       // 불러오는 동안은 제목·소제목을 비워 둔다. 임시 제목 "결과"가 보였다가 바뀌지 않게 한다
       eyebrow: d == null ? null : '고정 목록',
       eyebrowNotes: d == null ? const [] : [...counterpartNote(ref, _id), viewExpiresText(d.viewExpiresAt)],
-      title: d?.originalFilename,
-      titleStrong: withoutExtension(d?.originalFilename),
+      title: d == null ? null : caseHeading(ref, _id, d.originalFilename).$1,
+      titleStrong: d == null ? null : caseHeading(ref, _id, d.originalFilename).$2,
       child: d == null || pins == null
           ? const Center(child: CircularProgressIndicator())
           : Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                if (!_admin) ...[
-                  const SmallText('고정된 장면의 시각만 볼 수 있습니다. 장면 영상은 관리자 화면에서 관리자와 함께 확인합니다.'),
-                  const SizedBox(height: 16),
-                ],
+                _summary(pins.length),
+                const SizedBox(height: 20),
                 if (d.status == VideoStatus.exhausted && (d.candidateUnavailable ?? 0) > 0) ...[
                   Notice(partialUnavailableMessage(d.candidateUnavailable!)),
                   const SizedBox(height: 16),
@@ -126,54 +124,154 @@ class _ResultsPageState extends ConsumerState<ResultsPage> {
     );
   }
 
-  /// 넓으면 영상 상자 2열, 좁으면 1열 (캔버스 2.9). 피해자 계정은 영상 없이 시각만이라 1열 줄이다.
+  /// 맨 위 요약 띠: 고정 핀 아이콘 · "고정한 장면 N개" · 한 줄 안내.
+  Widget _summary(int count) => DarkGlass(
+    radius: 20,
+    padding: const EdgeInsets.symmetric(horizontal: 22, vertical: 18),
+    child: Row(
+      children: [
+        Container(
+          width: 46,
+          height: 46,
+          decoration: BoxDecoration(
+            shape: BoxShape.circle,
+            gradient: RadialGradient(colors: [pillColor.withValues(alpha: 0.4), pillColor.withValues(alpha: 0.08)]),
+            border: Border.all(color: focusLineColor.withValues(alpha: 0.6)),
+          ),
+          child: const Icon(Icons.push_pin_rounded, size: 22, color: pointColor),
+        ),
+        const SizedBox(width: 16),
+        Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            spacing: 4,
+            children: [
+              Text.rich(
+                TextSpan(
+                  children: [
+                    const TextSpan(text: '고정한 장면 '),
+                    TextSpan(
+                      text: '$count',
+                      style: const TextStyle(color: pointColor, fontWeight: FontWeight.w800),
+                    ),
+                    const TextSpan(text: '개'),
+                  ],
+                ),
+                style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w700),
+              ),
+              WordText(
+                _admin ? '원본 영상 기준 시간을 경찰에 그대로 전달하면 됩니다.' : '고정된 장면의 시각만 볼 수 있습니다. 장면 영상은 관리자 화면에서 관리자와 함께 확인합니다.',
+                style: const TextStyle(fontSize: 14, height: 1.5, color: subColor),
+              ),
+            ],
+          ),
+        ),
+      ],
+    ),
+  );
+
+  /// 넓으면 영상 카드 2열, 좁으면 1열 (캔버스 2.9). 피해자 계정은 영상 없이 시각만이라 넓으면 2열 작은 카드다.
   Widget _grid(List<PinnedIncident> pins) {
-    const gap = 28.0;
+    const gap = 20.0;
     return LayoutBuilder(
       builder: (context, c) {
-        final columns = _admin && c.maxWidth >= 720 ? 2 : 1;
+        final columns = c.maxWidth >= 720 ? 2 : 1;
         final width = (c.maxWidth - gap * (columns - 1)) / columns;
         return Wrap(
           spacing: gap,
-          runSpacing: 24,
-          children: [for (final p in pins) SizedBox(width: width, child: _item(p))],
+          runSpacing: gap,
+          children: [
+            for (final (i, p) in pins.indexed)
+              RiseIn(
+                delay: RiseIn.stagger(i),
+                child: SizedBox(width: width, child: _item(i, p)),
+              ),
+          ],
         );
       },
     );
   }
 
-  /// 윗선 아래 "영상 시작부터" + 영상 + 원본 기준 시간 굵게 + 추정 실제 시각 작게 (캔버스 2.9, D-305).
-  Widget _item(PinnedIncident p) {
+  /// 장면 카드: 머리(장면 번호 알약 · 고정 표시) · 영상 · "영상 시작부터" 큰 시간 · 추정 실제 시각 (캔버스 2.9).
+  Widget _item(int index, PinnedIncident p) {
     final est = estimatedTimeText(p);
     final clipUrl = p.clipUrl;
     // 피해자 계정은 클립 주소를 받지 않는다. 시각만 보인다 (D-211)
     final showClip = _admin && clipUrl != null;
-    return Container(
-      padding: const EdgeInsets.only(top: 16),
-      decoration: const BoxDecoration(border: Border(top: BorderSide(color: lineColor))),
+    return DarkGlass(
+      radius: 22,
+      padding: const EdgeInsets.all(18),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          const Text('영상 시작부터', style: kickerStyle),
+          Row(
+            children: [
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 5),
+                decoration: BoxDecoration(
+                  color: pillColor.withValues(alpha: 0.18),
+                  borderRadius: BorderRadius.circular(pillRadius),
+                  border: Border.all(color: focusLineColor.withValues(alpha: 0.5)),
+                ),
+                child: Text(
+                  '장면 ${(index + 1).toString().padLeft(2, '0')}',
+                  style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w800, color: pointColor),
+                ),
+              ),
+              const Spacer(),
+              const Icon(Icons.push_pin_rounded, size: 16, color: subColor),
+              const SizedBox(width: 4),
+              const WordText('고정됨', style: TextStyle(fontSize: 12, color: subColor)),
+            ],
+          ),
           const SizedBox(height: 14),
           if (showClip) ...[
             ClipRRect(
-              borderRadius: BorderRadius.circular(16),
+              borderRadius: BorderRadius.circular(14),
               child: ClipPlayer(url: clipUrl, onUrlExpired: _onUrlExpired),
             ),
-            const SizedBox(height: 14),
+            const SizedBox(height: 16),
           ],
           // 경찰에게 바로 전달할 원본 영상 기준 시간 (07장 2.9)
-          SelectableText(
-            '${formatElapsed(p.startSec)} ~ ${formatElapsed(p.endSec)}',
-            style: TextStyle(
-              fontSize: showClip ? 22 : 40,
-              fontWeight: FontWeight.w600,
-              letterSpacing: 0.5,
-              color: inkColor,
+          Container(
+            padding: const EdgeInsets.fromLTRB(16, 12, 16, 14),
+            decoration: BoxDecoration(
+              color: Colors.black.withValues(alpha: 0.2),
+              borderRadius: BorderRadius.circular(14),
+              border: const Border(left: BorderSide(color: focusLineColor, width: 3)),
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              spacing: 4,
+              children: [
+                const WordText('영상 시작부터', style: kickerStyle),
+                SelectableText(
+                  '${formatElapsed(p.startSec)} ~ ${formatElapsed(p.endSec)}',
+                  style: TextStyle(
+                    fontSize: showClip ? 26 : 34,
+                    fontWeight: FontWeight.w700,
+                    letterSpacing: 0.5,
+                    color: inkColor,
+                    fontFeatures: const [FontFeature.tabularFigures()],
+                  ),
+                ),
+              ],
             ),
           ),
-          if (est != null) ...[const SizedBox(height: 10), SmallText(est)],
+          if (est != null) ...[
+            const SizedBox(height: 10),
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              spacing: 6,
+              children: [
+                const Padding(
+                  padding: EdgeInsets.only(top: 1),
+                  child: Icon(Icons.schedule_rounded, size: 15, color: noteColor),
+                ),
+                Expanded(child: SmallText(est)),
+              ],
+            ),
+          ],
         ],
       ),
     );

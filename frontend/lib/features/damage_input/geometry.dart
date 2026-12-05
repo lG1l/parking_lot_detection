@@ -5,13 +5,10 @@ import '../../core/models/analysis.dart';
 export '../../core/models/analysis.dart' show Pt;
 
 /// 화면 좌표(표시 배율 [scale])를 원본 픽셀 정수로 되돌린다. 이미지 밖은 가장자리로 붙인다.
-Pt toImagePoint(double dx, double dy, double scale, int width, int height) => (
-  x: (dx / scale).round().clamp(0, width),
-  y: (dy / scale).round().clamp(0, height),
-);
+Pt toImagePoint(double dx, double dy, double scale, int width, int height) =>
+    (x: (dx / scale).round().clamp(0, width), y: (dy / scale).round().clamp(0, height));
 
-bool boxContainsPoint(Box b, double x, double y) =>
-    x >= b[0] && x <= b[2] && y >= b[1] && y <= b[3];
+bool boxContainsPoint(Box b, double x, double y) => x >= b[0] && x <= b[2] && y >= b[1] && y <= b[3];
 
 /// 점이 다각형 안인지. 점에서 오른쪽으로 반직선을 그어 변과 만나는 횟수가 홀수면 안이다.
 bool polygonContainsPoint(List<Pt> poly, double x, double y) {
@@ -51,12 +48,7 @@ int? pickDetection(List<Detection> detections, double x, double y, int? current)
 
 /// 드래그 두 점으로 만든 사각형 [x1, y1, x2, y2]. 넓이가 0이면 null.
 Box? boxFromDrag(Pt a, Pt b) {
-  final box = [
-    math.min(a.x, b.x),
-    math.min(a.y, b.y),
-    math.max(a.x, b.x),
-    math.max(a.y, b.y),
-  ];
+  final box = [math.min(a.x, b.x), math.min(a.y, b.y), math.max(a.x, b.x), math.max(a.y, b.y)];
   return box[0] < box[2] && box[1] < box[3] ? box : null;
 }
 
@@ -66,10 +58,7 @@ int _orient(Pt a, Pt b, Pt c) {
 }
 
 bool _onSegment(Pt a, Pt b, Pt p) =>
-    math.min(a.x, b.x) <= p.x &&
-    p.x <= math.max(a.x, b.x) &&
-    math.min(a.y, b.y) <= p.y &&
-    p.y <= math.max(a.y, b.y);
+    math.min(a.x, b.x) <= p.x && p.x <= math.max(a.x, b.x) && math.min(a.y, b.y) <= p.y && p.y <= math.max(a.y, b.y);
 
 /// 두 선분이 만나는지 (끝점이 닿는 것 포함).
 bool segmentsIntersect(Pt p1, Pt p2, Pt p3, Pt p4) {
@@ -86,8 +75,7 @@ bool segmentsIntersect(Pt p1, Pt p2, Pt p3, Pt p4) {
 }
 
 /// 찍은 순서대로 이은 네 모서리의 마주 보는 변(0과 2, 1과 3)이 만나면 꼬인 사각형 (05장 5.7 검증 12).
-bool isTwisted(List<Pt> c) =>
-    segmentsIntersect(c[0], c[1], c[2], c[3]) || segmentsIntersect(c[1], c[2], c[3], c[0]);
+bool isTwisted(List<Pt> c) => segmentsIntersect(c[0], c[1], c[2], c[3]) || segmentsIntersect(c[1], c[2], c[3], c[0]);
 
 /// 파손 변 고르기 (05장 5.7 검증 13). 1개 또는 이웃한 2개만.
 /// 돌려주는 값: 새 선택과, 마주 보는 변이라 막았는지.

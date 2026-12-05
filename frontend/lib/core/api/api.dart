@@ -52,9 +52,8 @@ class Api {
   }
 
   /// `case_name`은 관리자 쪽 사건 이름이 된다 (D-237, D-240).
-  Future<VideoCase> createCase(String victimLoginId, {required String caseName}) async => VideoCase.fromJson(
-    await _c.post('/api/cases', {'victim_login_id': victimLoginId, 'case_name': caseName}),
-  ); // 21
+  Future<VideoCase> createCase(String victimLoginId, {required String caseName}) async =>
+      VideoCase.fromJson(await _c.post('/api/cases', {'victim_login_id': victimLoginId, 'case_name': caseName})); // 21
 
   /// 사건 이름 바꾸기. 두 계정이 부르고, 부른 계정 쪽 이름만 바뀐다 (D-237, D-240)
   Future<VideoCase> renameCase(int caseId, String caseName) async =>
@@ -122,48 +121,37 @@ class Api {
     return j.map((e) => VideoSummary.fromJson(e as Map<String, dynamic>)).toList();
   }
 
-  Future<VideoDetail> video(int id) async =>
-      VideoDetail.fromJson(await _c.get('/api/videos/$id')); // 9
+  Future<VideoDetail> video(int id) async => VideoDetail.fromJson(await _c.get('/api/videos/$id')); // 9
 
   Future<void> retry(int id) => _c.post('/api/videos/$id/retry'); // 19
 
   // 입력 (5.6, 5.7)
-  Future<Still> still(int id) async =>
-      Still.fromJson(await _c.get('/api/videos/$id/still')); // 10
+  Future<Still> still(int id) async => Still.fromJson(await _c.get('/api/videos/$id/still')); // 10
 
   Future<({String uploadUrl, String photoKey})> presignPhoto(
     int id, {
     required String filename,
     required int sizeBytes,
   }) async {
-    final j = await _c.post('/api/videos/$id/input/photo', {
-      'filename': filename,
-      'size_bytes': sizeBytes,
-    }); // 18
+    final j = await _c.post('/api/videos/$id/input/photo', {'filename': filename, 'size_bytes': sizeBytes}); // 18
     return (uploadUrl: j['upload_url'] as String, photoKey: j['photo_key'] as String);
   }
 
-  Future<void> saveInput(int id, Map<String, Object> body) =>
-      _c.put('/api/videos/$id/input', body); // 11
+  Future<void> saveInput(int id, Map<String, Object> body) => _c.put('/api/videos/$id/input', body); // 11
 
   // 후보 (5.8, 5.9)
   Future<Batch> batch(int id, {String? list, int? batchNo}) async {
     final query = <String, String>{'list': ?list, 'batch_no': ?batchNo?.toString()};
-    return Batch.fromJson(
-      await _c.get('/api/videos/$id/batch', query: query.isEmpty ? null : query),
-    ); // 12
+    return Batch.fromJson(await _c.get('/api/videos/$id/batch', query: query.isEmpty ? null : query)); // 12
   }
 
   Future<NextBatchResult> nextBatch(int id, String list, int batchNo) async =>
-      NextBatchResult.fromJson(
-        await _c.post('/api/videos/$id/batch/next', {'list': list, 'batch_no': batchNo}),
-      ); // 13
+      NextBatchResult.fromJson(await _c.post('/api/videos/$id/batch/next', {'list': list, 'batch_no': batchNo})); // 13
 
   Future<List<PinnedIncident>> pin(int id, int candidateClipId) async =>
       pinsFromJson(await _c.post('/api/videos/$id/pin', {'candidate_clip_id': candidateClipId})); // 14
 
-  Future<List<PinnedIncident>> pins(int id) async =>
-      pinsFromJson(await _c.get('/api/videos/$id/pin')); // 15
+  Future<List<PinnedIncident>> pins(int id) async => pinsFromJson(await _c.get('/api/videos/$id/pin')); // 15
 
   Future<List<PinnedIncident>> unpin(int id, int candidateClipId) async =>
       pinsFromJson(await _c.delete('/api/videos/$id/pin/$candidateClipId')); // 20
@@ -176,6 +164,4 @@ class Api {
 }
 
 // 백엔드 연결 필요: USE_BACKEND=true면 실제 API, 아니면 예시 데이터(DemoApi)
-final apiProvider = Provider<Api>(
-  (ref) => useBackend ? Api(ApiClient(http.Client())) : DemoApi(),
-);
+final apiProvider = Provider<Api>((ref) => useBackend ? Api(ApiClient(http.Client())) : DemoApi());

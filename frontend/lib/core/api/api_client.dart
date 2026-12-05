@@ -16,8 +16,7 @@ class ApiClient {
     return query == null ? uri : uri.replace(queryParameters: query);
   }
 
-  Future<dynamic> get(String path, {Map<String, String>? query}) =>
-      _send(() => _http.get(_uri(path, query)));
+  Future<dynamic> get(String path, {Map<String, String>? query}) => _send(() => _http.get(_uri(path, query)));
 
   Future<dynamic> post(String path, [Object? body]) => _send(
     () => _http.post(
@@ -27,21 +26,11 @@ class ApiClient {
     ),
   );
 
-  Future<dynamic> put(String path, Object body) => _send(
-    () => _http.put(
-      _uri(path),
-      headers: const {'Content-Type': 'application/json'},
-      body: jsonEncode(body),
-    ),
-  );
+  Future<dynamic> put(String path, Object body) =>
+      _send(() => _http.put(_uri(path), headers: const {'Content-Type': 'application/json'}, body: jsonEncode(body)));
 
-  Future<dynamic> patch(String path, Object body) => _send(
-    () => _http.patch(
-      _uri(path),
-      headers: const {'Content-Type': 'application/json'},
-      body: jsonEncode(body),
-    ),
-  );
+  Future<dynamic> patch(String path, Object body) =>
+      _send(() => _http.patch(_uri(path), headers: const {'Content-Type': 'application/json'}, body: jsonEncode(body)));
 
   Future<dynamic> delete(String path) => _send(() => _http.delete(_uri(path)));
 

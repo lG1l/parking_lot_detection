@@ -395,7 +395,12 @@ class _NotificationsPageState extends ConsumerState<NotificationsPage> {
       onSend: _send,
     );
     // 본문 전체를 스크롤하지 않고 창 높이에 맞춘다. 목록과 대화가 각자 스크롤하고, 입력칸은 아래에 고정된다 (D-297)
-    final scrollList = SingleChildScrollView(child: list);
+    final scrollList = DarkGlass(
+      radius: 22,
+      padding: const EdgeInsets.fromLTRB(12, 16, 12, 12),
+      child: SingleChildScrollView(child: list),
+    );
+    final talkPanel = DarkGlass(radius: 22, padding: const EdgeInsets.fromLTRB(28, 22, 28, 18), child: talk);
     return PageFrame(
       current: NavItem.notifications,
       scrollBody: false,
@@ -405,17 +410,18 @@ class _NotificationsPageState extends ConsumerState<NotificationsPage> {
               spacing: 16,
               children: [
                 ConstrainedBox(constraints: const BoxConstraints(maxHeight: 180), child: scrollList),
-                Expanded(child: talk),
+                Expanded(child: talkPanel),
               ],
             )
           : Row(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                SizedBox(width: 300, child: scrollList),
-                const SizedBox(width: 8),
-                const VerticalDivider(width: 1, color: lineColor), // 목록과 대화 사이 hair 선 (D-305)
-                const SizedBox(width: 32),
-                Expanded(child: talk),
+                // design_car: 목록과 대화를 어두운 유리판 두 장으로 나눈다
+                SizedBox(width: 320, child: RiseIn(child: scrollList)),
+                const SizedBox(width: 20),
+                Expanded(
+                  child: RiseIn(delay: const Duration(milliseconds: 90), child: talkPanel),
+                ),
               ],
             ),
     );
@@ -448,36 +454,51 @@ class _PersonList extends StatelessWidget {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           // 어느 상대를 골라도 항상 보이게 목록 위에 둔다 (D-288, D-303)
-          const Padding(padding: EdgeInsets.only(bottom: 4), child: SmallText('메시지는 보낸 지 30일이 지나면 지워집니다.')),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(8, 0, 8, 12),
+            child: Row(
+              spacing: 8,
+              children: [
+                WordText(
+                  admin ? '피해자' : '관리자',
+                  style: const TextStyle(
+                    fontSize: 13,
+                    fontWeight: FontWeight.w700,
+                    color: pointColor,
+                    letterSpacing: 0.4,
+                  ),
+                ),
+                // 안 읽은 수 배지와 헷갈리지 않게 숫자만 따로 두지 않는다
+                WordText('${people.length}명', style: const TextStyle(fontSize: 13, color: noteColor)),
+              ],
+            ),
+          ),
           // 카드 상자 없이 hair 줄 목록. 왼쪽에 라디오 버튼 같은 점을 두고, 고른 줄은 파란 점 + 파란 이름이다
           for (final p in people)
             Semantics(
               selected: p.id == selectedId,
-              child: InkWell(
-                onTap: () => onSelect(p),
-                child: Container(
-                  decoration: const BoxDecoration(
-                    border: Border(bottom: BorderSide(color: lineColor)),
-                  ),
-                  padding: const EdgeInsets.fromLTRB(4, 14, 8, 14),
-                  child: Row(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    spacing: 10,
-                    children: [
-                      // 이름 줄 가운데에 맞춘 점
-                      Padding(
-                        padding: const EdgeInsets.only(top: 7),
-                        child: Container(
-                          width: 8,
-                          height: 8,
-                          decoration: BoxDecoration(
-                            shape: BoxShape.circle,
-                            color: p.id == selectedId ? focusLineColor : hairColor,
-                          ),
-                        ),
-                      ),
-                      Expanded(child: _rowText(p)),
-                    ],
+              child: Padding(
+                padding: const EdgeInsets.only(bottom: 4),
+                child: InkWell(
+                  onTap: () => onSelect(p),
+                  borderRadius: BorderRadius.circular(16),
+                  child: AnimatedContainer(
+                    duration: const Duration(milliseconds: 220),
+                    curve: Curves.easeOutCubic,
+                    // 고른 줄은 분홍빛 유리 판, 나머지는 판 없이
+                    decoration: BoxDecoration(
+                      borderRadius: BorderRadius.circular(16),
+                      color: p.id == selectedId ? const Color(0x24E06AAE) : Colors.transparent,
+                      border: Border.all(color: p.id == selectedId ? const Color(0x4DE06AAE) : Colors.transparent),
+                    ),
+                    padding: const EdgeInsets.fromLTRB(10, 12, 12, 12),
+                    child: Row(
+                      spacing: 12,
+                      children: [
+                        _Avatar(p.name, selected: p.id == selectedId),
+                        Expanded(child: _rowText(p)),
+                      ],
+                    ),
                   ),
                 ),
               ),
@@ -498,9 +519,11 @@ class _PersonList extends StatelessWidget {
           spacing: 8,
           children: [
             Expanded(
-              child: Text(
+              child: WordText(
                 p.name,
-                style: TextStyle(fontSize: 15, fontWeight: FontWeight.w600, color: selected ? pillColor : inkColor),
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(fontSize: 15, fontWeight: FontWeight.w700, color: selected ? pointColor : inkColor),
               ),
             ),
             if (p.latestAt case final at?) SmallText(formatKstMinute(at).substring(5)), // "MM-DD HH:mm"
@@ -511,7 +534,7 @@ class _PersonList extends StatelessWidget {
           spacing: 8,
           children: [
             Expanded(
-              child: Text(
+              child: WordText(
                 summaryOf(p),
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
@@ -522,6 +545,42 @@ class _PersonList extends StatelessWidget {
           ],
         ),
       ],
+    );
+  }
+}
+
+/// design_car: 이름 첫 글자를 담은 둥근 얼굴. 고른 사람은 분홍 그라데이션이다.
+class _Avatar extends StatelessWidget {
+  const _Avatar(this.name, {this.selected = false, this.size = 40});
+
+  final String name;
+  final bool selected;
+  final double size;
+
+  @override
+  Widget build(BuildContext context) {
+    final letter = name.trim().isEmpty ? '?' : name.trim().characters.first;
+    return Container(
+      width: size,
+      height: size,
+      alignment: Alignment.center,
+      decoration: BoxDecoration(
+        shape: BoxShape.circle,
+        gradient: selected
+            ? const LinearGradient(
+                begin: Alignment.topLeft,
+                end: Alignment.bottomRight,
+                colors: [Color(0xFFF08BC4), Color(0xFFC92A85)],
+              )
+            : null,
+        color: selected ? null : const Color(0x1AFFFFFF),
+        border: Border.all(color: selected ? const Color(0x66FFFFFF) : const Color(0x24FFFFFF)),
+        boxShadow: selected ? const [BoxShadow(color: Color(0x55C92A85), blurRadius: 16)] : null,
+      ),
+      child: Text(
+        letter,
+        style: TextStyle(fontSize: size * 0.4, fontWeight: FontWeight.w700, color: selected ? Colors.white : inkColor),
+      ),
     );
   }
 }
@@ -539,8 +598,8 @@ class _UnreadDot extends StatelessWidget {
       constraints: const BoxConstraints(minWidth: 20, minHeight: 20),
       padding: const EdgeInsets.symmetric(horizontal: 6),
       alignment: Alignment.center,
-      decoration: const BoxDecoration(color: failChipColor, borderRadius: BorderRadius.all(Radius.circular(10))),
-      child: Text(
+      decoration: const BoxDecoration(color: dangerColor, borderRadius: BorderRadius.all(Radius.circular(10))),
+      child: WordText(
         '$count',
         style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: offWhiteColor),
       ),
@@ -588,14 +647,37 @@ class _Conversation extends StatelessWidget {
       spacing: 12,
       children: [
         // 큰 제목 + 검은 아래선 (캔버스 새 컨셉, D-305)
+        // design_car: 얼굴 + 이름 + 역할·사건 수, 아래 옅은 선
         Container(
-          padding: const EdgeInsets.only(bottom: 14),
+          padding: const EdgeInsets.only(bottom: 16),
           decoration: const BoxDecoration(
-            border: Border(bottom: BorderSide(color: inkColor)),
+            border: Border(bottom: BorderSide(color: lineColor)),
           ),
-          child: Text(
-            person.name,
-            style: const TextStyle(fontSize: 34, fontWeight: FontWeight.w600, height: 1.2, color: inkColor),
+          child: Row(
+            spacing: 14,
+            children: [
+              _Avatar(person.name, selected: true, size: 48),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  spacing: 2,
+                  children: [
+                    WordText(
+                      person.name,
+                      style: const TextStyle(fontSize: 24, fontWeight: FontWeight.w700, height: 1.25, color: inkColor),
+                    ),
+                    WordText(
+                      '${admin ? '피해자' : '관리자'} · 사건 ${person.cases.length}건',
+                      style: const TextStyle(fontSize: 13, color: subColor),
+                    ),
+                  ],
+                ),
+              ),
+              const Tooltip(
+                message: '메시지는 보낸 지 30일이 지나면 지워집니다.',
+                child: Icon(Icons.info_outline_rounded, size: 20, color: noteColor),
+              ),
+            ],
           ),
         ),
         // 대화만 스크롤하고 입력칸은 아래에 고정한다. reverse라 처음부터 맨 아래(최근 메시지)가 보인다 (D-297)
@@ -625,13 +707,7 @@ class _Conversation extends StatelessWidget {
             ),
           ),
         ),
-        Container(
-          padding: const EdgeInsets.only(top: 12),
-          decoration: const BoxDecoration(
-            border: Border(top: BorderSide(color: inkColor)),
-          ),
-          child: _Composer(peer: peer, input: input, sending: sending, onSend: onSend),
-        ),
+        _Composer(peer: peer, input: input, sending: sending, onSend: onSend),
       ],
     );
   }
@@ -646,14 +722,12 @@ class _Conversation extends StatelessWidget {
         return switch (m) {
           NoticeAccepted() => _NoticeCard(
             title: acceptedTitle(admin: admin),
-            emoji: acceptedEmoji,
             caseLine: title,
             mine: noticeIsMine(m, admin: admin),
             at: at,
           ),
           NoticeInvite() => _NoticeCard(
             title: inviteTitle(admin: admin),
-            emoji: inviteEmoji,
             caseLine: title,
             mine: noticeIsMine(m, admin: admin),
             at: at,
@@ -662,19 +736,17 @@ class _Conversation extends StatelessWidget {
                 ? _NoticeButton(label: '수락', onPressed: accepting.contains(c.id) ? null : () => onAccept(c))
                 : null,
           ),
-          NoticeStatus(:final video, title: final noticeTitle, :final emoji, :final problem, :final action) =>
-            _NoticeCard(
-              title: noticeTitle,
-              emoji: emoji,
-              problem: problem,
-              caseLine: title, // 작은 글씨는 사건 이름만 (D-297)
-              mine: noticeIsMine(m, admin: admin),
-              at: at,
-              // 카드는 누를 수 없고, 할 일이 남은 알림만 [수락]처럼 버튼으로 그 영상의 상태 화면에 간다 (D-304)
-              footer: action == null
-                  ? null
-                  : _NoticeButton(label: action, onPressed: () => context.go('/videos/${video.videoId}')),
-            ),
+          NoticeStatus(:final video, title: final noticeTitle, :final problem, :final action) => _NoticeCard(
+            title: noticeTitle,
+            problem: problem,
+            caseLine: title, // 작은 글씨는 사건 이름만 (D-297)
+            mine: noticeIsMine(m, admin: admin),
+            at: at,
+            // 카드는 누를 수 없고, 할 일이 남은 알림만 [수락]처럼 버튼으로 그 영상의 상태 화면에 간다 (D-304)
+            footer: action == null
+                ? null
+                : _NoticeButton(label: action, onPressed: () => context.go('/videos/${video.videoId}')),
+          ),
         };
     }
   }
@@ -693,20 +765,28 @@ class _DateDivider extends StatelessWidget {
       spacing: 12,
       children: [
         const Expanded(child: Divider(color: lineColor)),
-        SmallText(formatKstDate(at)), // 날짜는 짧으니 양쪽 선이 남는 폭을 반씩 채운다
+        // design_car: 날짜를 작은 유리 알약에 담는다
+        Container(
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(999),
+            color: const Color(0x14FFFFFF),
+            border: Border.all(color: lineColor),
+          ),
+          child: SmallText(formatKstDate(at)),
+        ),
         const Expanded(child: Divider(color: lineColor)),
       ],
     ),
   );
 }
 
-/// 알림 카드. 제목과 오른쪽 이모지, 아래 작은 글씨로 사건 이름만 적는다.
+/// 알림 카드. 제목과 아래 작은 글씨로 사건 이름만 적는다 (design_car: 이모지·픽토그램 없음).
 /// [problem]이면 제목을 실패 색으로 그린다. [mine]이면(내가 한 일) 오른쪽, 아니면 왼쪽에 둔다 (D-297).
 /// [at]이 있으면 카드 바깥 안쪽 옆에 시각(HH:mm)만 보인다. 카드 자체는 누를 수 없고, 할 일은 [footer] 버튼으로 한다 (D-304).
 class _NoticeCard extends StatelessWidget {
   const _NoticeCard({
     required this.title,
-    required this.emoji,
     required this.caseLine,
     this.problem = false,
     this.footer,
@@ -715,7 +795,6 @@ class _NoticeCard extends StatelessWidget {
   });
 
   final String title;
-  final String emoji;
   final String caseLine;
   final bool mine;
   final bool problem;
@@ -736,26 +815,35 @@ class _NoticeCard extends StatelessWidget {
   }
 
   Widget _box() => ConstrainedBox(
-    constraints: const BoxConstraints(maxWidth: 320),
-    child: Material(
-      color: Colors.transparent,
-      shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(cardRadius),
-        side: const BorderSide(color: hairColor),
-      ),
+    constraints: const BoxConstraints(maxWidth: 340),
+    // design_car: 왼쪽에 분홍(실패면 빨강) 띠를 두른 유리 카드
+    child: Container(
       clipBehavior: Clip.antiAlias,
-      child: Padding(
-        padding: const EdgeInsets.fromLTRB(14, 12, 14, 12),
+      decoration: BoxDecoration(
+        borderRadius: BorderRadius.circular(16),
+        color: const Color(0x12FFFFFF),
+        border: Border.all(color: const Color(0x1FFFFFFF)),
+      ),
+      child: Container(
+        decoration: BoxDecoration(
+          border: Border(left: BorderSide(color: problem ? failColor : focusLineColor, width: 3)),
+        ),
+        padding: const EdgeInsets.fromLTRB(14, 12, 16, 14),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           spacing: 2, // 제목과 사건 이름을 붙인다 (D-297)
           children: [
             Row(
               crossAxisAlignment: CrossAxisAlignment.center,
-              spacing: 10,
+              spacing: 8,
               children: [
+                Icon(
+                  problem ? Icons.error_outline_rounded : Icons.notifications_active_outlined,
+                  size: 18,
+                  color: problem ? failColor : pointColor,
+                ),
                 Expanded(
-                  child: Text(
+                  child: WordText(
                     title,
                     style: TextStyle(
                       fontSize: 16,
@@ -765,16 +853,18 @@ class _NoticeCard extends StatelessWidget {
                     ),
                   ),
                 ),
-                ExcludeSemantics(child: Text(emoji, style: const TextStyle(fontSize: 20, height: 1.2))),
               ],
             ),
-            Text(
-              caseLine,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: const TextStyle(fontSize: 13, color: noteColor),
+            Padding(
+              padding: const EdgeInsets.only(left: 26),
+              child: WordText(
+                caseLine,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(fontSize: 13, color: noteColor),
+              ),
             ),
-            if (footer case final f?) Padding(padding: const EdgeInsets.only(top: 8), child: f), // 버튼은 조금 띄운다
+            if (footer case final f?) Padding(padding: const EdgeInsets.only(top: 10, left: 26), child: f),
           ],
         ),
       ),
@@ -792,8 +882,12 @@ class _NoticeButton extends StatelessWidget {
   @override
   Widget build(BuildContext context) => FilledButton(
     onPressed: onPressed,
-    style: FilledButton.styleFrom(minimumSize: const Size(0, 38), padding: const EdgeInsets.symmetric(horizontal: 16)),
-    child: Text(label),
+    style: FilledButton.styleFrom(
+      minimumSize: const Size(0, 36),
+      padding: const EdgeInsets.symmetric(horizontal: 18),
+      shape: const StadiumBorder(),
+    ),
+    child: WordText(label),
   );
 }
 
@@ -815,13 +909,30 @@ class _Bubble extends StatelessWidget {
         constraints: const BoxConstraints(maxWidth: 420),
         child: DecoratedBox(
           decoration: BoxDecoration(
-            color: mine ? pointLightColor : Colors.transparent, // 내 것은 연한 포인트색 (D-297)
-            borderRadius: BorderRadius.circular(cardRadius),
-            border: Border.all(color: mine ? pointLightColor : hairColor),
+            // design_car: 내 것은 분홍 그라데이션, 상대 것은 옅은 유리. 말 꼬리 쪽 모서리만 덜 둥글다
+            gradient: mine
+                ? const LinearGradient(
+                    begin: Alignment.topLeft,
+                    end: Alignment.bottomRight,
+                    colors: [Color(0xFFD9459A), Color(0xFFB02373)],
+                  )
+                : null,
+            color: mine ? null : const Color(0x17FFFFFF),
+            borderRadius: BorderRadius.only(
+              topLeft: const Radius.circular(18),
+              topRight: const Radius.circular(18),
+              bottomLeft: Radius.circular(mine ? 18 : 6),
+              bottomRight: Radius.circular(mine ? 6 : 18),
+            ),
+            border: mine ? null : Border.all(color: const Color(0x1FFFFFFF)),
+            boxShadow: mine ? const [BoxShadow(color: Color(0x40C92A85), blurRadius: 14, offset: Offset(0, 4))] : null,
           ),
           child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-            child: Text(message.body, style: const TextStyle(fontSize: 16, color: inkColor)),
+            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+            child: WordText(
+              message.body,
+              style: TextStyle(fontSize: 15.5, height: 1.5, color: mine ? Colors.white : inkColor),
+            ),
           ),
         ),
       ),
@@ -847,26 +958,64 @@ class _Composer extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final t = peer;
-    if (t == null) return const SmallText('사건을 수락하면 메시지를 보낼 수 있습니다.');
-    return Row(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      spacing: 8,
-      children: [
-        Expanded(
-          child: TextField(
-            controller: input,
-            maxLength: maxMessageLength,
-            textInputAction: TextInputAction.send,
-            onSubmitted: (_) => onSend(t), // Enter로 보내기
-            decoration: const InputDecoration(hintText: '메시지를 입력하세요'),
+    if (t == null) {
+      return Container(
+        padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 14),
+        decoration: BoxDecoration(
+          borderRadius: BorderRadius.circular(999),
+          color: const Color(0x0DFFFFFF),
+          border: Border.all(color: lineColor),
+        ),
+        child: const Row(
+          spacing: 8,
+          children: [
+            Icon(Icons.lock_outline_rounded, size: 18, color: noteColor),
+            Expanded(child: SmallText('사건을 수락하면 메시지를 보낼 수 있습니다.')),
+          ],
+        ),
+      );
+    }
+    // design_car: 알약 모양 입력칸 안에 둥근 [보내기]
+    return Container(
+      padding: const EdgeInsets.fromLTRB(20, 4, 6, 4),
+      decoration: BoxDecoration(
+        borderRadius: BorderRadius.circular(999),
+        color: const Color(0x14FFFFFF),
+        border: Border.all(color: const Color(0x2EFFFFFF)),
+      ),
+      child: Row(
+        spacing: 8,
+        children: [
+          Expanded(
+            child: TextField(
+              controller: input,
+              maxLength: maxMessageLength,
+              textInputAction: TextInputAction.send,
+              onSubmitted: (_) => onSend(t), // Enter로 보내기
+              decoration: const InputDecoration(
+                hintText: '메시지를 입력하세요',
+                counterText: '',
+                border: InputBorder.none,
+                enabledBorder: InputBorder.none,
+                focusedBorder: InputBorder.none,
+                filled: false,
+                isDense: true,
+                contentPadding: EdgeInsets.symmetric(vertical: 12),
+              ),
+            ),
           ),
-        ),
-        FilledButton(
-          onPressed: sending ? null : () => onSend(t),
-          style: FilledButton.styleFrom(minimumSize: const Size(0, 48)),
-          child: const Text('보내기'),
-        ),
-      ],
+          FilledButton.icon(
+            onPressed: sending ? null : () => onSend(t),
+            style: FilledButton.styleFrom(
+              minimumSize: const Size(0, 42),
+              padding: const EdgeInsets.symmetric(horizontal: 18),
+              shape: const StadiumBorder(),
+            ),
+            icon: const Icon(Icons.send_rounded, size: 18),
+            label: const WordText('보내기'),
+          ),
+        ],
+      ),
     );
   }
 }

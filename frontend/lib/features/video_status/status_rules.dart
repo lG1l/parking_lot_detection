@@ -42,19 +42,11 @@ int? progressStep(VideoDetail d) => switch (d.status) {
 /// 주기 조회를 계속할지 (07장 2.5). 끝 상태·ready·파기면 멈춘다.
 bool shouldPoll(VideoDetail d) {
   if (d.maskedDeleted) return false;
-  return !const {
-    VideoStatus.finished,
-    VideoStatus.exhausted,
-    VideoStatus.failed,
-    VideoStatus.ready,
-  }.contains(d.status);
+  return !const {VideoStatus.finished, VideoStatus.exhausted, VideoStatus.failed, VideoStatus.ready}.contains(d.status);
 }
 
 /// 피해자: 연결만 되고 관리자가 아직 영상을 올리기 전 (D-312). 진행 표시 없이 문구만 보인다.
-const beforeUploadMessages = [
-  '관리자가 영상을 올리기를 기다리고 있습니다.',
-  '업로드가 끝나면 차량과 파손 부위를 입력할 수 있습니다.\n이 창을 닫고 나중에 다시 접속해도 됩니다.',
-];
+const beforeUploadMessages = ['관리자가 영상을 올리기를 기다리고 있습니다.', '업로드가 끝나면 차량과 파손 부위를 입력할 수 있습니다.\n이 창을 닫고 나중에 다시 접속해도 됩니다.'];
 
 const laterNotice = '이 창을 닫고 나중에 다시 접속해도 됩니다. 분석은 계속 진행됩니다.';
 
@@ -62,27 +54,19 @@ const laterNotice = '이 창을 닫고 나중에 다시 접속해도 됩니다. 
 List<String> waitingMessages(VideoDetail d, {required bool admin}) {
   final ahead = d.queueAhead ?? 0;
   return switch (d.status) {
-    VideoStatus.uploading => admin
-        ? ['관리자가 영상을 업로드 중이므로 아직 열 수 없습니다.']
-        : ['관리자가 영상을 올리고 있습니다.', '업로드가 끝나면 차량과 파손 부위를 입력할 수 있습니다.\n이 창을 닫고 나중에 다시 접속해도 됩니다.'],
+    VideoStatus.uploading =>
+      admin
+          ? ['관리자가 영상을 업로드 중이므로 아직 열 수 없습니다.']
+          : ['관리자가 영상을 올리고 있습니다.', '업로드가 끝나면 차량과 파손 부위를 입력할 수 있습니다.\n이 창을 닫고 나중에 다시 접속해도 됩니다.'],
     VideoStatus.uploadFailed => [
       admin
           ? '업로드가 확인되지 않습니다 — 큰 파일이면 아직 올라오는 중일 수 있습니다. 중단됐다면 같은 사건에 다시 올려 주세요.'
           : '업로드가 확인되지 않습니다 — 큰 파일이면 아직 올라오는 중일 수 있습니다. 중단됐다면 관리자에게 다시 올려 달라고 요청해 주세요.',
     ],
-    VideoStatus.queued => [
-      '처리를 대기중입니다. 앞에 $ahead건이 있습니다.',
-      '서버를 켜는 데 1~2분이 더 걸릴 수 있습니다.',
-    ],
+    VideoStatus.queued => ['처리를 대기중입니다. 앞에 $ahead건이 있습니다.', '서버를 켜는 데 1~2분이 더 걸릴 수 있습니다.'],
     VideoStatus.stillsRunning => ['차량을 고를 장면을 준비하고 있습니다. 수십 초 걸립니다.'],
-    VideoStatus.stage1Done when !d.inputDone => [
-      '피해자의 입력을 기다리고 있습니다.',
-      '피해자 계정에서 차량과 파손 부위를 입력하면 분석이 시작됩니다.',
-    ],
-    VideoStatus.stage1Done => [
-      '입력을 저장했습니다. 분석 차례를 기다리는 중입니다. 앞에 $ahead건이 있습니다.',
-      laterNotice,
-    ],
+    VideoStatus.stage1Done when !d.inputDone => ['피해자의 입력을 기다리고 있습니다.', '피해자 계정에서 차량과 파손 부위를 입력하면 분석이 시작됩니다.'],
+    VideoStatus.stage1Done => ['입력을 저장했습니다. 분석 차례를 기다리는 중입니다. 앞에 $ahead건이 있습니다.', laterNotice],
     VideoStatus.stage2Running => ['영상을 분석하고 있습니다.\n24시간 영상 기준 약 20분 걸립니다.', laterNotice],
     _ => ['화면을 준비하고 있습니다.'],
   };
@@ -99,14 +83,8 @@ enum FailureAction { retry, upload, none }
 ({String message, FailureAction action}) failureNotice(VideoDetail d, {required bool admin}) {
   if (d.errorKind == 'file') {
     return admin
-        ? (
-            message: '영상 파일에 문제가 있어 분석할 수 없습니다. 영상 파일을 확인한 뒤 같은 사건에 다시 올려 주세요.',
-            action: FailureAction.upload,
-          )
-        : (
-            message: '영상 파일에 문제가 있어 분석할 수 없습니다. 관리자에게 영상 파일을 확인한 뒤 다시 올려 달라고 요청해 주세요.',
-            action: FailureAction.none,
-          );
+        ? (message: '영상 파일에 문제가 있어 분석할 수 없습니다. 영상 파일을 확인한 뒤 같은 사건에 다시 올려 주세요.', action: FailureAction.upload)
+        : (message: '영상 파일에 문제가 있어 분석할 수 없습니다. 관리자에게 영상 파일을 확인한 뒤 다시 올려 달라고 요청해 주세요.', action: FailureAction.none);
   }
   if (d.canRetry == true) {
     if (!admin) {
@@ -118,10 +96,7 @@ enum FailureAction { retry, upload, none }
     return (message: message, action: FailureAction.retry);
   }
   if ((d.retryLeft ?? 0) <= 0) {
-    return (
-      message: '재시도 가능 횟수($maxUserRetries회)를 모두 사용했습니다. 운영 담당자에게 문의해 주세요.',
-      action: FailureAction.none,
-    );
+    return (message: '재시도 가능 횟수($maxUserRetries회)를 모두 사용했습니다. 운영 담당자에게 문의해 주세요.', action: FailureAction.none);
   }
   return (message: '서비스 문제로 분석을 완료하지 못했습니다. 운영 담당자에게 문의해 주세요.', action: FailureAction.none);
 }

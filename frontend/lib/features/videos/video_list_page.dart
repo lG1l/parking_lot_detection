@@ -11,18 +11,23 @@ import '../../core/session.dart';
 import '../../core/widgets/common.dart';
 import '../cases/case_link_page.dart' show caseNameEmptyMessage, caseNameMaxLength;
 
-// 표 칸 비율: 사건 이름 · 피해자(관리자) · 상태 · 열람기한 (캔버스 2.2). 그 뒤에 삭제 아이콘 칸이 붙는다
-const _columnFlex = [30, 14, 15, 12];
 const _deleteColumnWidth = 48.0;
+const _badgeWidth = 128.0;
 
-/// 네 칸 표를 펼칠 최소 창 폭. 이보다 좁으면 칸이 모자라 칩이 넘치므로,
-/// 좁은 창처럼 사건 이름 아래에 접어 보인다.
-const _tableMinWidth = 960.0;
+/// 왼쪽 배지 · 가운데 제목 · 오른쪽 열람기한을 한 줄에 펼칠 최소 창 폭.
+/// 이보다 좁으면 배지를 위에, 열람기한을 제목 아래에 접어 보인다.
+const _wideRowMinWidth = 720.0;
 
-bool _folded(BuildContext context) => MediaQuery.sizeOf(context).width < _tableMinWidth;
+bool _folded(BuildContext context) => MediaQuery.sizeOf(context).width < _wideRowMinWidth;
 
-/// 칸 안 내용이 칸보다 넓으면 줄바꿈·넘침 대신 조금 줄여 보인다.
-Widget _fit(Widget child) => FittedBox(fit: BoxFit.scaleDown, alignment: Alignment.centerLeft, child: child);
+/// 위쪽 필터 칩. 상태 묶음(StatusGroup)으로 거른다. null은 [전체].
+const _filterLabels = {
+  StatusGroup.todo: '할 일',
+  StatusGroup.waiting: '진행 중',
+  StatusGroup.problem: '문제 발생',
+  StatusGroup.done: '완료',
+  StatusGroup.ended: '종료됨',
+};
 
 /// 목록 한 줄. 영상이거나, 영상을 아직 올리지 않은 사건이다 (D-211, D-226).
 class ListRow {
@@ -40,6 +45,14 @@ class ListRow {
 
   /// 업로드 날짜. 영상 없는 사건은 연결한 날로 놓는다.
   String? get uploadedAt => video?.createdAt ?? videoCase?.createdAt;
+
+  /// 필터 칩에서 쓰는 상태 묶음. 수락 대기·피해자의 업로드 대기는 기다림, 관리자의 업로드 필요는 할 일이다.
+  StatusGroup group({required bool admin}) {
+    final v = video;
+    if (pending) return StatusGroup.waiting;
+    if (v == null) return admin ? StatusGroup.todo : StatusGroup.waiting;
+    return v.listGroup(admin: admin);
+  }
 }
 
 /// 검색. 보이는 사건 이름에 [query]가 들어 있는 줄만 남긴다. 대소문자와 앞뒤 공백은 가리지 않는다 (D-237).
@@ -77,6 +90,7 @@ class _VideoListPageState extends ConsumerState<VideoListPage> {
   List<VideoCase> _cases = [];
   final _search = TextEditingController();
   final _busyCases = <int>{}; // 이름 수정·삭제를 보내는 중인 사건. 다시 누르지 못하게 막는다
+  StatusGroup? _filter; // 위쪽 필터 칩. null은 [전체]
 
   @override
   void initState() {
@@ -181,26 +195,23 @@ class _VideoListPageState extends ConsumerState<VideoListPage> {
     final admin = me?.isAdmin ?? false;
     final all = videos == null || me == null ? null : _rows(videos, admin);
     final query = _search.text.trim();
-    final rows = all == null ? null : searchRows(all, query);
-    // 사건이 하나도 없으면 검색칸을 두지 않는다 (캔버스 2.2 비었을 때)
-    final searchBox = all == null || all.isEmpty
+    // 칩마다 줄 수. 0건인 칩은 보이지 않고, 고른 칩이 0건이 되면 [전체]로 돌아간다
+    final counts = <StatusGroup, int>{};
+    for (final r in all ?? const <ListRow>[]) {
+      counts.update(r.group(admin: admin), (n) => n + 1, ifAbsent: () => 1);
+    }
+    final filter = counts.containsKey(_filter) ? _filter : null;
+    final rows = all == null
         ? null
-        : SizedBox(
-            width: isNarrow(context) ? 200 : 320,
-            child: TextField(
-              controller: _search,
-              onChanged: (_) => setState(() {}),
-              decoration: const InputDecoration(
-                hintText: '사건 이름으로 검색',
-                prefixIcon: Icon(Icons.search, size: 18, color: subColor),
-              ),
-            ),
-          );
+        : searchRows([
+            for (final r in all)
+              if (filter == null || r.group(admin: admin) == filter) r,
+          ], query);
     return PageFrame(
       current: NavItem.videos,
       // 불러오는 동안 "사건 목록"을 잠깐 보였다가 "사건 N건"으로 바뀌지 않게, 제목 자리만 비워 둔다
       title: rows == null ? ' ' : (query.isEmpty ? '사건 ${rows.length}건' : '검색 결과 ${rows.length}건'),
-      actions: [?searchBox],
+      rollingNumber: true, // 건수는 숫자가 굴러가며 바뀐다
       child: rows == null
           ? const Padding(
               padding: EdgeInsets.all(32),
@@ -214,26 +225,78 @@ class _VideoListPageState extends ConsumerState<VideoListPage> {
                 if (admin) '연결하면 사건이 만들어지고, 그 사건에 CCTV 영상을 올릴 수 있습니다.',
               ],
               action: admin
-                  ? FilledButton(onPressed: () => context.go('/cases/new'), child: const Text('사건 관계자 연결'))
+                  ? FilledButton(onPressed: () => context.go('/cases/new'), child: const WordText('사건 관계자 연결'))
                   : null,
             )
-          : rows.isEmpty
-          ? _EmptyNote(title: '검색 결과가 없습니다', messages: ['‘$query’와 일치하는 사건 이름이 없습니다.\n이름을 다시 확인해 주세요.'])
-          : Padding(
-              padding: const EdgeInsets.only(top: 10), // 제목 "사건 N건"과 목록 사이를 조금 띄운다
-              child: LineTable(
-                header: _folded(context) ? null : _HeaderRow(admin: admin),
-                rows: [
-                  for (final r in orderRows(rows))
-                    _VideoRow(
-                      r,
-                      admin: admin,
-                      onTap: _onTap(r, admin),
-                      onRename: _actionsOf(r) ? () => _rename(r.videoCase!) : null,
-                      onDelete: _actionsOf(r) ? () => _delete(r) : null,
-                    ),
-                ],
-              ),
+          : Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                const SizedBox(height: 10),
+                // 사건이 하나도 없으면 칩·검색칸을 두지 않는다 (캔버스 2.2 비었을 때)
+                // 왼쪽 필터 칩, 오른쪽 끝에 작은 검색칸. 좁으면 검색칸이 칩 아래 오른쪽으로 내려간다
+                Builder(
+                  builder: (context) {
+                    final chips = Wrap(
+                      spacing: 8,
+                      runSpacing: 8,
+                      children: [
+                        _FilterChip(label: '전체', selected: filter == null, onTap: () => setState(() => _filter = null)),
+                        for (final MapEntry(key: g, value: label) in _filterLabels.entries)
+                          if (counts.containsKey(g))
+                            _FilterChip(
+                              label: '$label ${counts[g]}',
+                              selected: filter == g,
+                              onTap: () => setState(() => _filter = g),
+                            ),
+                      ],
+                    );
+                    final search = RiseIn(
+                      delay: const Duration(milliseconds: 60),
+                      child: SizedBox(
+                        width: 320,
+                        child: _SearchBar(controller: _search, onChanged: () => setState(() {})),
+                      ),
+                    );
+                    return isNarrow(context)
+                        ? Column(
+                            crossAxisAlignment: CrossAxisAlignment.end,
+                            spacing: 12,
+                            children: [
+                              Align(alignment: Alignment.centerLeft, child: chips),
+                              search,
+                            ],
+                          )
+                        : Row(
+                            crossAxisAlignment: CrossAxisAlignment.center,
+                            children: [
+                              Expanded(child: chips),
+                              const SizedBox(width: 16),
+                              search,
+                            ],
+                          );
+                  },
+                ),
+                const SizedBox(height: 28),
+                if (rows.isEmpty)
+                  _EmptyNote(title: '검색 결과가 없습니다', messages: ['‘$query’와 일치하는 사건 이름이 없습니다.\n이름을 다시 확인해 주세요.'])
+                else
+                  _ListCard(
+                    rows: [
+                      // 줄마다 조금씩 늦게 떠올라 차례로 쌓이듯 보인다
+                      for (final (i, r) in orderRows(rows).indexed)
+                        RiseIn(
+                          delay: RiseIn.stagger(i),
+                          child: _VideoRow(
+                            r,
+                            admin: admin,
+                            onTap: _onTap(r, admin),
+                            onRename: _actionsOf(r) ? () => _rename(r.videoCase!) : null,
+                            onDelete: _actionsOf(r) ? () => _delete(r) : null,
+                          ),
+                        ),
+                    ],
+                  ),
+              ],
             ),
     );
   }
@@ -292,7 +355,7 @@ class _RenameDialogState extends State<_RenameDialog> {
 
   @override
   Widget build(BuildContext context) => AlertDialog(
-    title: const Text('사건 이름 수정'),
+    title: const WordText('사건 이름 수정'),
     content: SizedBox(
       width: 392,
       child: Column(
@@ -316,41 +379,101 @@ class _RenameDialogState extends State<_RenameDialog> {
       ),
     ),
     actions: [
-      OutlinedButton(onPressed: () => Navigator.pop(context), child: const Text('취소')),
-      FilledButton(onPressed: _save, child: const Text('저장')),
+      OutlinedButton(onPressed: () => Navigator.pop(context), child: const WordText('취소')),
+      FilledButton(onPressed: _save, child: const WordText('저장')),
     ],
   );
 }
 
-/// 표 머리. 칸 이름만 보이고 누를 수 없다 (D-241).
-class _HeaderRow extends StatelessWidget {
-  const _HeaderRow({required this.admin});
+/// 위쪽 필터 칩. 고른 칩은 진한 바탕에 흰 글자, 나머지는 흰 바탕에 연한 테두리.
+class _FilterChip extends StatelessWidget {
+  const _FilterChip({required this.label, required this.selected, required this.onTap});
 
-  final bool admin;
+  final String label;
+  final bool selected;
+  final VoidCallback onTap;
 
   @override
-  Widget build(BuildContext context) {
-    final labels = ['사건 이름', admin ? '피해자' : '관리자', '상태', '열람기한'];
-    return Row(
-      children: [
-        for (final (i, label) in labels.indexed)
-          Expanded(
-            flex: _columnFlex[i],
-            child: _fit(
-              Text(
-                label,
-                style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: subColor),
-              ),
-            ),
-          ),
-        const SizedBox(width: _deleteColumnWidth),
-      ],
-    );
-  }
+  Widget build(BuildContext context) => Material(
+    color: selected ? pillColor : Colors.white.withValues(alpha: 0.06),
+    shape: RoundedRectangleBorder(
+      borderRadius: BorderRadius.circular(10),
+      side: BorderSide(color: selected ? pillColor : Colors.white.withValues(alpha: 0.14)),
+    ),
+    child: InkWell(
+      onTap: onTap,
+      borderRadius: BorderRadius.circular(10),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+        child: WordText(
+          label,
+          style: TextStyle(fontSize: 14, fontWeight: FontWeight.w700, color: selected ? whiteColor : picTextColor),
+        ),
+      ),
+    ),
+  );
 }
 
-/// 목록 한 줄. 카드 모양이고 누르면 상태 화면(영상 없는 사건은 업로드 화면)으로 간다.
-/// 사건 이름 옆 연필로 이름을 고치고, 줄 끝 휴지통으로 사건을 지운다 (캔버스, D-237).
+/// 검색 카드: 넓은 입력칸 + 진한 [검색] 버튼. 글자를 칠 때마다 거르고, 버튼은 키보드만 닫는다 (D-237 화면 검색).
+class _SearchBar extends StatelessWidget {
+  const _SearchBar({required this.controller, required this.onChanged});
+
+  final TextEditingController controller;
+  final VoidCallback onChanged;
+
+  @override
+  // 칩과 같은 높이의 작은 알약 검색칸. 글자를 칠 때마다 거르고, 오른쪽 돋보기 버튼은 키보드만 닫는다
+  Widget build(BuildContext context) => DarkGlass(
+    radius: 999,
+    padding: const EdgeInsets.only(left: 16, right: 4),
+    child: Row(
+      children: [
+        const Icon(Icons.search, size: 18, color: picSubColor),
+        const SizedBox(width: 8),
+        Expanded(
+          child: TextField(
+            controller: controller,
+            onChanged: (_) => onChanged(),
+            style: const TextStyle(fontSize: 14, color: picTextColor),
+            cursorColor: picAccentLightColor,
+            decoration: const InputDecoration(
+              hintText: '사건 이름으로 검색',
+              hintStyle: TextStyle(fontSize: 14, color: picSubColor),
+              isDense: true,
+              contentPadding: EdgeInsets.symmetric(vertical: 12),
+              border: InputBorder.none,
+              enabledBorder: InputBorder.none,
+              focusedBorder: InputBorder.none,
+            ),
+          ),
+        ),
+        IconButton(
+          tooltip: '검색',
+          onPressed: () => FocusScope.of(context).unfocus(),
+          style: IconButton.styleFrom(backgroundColor: pillColor, foregroundColor: whiteColor),
+          constraints: const BoxConstraints.tightFor(width: 34, height: 34),
+          padding: EdgeInsets.zero,
+          icon: const Icon(Icons.arrow_forward_rounded, size: 18),
+        ),
+      ],
+    ),
+  );
+}
+
+/// 목록을 담는 어두운 유리 카드. 줄마다 [LineRow]가 아래 선을 긋는다.
+class _ListCard extends StatelessWidget {
+  const _ListCard({required this.rows});
+
+  final List<Widget> rows;
+
+  @override
+  Widget build(BuildContext context) => DarkGlass(
+    child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: rows),
+  );
+}
+
+/// 목록 한 줄: 왼쪽 상태 배지 · 가운데 사건 이름과 상대 이름 · 오른쪽 열람기한과 휴지통.
+/// 누르면 상태 화면(영상 없는 사건은 업로드 화면)으로 간다. 이름 옆 연필로 이름을 고친다 (D-237).
 class _VideoRow extends StatelessWidget {
   const _VideoRow(this.row, {required this.admin, required this.onTap, this.onRename, this.onDelete});
 
@@ -365,8 +488,30 @@ class _VideoRow extends StatelessWidget {
   /// 사건 이름만 보인다. 파일 이름은 사건 이름이 없을 때만 대신 보인다 (D-241).
   Widget get _name => Row(
     children: [
-      Flexible(child: Text(row.name, style: const TextStyle(fontSize: 15))),
-      if (row.videoCase != null) EditIconButton(tooltip: '사건 이름 수정', onPressed: onRename ?? () {}),
+      Flexible(
+        child: WordText(
+          row.name,
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+          style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w700, color: picTextColor),
+        ),
+      ),
+      if (row.videoCase != null) EditIconButton(tooltip: '사건 이름 수정', onPressed: onRename ?? () {}, color: picSubColor),
+    ],
+  );
+
+  /// 둘째 줄: 상대 계정 이름.
+  Widget get _personLine => Row(
+    spacing: 6,
+    children: [
+      WordText(admin ? '피해자' : '관리자', style: const TextStyle(fontSize: 14, color: picSubColor)),
+      Flexible(
+        child: WordText(
+          _person.isEmpty ? '—' : _person,
+          overflow: TextOverflow.ellipsis,
+          style: const TextStyle(fontSize: 14, color: picTextColor),
+        ),
+      ),
     ],
   );
 
@@ -379,68 +524,75 @@ class _VideoRow extends StatelessWidget {
           ),
   );
 
-  /// 좁은 창: 사건 이름 아래에 상대 이름·상태 칩·날짜를 접어 둔다. 표 머리가 없으므로 앞에 이름을 붙인다.
-  Widget _narrow(String? expires) => Column(
-    crossAxisAlignment: CrossAxisAlignment.start,
-    spacing: 8,
-    children: [
-      Row(
-        children: [
-          Expanded(child: _name),
-          _deleteButton,
-        ],
-      ),
-      Wrap(
-        spacing: 12,
-        runSpacing: 6,
-        crossAxisAlignment: WrapCrossAlignment.center,
-        children: [
-          _StatusText(row, admin: admin),
-          if (_person.isNotEmpty) SmallText('${admin ? '피해자' : '관리자'} $_person'),
-          SmallText(expires == null ? '열람기한: 업로드 완료 후 정해집니다' : '열람기한 ${formatKstDate(expires)}'),
-        ],
-      ),
-    ],
-  );
+  /// 열람기한. 날짜만 보이고 시각까지는 상태 화면에서 본다 (D-190).
+  Widget _expires(String? expires) => expires == null
+      ? const WordText('열람기한: 업로드 완료 후 정해집니다', style: TextStyle(fontSize: 14, color: picSubColor))
+      : Row(
+          mainAxisSize: MainAxisSize.min,
+          spacing: 6,
+          children: [
+            const WordText('열람기한', style: TextStyle(fontSize: 14, color: picSubColor)),
+            WordText(formatKstDate(expires), style: const TextStyle(fontSize: 14, color: picTextColor)),
+          ],
+        );
 
   @override
   Widget build(BuildContext context) {
     final expires = row.video?.viewExpiresAt;
+    final folded = _folded(context);
     return LineRow(
       onTap: onTap,
-      child: _folded(context)
-          ? _narrow(expires)
-          : Row(
-              children: [
-                Expanded(flex: _columnFlex[0], child: _name),
-                Expanded(
-                  flex: _columnFlex[1],
-                  child: Text(_person, style: const TextStyle(fontSize: 15)),
-                ),
-                Expanded(
-                  flex: _columnFlex[2],
-                  child: Align(
-                    alignment: Alignment.centerLeft,
-                    child: _fit(_StatusText(row, admin: admin)),
+      dark: true,
+      child: Padding(
+        padding: EdgeInsets.fromLTRB(folded ? 16 : 24, 12, folded ? 4 : 12, 12),
+        child: folded
+            ? Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                spacing: 6,
+                children: [
+                  Row(
+                    children: [
+                      _StatusBadge(row, admin: admin),
+                      const Spacer(),
+                      _deleteButton,
+                    ],
                   ),
-                ),
-                // 날짜만 보인다. 시각까지는 상태 화면에서 본다 (D-190)
-                Expanded(
-                  flex: _columnFlex[3],
-                  child: expires == null
-                      ? const SmallText('업로드 완료 후 정해집니다')
-                      : _fit(Text(formatKstDate(expires), style: const TextStyle(fontSize: 15))),
-                ),
-                _deleteButton,
-              ],
-            ),
+                  _name,
+                  Wrap(spacing: 14, runSpacing: 4, children: [_personLine, _expires(expires)]),
+                ],
+              )
+            : Row(
+                children: [
+                  SizedBox(
+                    width: _badgeWidth,
+                    child: Align(
+                      alignment: Alignment.centerLeft,
+                      child: _StatusBadge(row, admin: admin),
+                    ),
+                  ),
+                  const SizedBox(width: 16),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      spacing: 4,
+                      children: [_name, _personLine],
+                    ),
+                  ),
+                  const SizedBox(width: 16),
+                  _expires(expires),
+                  const SizedBox(width: 8),
+                  _deleteButton,
+                ],
+              ),
+      ),
     );
   }
 }
 
-/// 상태 점 + 글자 (D-305). 글자는 07장 2.2 그대로이고, 점 색은 [StatusDot]이 글자로 고른다.
-class _StatusText extends StatelessWidget {
-  const _StatusText(this.row, {required this.admin});
+/// 상태 배지: 상태 색을 옅게 깐 알약 + 같은 색 글자 (레퍼런스의 게시판 배지 모양).
+/// 글자는 07장 2.2 그대로이고 색은 [statusDotStyle]이 글자로 고른다.
+class _StatusBadge extends StatelessWidget {
+  const _StatusBadge(this.row, {required this.admin});
 
   final ListRow row;
   final bool admin;
@@ -456,7 +608,21 @@ class _StatusText extends StatelessWidget {
         ? (admin ? '업로드 필요' : '업로드 대기') // 피해자: 관리자가 아직 올리기 전 (D-312)
         : video.listLabel(admin: admin);
     final ended = !row.pending && video?.listGroup(admin: admin) == StatusGroup.ended;
-    return StatusDot(label, strike: ended);
+    final color = statusDotStyle(label).text;
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
+      decoration: BoxDecoration(color: color.withValues(alpha: 0.14), borderRadius: BorderRadius.circular(999)),
+      child: WordText(
+        label,
+        maxLines: 1,
+        style: TextStyle(
+          fontSize: 13,
+          fontWeight: FontWeight.w700,
+          color: color,
+          decoration: ended ? TextDecoration.lineThrough : null,
+        ),
+      ),
+    );
   }
 }
 
@@ -477,14 +643,18 @@ class _EmptyNote extends StatelessWidget {
         margin: const EdgeInsets.only(top: 12),
         padding: const EdgeInsets.only(top: 28),
         decoration: const BoxDecoration(
-          border: Border(top: BorderSide(color: inkColor)),
+          border: Border(top: BorderSide(color: accentLineColor)),
         ),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           spacing: 18,
           children: [
-            Text(title, style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w600)),
-            for (final m in messages) Text(m, style: const TextStyle(fontSize: 16, height: 1.7, color: subColor)),
+            WordText(
+              title,
+              style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w600, color: picTextColor),
+            ),
+            for (final m in messages)
+              WordText(m, style: const TextStyle(fontSize: 16, height: 1.7, color: picSubColor)),
             ?action,
           ],
         ),

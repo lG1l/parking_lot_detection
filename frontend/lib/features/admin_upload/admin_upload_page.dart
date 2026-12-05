@@ -35,6 +35,7 @@ class _AdminUploadPageState extends ConsumerState<AdminUploadPage> {
 
   /// 머리에 보일 피해자 이름 (22번). 못 읽으면 비워 둔다.
   String? _victimName;
+  String? _caseName;
 
   final _checks = {for (final c in agreementChecks) c.$1: false};
   final _bodyScroll = ScrollController();
@@ -70,7 +71,12 @@ class _AdminUploadPageState extends ConsumerState<AdminUploadPage> {
     try {
       final cases = await _api.cases(); // 22
       final found = cases.where((c) => c.id == widget.caseId);
-      if (mounted && found.isNotEmpty) setState(() => _victimName = found.first.victimName);
+      if (mounted && found.isNotEmpty) {
+        setState(() {
+          _victimName = found.first.victimName;
+          _caseName = found.first.name;
+        });
+      }
     } catch (_) {
       // 이름 없이 그린다
     }
@@ -138,7 +144,8 @@ class _AdminUploadPageState extends ConsumerState<AdminUploadPage> {
     try {
       (:videoId, :uploadUrl) = await _api.presignUpload(
         widget.caseId,
-        filename: file.name,
+        // 맥의 풀어 쓴 한글 이름을 완성형으로 보내 목록·검색에서 같은 글자로 다룬다
+        filename: composeHangul(file.name),
         sizeBytes: file.size,
         recordingStartedAt: recordingAt,
         agreement: {'version': agreementVersion, ..._checks},
@@ -248,10 +255,18 @@ class _AdminUploadPageState extends ConsumerState<AdminUploadPage> {
       // "영상 올리기 | 피해자 ○○ | 위탁계약 동의 완료" (D-211). 열람기한은 업로드가 끝난 뒤에 생기므로 넣지 않는다
       eyebrow: '영상 올리기',
       eyebrowNotes: [if (victim != null) '피해자 $victim', if (_step == _Step.upload) '위탁계약 동의 완료'],
-      title: 'CCTV 영상 올리기',
+      // design_car: 사건 안 화면의 제목은 사건 이름
+      title: _caseName ?? 'CCTV 영상 올리기',
+      titleStrong: _caseName,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
+          // 두 단계 표시: 위탁계약 동의 → 영상 올리기
+          ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 520),
+            child: StepBar(steps: const ['위탁계약 동의', '영상 올리기'], current: _step.index),
+          ),
+          const SizedBox(height: 28),
           if (failure != null) ...[_Message(failure), const SizedBox(height: 16)],
           switch (_step) {
             _Step.agreement => _agreementStep(context),
@@ -265,19 +280,32 @@ class _AdminUploadPageState extends ConsumerState<AdminUploadPage> {
   Widget _agreementStep(BuildContext context) {
     final allChecked = _checks.values.every((v) => v);
     return PageCard(
+      padding: const EdgeInsets.symmetric(vertical: 30),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Text(agreementNoticeTitle, style: const TextStyle(fontSize: 24, fontWeight: FontWeight.w600)),
-          const SizedBox(height: 12),
-          const Text(agreementNotice, style: TextStyle(fontSize: 15, height: 1.6)),
-          const SizedBox(height: 18),
-          // 포커스를 받으면 방향키로 스크롤된다 (07장 3.5)
+          Row(
+            spacing: 14,
+            children: [
+              const _IconBadge(Icons.description_rounded),
+              Expanded(
+                child: WordText(
+                  agreementNoticeTitle,
+                  style: const TextStyle(fontSize: 22, fontWeight: FontWeight.w700),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 14),
+          const WordText(agreementNotice, style: TextStyle(fontSize: 15, height: 1.65, color: subColor)),
+          const SizedBox(height: 20),
+          // 계약서 본문. 포커스를 받으면 방향키로 스크롤된다 (07장 3.5)
           Container(
             height: 320,
             decoration: BoxDecoration(
-              borderRadius: BorderRadius.circular(6),
-              border: Border.all(color: lineColor, width: 1.5),
+              color: Colors.black.withValues(alpha: 0.22),
+              borderRadius: BorderRadius.circular(16),
+              border: Border.all(color: lineColor),
             ),
             child: Scrollbar(
               controller: _bodyScroll,
@@ -285,24 +313,48 @@ class _AdminUploadPageState extends ConsumerState<AdminUploadPage> {
               child: SingleChildScrollView(
                 controller: _bodyScroll,
                 primary: false,
-                padding: const EdgeInsets.all(16),
-                child: const SelectableText(agreementBody, style: TextStyle(fontSize: 14, height: 1.6)),
+                padding: const EdgeInsets.all(20),
+                child: const SelectableText(agreementBody, style: TextStyle(fontSize: 14, height: 1.7)),
               ),
             ),
           ),
-          const SizedBox(height: 12),
+          const SizedBox(height: 16),
+          // 동의 항목: 체크하면 분홍 테두리 칸으로 켜진다
           for (final (key, label) in agreementChecks)
-            CheckboxListTile(
-              value: _checks[key],
-              onChanged: (v) => setState(() => _checks[key] = v ?? false),
-              title: Text(label, style: const TextStyle(fontSize: 15)),
-              controlAffinity: ListTileControlAffinity.leading,
-              contentPadding: EdgeInsets.zero,
+            Padding(
+              padding: const EdgeInsets.only(bottom: 8),
+              child: AnimatedContainer(
+                duration: const Duration(milliseconds: 200),
+                decoration: BoxDecoration(
+                  color: _checks[key] == true
+                      ? pillColor.withValues(alpha: 0.12)
+                      : Colors.white.withValues(alpha: 0.03),
+                  borderRadius: BorderRadius.circular(12),
+                  border: Border.all(color: _checks[key] == true ? focusLineColor : lineColor),
+                ),
+                // 바탕색 상자 위에서도 누를 때 물결이 보이게 투명 Material을 한 겹 둔다
+                child: Material(
+                  type: MaterialType.transparency,
+                  child: CheckboxListTile(
+                    value: _checks[key],
+                    onChanged: (v) => setState(() => _checks[key] = v ?? false),
+                    title: WordText(label, style: const TextStyle(fontSize: 15)),
+                    controlAffinity: ListTileControlAffinity.leading,
+                    contentPadding: const EdgeInsets.symmetric(horizontal: 8),
+                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                  ),
+                ),
+              ),
             ),
-          const SizedBox(height: 18),
+          const SizedBox(height: 14),
           Align(
-            alignment: Alignment.centerLeft,
-            child: FilledButton(onPressed: allChecked ? _agree : null, child: const Text('동의하고 영상 선택하기')),
+            alignment: Alignment.centerRight,
+            child: FilledButton.icon(
+              onPressed: allChecked ? _agree : null,
+              iconAlignment: IconAlignment.end,
+              icon: const Icon(Icons.arrow_forward_rounded, size: 18),
+              label: const WordText('동의하고 영상 선택하기'),
+            ),
           ),
         ],
       ),
@@ -313,47 +365,56 @@ class _AdminUploadPageState extends ConsumerState<AdminUploadPage> {
     final file = _file;
     final progress = _progress;
     const label = kickerStyle;
-    final main = ConstrainedBox(
-      constraints: const BoxConstraints(maxWidth: 600),
+    final main = PageCard(
+      padding: const EdgeInsets.symmetric(vertical: 28),
       child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          const Text.rich(
-            TextSpan(
-              text: '차가 ',
+          // 꼭 지킬 것: 옅은 분홍 안내 띠
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+            decoration: BoxDecoration(
+              color: pillColor.withValues(alpha: 0.12),
+              borderRadius: BorderRadius.circular(12),
+              border: Border.all(color: focusLineColor.withValues(alpha: 0.45)),
+            ),
+            child: const Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              spacing: 10,
               children: [
-                TextSpan(
-                  text: '이미 주차된 뒤',
-                  style: TextStyle(fontWeight: FontWeight.w600),
+                Icon(Icons.info_outline_rounded, size: 20, color: pointColor),
+                Expanded(
+                  child: Text.rich(
+                    TextSpan(
+                      text: '차가 ',
+                      children: [
+                        TextSpan(
+                          text: '이미 주차된 뒤',
+                          style: TextStyle(fontWeight: FontWeight.w700, color: pointColor),
+                        ),
+                        TextSpan(text: '의 장면부터 영상을 잘라서 올려주세요.'),
+                      ],
+                    ),
+                    style: TextStyle(fontSize: 15, height: 1.5),
+                  ),
                 ),
-                TextSpan(text: '의 장면부터 영상을 잘라서 올려주세요.'),
               ],
             ),
-            style: TextStyle(fontSize: 15, height: 1.6),
           ),
-          const SizedBox(height: 32),
-          const Text('영상 파일', style: label),
-          const SizedBox(height: 6),
-          Wrap(
-            spacing: 12,
-            runSpacing: 8,
-            crossAxisAlignment: WrapCrossAlignment.center,
-            children: [
-              OutlinedButton(onPressed: _uploading ? null : _pickFile, child: const Text('파일 선택')),
-              Text(file?.name ?? '선택한 파일이 없습니다.', style: const TextStyle(fontSize: 15)),
-            ],
-          ),
-          const SizedBox(height: 6),
-          const SmallText('.mp4 .avi .mkv .mov'), // 5GB 안내는 넘었을 때 오류로만 보인다 (D-237)
+          const SizedBox(height: 24),
+          const WordText('영상 파일', style: label),
+          const SizedBox(height: 8),
+          // 파일 고르는 큰 칸: 점선 테두리 안에 아이콘 · 파일 이름 · [파일 선택]. 칸 어디를 눌러도 고른다
+          _FileDrop(fileName: file?.name, enabled: !_uploading, onPick: _pickFile),
           if (_fileError != null) ...[
-            const SizedBox(height: 6),
-            Text(_fileError!, style: const TextStyle(fontSize: 14, color: failColor)),
+            const SizedBox(height: 8),
+            WordText(_fileError!, style: const TextStyle(fontSize: 14, color: failColor)),
           ],
-          const SizedBox(height: 32),
-          const Text('녹화 시작 시각 (선택)', style: label),
+          const SizedBox(height: 26),
+          const WordText('녹화 시작 시각 (선택)', style: label),
           const SizedBox(height: 6),
           SizedBox(
-            width: 320,
+            width: 340,
             child: TextField(
               controller: _recording,
               enabled: !_uploading,
@@ -363,8 +424,9 @@ class _AdminUploadPageState extends ConsumerState<AdminUploadPage> {
               decoration: InputDecoration(
                 hintText: '눌러서 날짜·시각 선택',
                 errorText: _recordingError,
+                prefixIcon: const Icon(Icons.schedule_rounded, size: 20, color: subColor),
                 suffixIcon: _recording.text.isEmpty
-                    ? const Icon(Icons.calendar_today_outlined)
+                    ? const Icon(Icons.calendar_today_outlined, size: 18)
                     : IconButton(
                         tooltip: '녹화 시작 시각 지우기',
                         icon: const Icon(Icons.close),
@@ -382,40 +444,283 @@ class _AdminUploadPageState extends ConsumerState<AdminUploadPage> {
           const SizedBox(height: 6),
           const SmallText('영상 첫 장면의 실제 날짜·시각입니다.'),
           if (_uploading) ...[
-            const SizedBox(height: 18),
-            Text(progress == null ? '업로드를 준비하고 있습니다.' : '올리는 중 ${(progress * 100).floor()}%', style: label),
+            const SizedBox(height: 24),
+            Row(
+              children: [
+                WordText(progress == null ? '업로드를 준비하고 있습니다.' : '올리는 중', style: label),
+                const Spacer(),
+                if (progress != null)
+                  WordText(
+                    '${(progress * 100).floor()}%',
+                    style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w800, color: pointColor),
+                  ),
+              ],
+            ),
             const SizedBox(height: 8),
-            Container(
-              height: 12,
-              decoration: BoxDecoration(
-                borderRadius: BorderRadius.circular(999),
-                border: Border.all(color: inkColor, width: 1.5),
-              ),
-              child: ClipRRect(
-                borderRadius: BorderRadius.circular(999),
-                child: LinearProgressIndicator(value: progress, minHeight: 12, backgroundColor: offWhiteColor),
+            ClipRRect(
+              borderRadius: BorderRadius.circular(999),
+              child: SizedBox(
+                height: 10,
+                child: progress == null
+                    ? const LinearProgressIndicator(minHeight: 10, backgroundColor: lineColor)
+                    : Stack(
+                        children: [
+                          const Positioned.fill(child: ColoredBox(color: lineColor)),
+                          FractionallySizedBox(
+                            widthFactor: progress.clamp(0.0, 1.0),
+                            child: const DecoratedBox(
+                              decoration: BoxDecoration(gradient: LinearGradient(colors: [pillColor, focusLineColor])),
+                            ),
+                          ),
+                        ],
+                      ),
               ),
             ),
           ],
-          const SizedBox(height: 32),
+          const SizedBox(height: 28),
           Align(
-            alignment: Alignment.centerLeft,
-            child: FilledButton(onPressed: file == null || _uploading ? null : _upload, child: const Text('업로드')),
+            alignment: Alignment.centerRight,
+            child: FilledButton.icon(
+              onPressed: file == null || _uploading ? null : _upload,
+              icon: const Icon(Icons.cloud_upload_rounded, size: 18),
+              label: const WordText('업로드'),
+            ),
           ),
         ],
       ),
     );
-    return SideLayout(
-      main: main,
-      side: const SideSteps(
-        items: [
-          (title: '영상 파일 고르기', text: '.mp4 · .avi · .mkv · .mov'),
-          (title: '시작 시각 적기 (선택)', text: '영상 첫 장면의 실제 날짜·시각입니다.'),
-          (title: '업로드', text: '실패 시 같은 사건에 다시 업로드해 주세요.'),
+    // 오른쪽: 지금 어디까지 했는지 체크 목록
+    final side = PageCard(
+      padding: const EdgeInsets.symmetric(vertical: 26),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          const WordText('올리기 순서', style: label),
+          const SizedBox(height: 16),
+          _CheckItem(
+            index: 1,
+            title: '영상 파일 고르기',
+            text: '.mp4 · .avi · .mkv · .mov',
+            done: file != null,
+            active: file == null,
+          ),
+          _CheckItem(
+            index: 2,
+            title: '시작 시각 적기 (선택)',
+            text: '영상 첫 장면의 실제 날짜·시각입니다.',
+            done: _recordingPicked != null,
+            active: file != null && !_uploading && _recordingPicked == null,
+          ),
+          _CheckItem(
+            index: 3,
+            title: '업로드',
+            text: '실패 시 같은 사건에 다시 업로드해 주세요.',
+            done: false,
+            active: _uploading,
+            last: true,
+          ),
         ],
       ),
     );
+    return LayoutBuilder(
+      builder: (context, c) => c.maxWidth < 900
+          ? Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [main, side])
+          : Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Expanded(flex: 7, child: main),
+                const SizedBox(width: 24),
+                Expanded(flex: 4, child: side),
+              ],
+            ),
+    );
   }
+}
+
+/// 제목 옆 작은 빛 동그라미 아이콘.
+class _IconBadge extends StatelessWidget {
+  const _IconBadge(this.icon);
+
+  final IconData icon;
+
+  @override
+  Widget build(BuildContext context) => Container(
+    width: 44,
+    height: 44,
+    decoration: BoxDecoration(
+      shape: BoxShape.circle,
+      gradient: RadialGradient(colors: [pillColor.withValues(alpha: 0.35), pillColor.withValues(alpha: 0.08)]),
+      border: Border.all(color: focusLineColor.withValues(alpha: 0.6)),
+    ),
+    child: Icon(icon, size: 22, color: pointColor),
+  );
+}
+
+/// 영상 파일 고르는 큰 칸. 점선 둥근 테두리 안 가운데에 아이콘 · 안내(또는 고른 파일 이름) · [파일 선택].
+/// 파일을 고르면 테두리가 분홍으로 켜지고 영상 아이콘과 파일 이름이 보인다.
+class _FileDrop extends StatefulWidget {
+  const _FileDrop({required this.fileName, required this.enabled, required this.onPick});
+
+  final String? fileName;
+  final bool enabled;
+  final VoidCallback onPick;
+
+  @override
+  State<_FileDrop> createState() => _FileDropState();
+}
+
+class _FileDropState extends State<_FileDrop> {
+  bool _hover = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final name = widget.fileName;
+    final lit = name != null || _hover;
+    return MouseRegion(
+      onEnter: (_) => setState(() => _hover = true),
+      onExit: (_) => setState(() => _hover = false),
+      cursor: widget.enabled ? SystemMouseCursors.click : MouseCursor.defer,
+      child: GestureDetector(
+        onTap: widget.enabled ? widget.onPick : null,
+        child: CustomPaint(
+          painter: _DashedBorderPainter(color: lit ? focusLineColor : hairColor),
+          child: AnimatedContainer(
+            duration: const Duration(milliseconds: 200),
+            padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 28),
+            decoration: BoxDecoration(
+              borderRadius: BorderRadius.circular(18),
+              color: lit ? pillColor.withValues(alpha: 0.08) : Colors.white.withValues(alpha: 0.02),
+            ),
+            child: Column(
+              children: [
+                _IconBadge(name == null ? Icons.cloud_upload_rounded : Icons.movie_rounded),
+                const SizedBox(height: 12),
+                WordText(
+                  name ?? '선택한 파일이 없습니다.',
+                  textAlign: TextAlign.center,
+                  style: TextStyle(
+                    fontSize: 16,
+                    fontWeight: name == null ? FontWeight.w500 : FontWeight.w700,
+                    color: name == null ? subColor : inkColor,
+                  ),
+                ),
+                const SizedBox(height: 4),
+                const SmallText('.mp4 .avi .mkv .mov'), // 5GB 안내는 넘었을 때 오류로만 보인다 (D-237)
+                const SizedBox(height: 14),
+                OutlinedButton(
+                  onPressed: widget.enabled ? widget.onPick : null,
+                  child: WordText(name == null ? '파일 선택' : '다른 파일 선택'),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// 점선 둥근 테두리 (모서리 18).
+class _DashedBorderPainter extends CustomPainter {
+  _DashedBorderPainter({required this.color});
+
+  final Color color;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final paint = Paint()
+      ..color = color
+      ..strokeWidth = 1.6
+      ..style = PaintingStyle.stroke;
+    final path = Path()..addRRect(RRect.fromRectAndRadius(Offset.zero & size, const Radius.circular(18)));
+    for (final metric in path.computeMetrics()) {
+      for (double d = 0; d < metric.length; d += 11) {
+        canvas.drawPath(metric.extractPath(d, d + 6 > metric.length ? metric.length : d + 6), paint);
+      }
+    }
+  }
+
+  @override
+  bool shouldRepaint(_DashedBorderPainter old) => old.color != color;
+}
+
+/// 오른쪽 순서 목록 한 줄: 동그라미(끝나면 분홍 체크, 지금 할 차례면 빛나는 고리) + 세로선 + 제목 · 설명.
+class _CheckItem extends StatelessWidget {
+  const _CheckItem({
+    required this.index,
+    required this.title,
+    required this.text,
+    required this.done,
+    required this.active,
+    this.last = false,
+  });
+
+  final int index;
+  final String title;
+  final String text;
+  final bool done;
+  final bool active;
+  final bool last;
+
+  @override
+  Widget build(BuildContext context) => Stack(
+    children: [
+      if (!last)
+        Positioned(
+          left: 13,
+          top: 32,
+          bottom: 4,
+          child: Container(width: 2, color: done ? focusLineColor.withValues(alpha: 0.7) : lineColor),
+        ),
+      Padding(
+        padding: EdgeInsets.only(bottom: last ? 0 : 18),
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            AnimatedContainer(
+              duration: const Duration(milliseconds: 250),
+              width: 28,
+              height: 28,
+              alignment: Alignment.center,
+              decoration: BoxDecoration(
+                shape: BoxShape.circle,
+                color: done ? pillColor : (active ? pillColor.withValues(alpha: 0.2) : Colors.transparent),
+                border: Border.all(color: done || active ? pillColor : hairColor, width: active ? 2 : 1.5),
+                boxShadow: active ? [BoxShadow(color: pillColor.withValues(alpha: 0.45), blurRadius: 14)] : null,
+              ),
+              child: done
+                  ? const Icon(Icons.check_rounded, size: 16, color: whiteColor)
+                  : WordText(
+                      '$index',
+                      style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: active ? inkColor : noteColor),
+                    ),
+            ),
+            const SizedBox(width: 14),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                spacing: 4,
+                children: [
+                  Padding(
+                    padding: const EdgeInsets.only(top: 4),
+                    child: WordText(
+                      title,
+                      style: TextStyle(
+                        fontSize: 15,
+                        fontWeight: active ? FontWeight.w700 : FontWeight.w600,
+                        color: active || done ? inkColor : subColor,
+                      ),
+                    ),
+                  ),
+                  WordText(text, style: const TextStyle(fontSize: 13, height: 1.5, color: noteColor)),
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
+    ],
+  );
 }
 
 /// 업로드 화면 맨 위 오류 안내 상자. 빨강 테두리 (캔버스 2.4).
@@ -428,11 +733,11 @@ class _Message extends StatelessWidget {
   Widget build(BuildContext context) => Container(
     padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 14),
     decoration: BoxDecoration(
-      color: const Color(0xFFFCEEEE),
+      color: const Color(0x1FFF9A9A), // 옅은 빨강 유리
       borderRadius: BorderRadius.circular(cardRadius),
       border: Border.all(color: failColor, width: 1.5),
     ),
-    child: Text(text, style: const TextStyle(fontSize: 15, height: 1.5)),
+    child: WordText(text, style: const TextStyle(fontSize: 15, height: 1.5)),
   );
 }
 
@@ -480,7 +785,7 @@ class _TimeDialogState extends State<_TimeDialog> {
     return Duration(hours: h % 12 + (_pm ? 12 : 0), minutes: m, seconds: sec);
   }
 
-  Widget _label(String text) => Text(
+  Widget _label(String text) => WordText(
     text,
     style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: subColor),
   );
@@ -510,7 +815,7 @@ class _TimeDialogState extends State<_TimeDialog> {
   Widget build(BuildContext context) {
     final value = _value;
     return AlertDialog(
-      title: const Text('녹화 시작 시각'),
+      title: const WordText('녹화 시작 시각'),
       content: Column(
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -531,8 +836,8 @@ class _TimeDialogState extends State<_TimeDialog> {
                   DropdownButton<bool>(
                     value: _pm,
                     items: const [
-                      DropdownMenuItem(value: false, child: Text('오전')),
-                      DropdownMenuItem(value: true, child: Text('오후')),
+                      DropdownMenuItem(value: false, child: WordText('오전')),
+                      DropdownMenuItem(value: true, child: WordText('오후')),
                     ],
                     onChanged: (v) {
                       if (v != null) setState(() => _pm = v);
@@ -546,12 +851,15 @@ class _TimeDialogState extends State<_TimeDialog> {
             ],
           ),
           if (value == null)
-            const Text('시는 1~12, 분과 초는 00~59 사이로 입력해 주세요.', style: TextStyle(fontSize: 13, color: failColor)),
+            const WordText('시는 1~12, 분과 초는 00~59 사이로 입력해 주세요.', style: TextStyle(fontSize: 13, color: failColor)),
         ],
       ),
       actions: [
-        OutlinedButton(onPressed: () => Navigator.pop(context), child: const Text('취소')),
-        FilledButton(onPressed: value == null ? null : () => Navigator.pop(context, value), child: const Text('확인')),
+        OutlinedButton(onPressed: () => Navigator.pop(context), child: const WordText('취소')),
+        FilledButton(
+          onPressed: value == null ? null : () => Navigator.pop(context, value),
+          child: const WordText('확인'),
+        ),
       ],
     );
   }
@@ -591,7 +899,7 @@ class _DateDialogState extends State<_DateDialog> {
   @override
   Widget build(BuildContext context) {
     return AlertDialog(
-      title: const Text('녹화 시작 날짜'),
+      title: const WordText('녹화 시작 날짜'),
       content: SizedBox(
         width: 360,
         height: 360, // 달력 6주가 잘리지 않는 높이
@@ -603,8 +911,8 @@ class _DateDialogState extends State<_DateDialog> {
         ),
       ),
       actions: [
-        OutlinedButton(onPressed: () => Navigator.pop(context), child: const Text('취소')),
-        FilledButton(onPressed: () => Navigator.pop(context, _date), child: const Text('확인')),
+        OutlinedButton(onPressed: () => Navigator.pop(context), child: const WordText('취소')),
+        FilledButton(onPressed: () => Navigator.pop(context, _date), child: const WordText('확인')),
       ],
     );
   }

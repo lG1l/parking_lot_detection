@@ -29,10 +29,26 @@ class _ClipVideoState extends State<_ClipVideo> {
       ..disablePictureInPicture = true
       ..style.width = '100%'
       ..style.height = '100%'
-      ..style.objectFit = 'contain' // 비율을 지키고 남는 곳은 검은 여백 (07장 2.7)
+      ..style.objectFit =
+          'contain' // 비율을 지키고 남는 곳은 검은 여백 (07장 2.7)
       ..style.backgroundColor = 'black';
-    // 브라우저 기본 메뉴의 저장 항목을 숨긴다 (07장 3.4)
-    video.setAttribute('controlslist', 'nodownload noplaybackrate');
+    // 브라우저 기본 메뉴의 저장 항목과 전체 화면 버튼을 숨긴다 (07장 3.4, design_car)
+    video.setAttribute('controlslist', 'nodownload noplaybackrate nofullscreen');
+    // 두 번 눌러 전체 화면으로 가는 것도 막는다
+    video.addEventListener(
+      'dblclick',
+      (web.Event e) {
+        e.preventDefault();
+        e.stopPropagation();
+      }.toJS,
+    );
+    // 버튼을 숨기지 못하는 브라우저(파이어폭스 등)에서 전체 화면이 되면 바로 빠져나온다
+    video.addEventListener(
+      'fullscreenchange',
+      (web.Event _) {
+        if (web.document.fullscreenElement == video) web.document.exitFullscreen();
+      }.toJS,
+    );
     video.addEventListener(
       'contextmenu',
       (web.Event e) {

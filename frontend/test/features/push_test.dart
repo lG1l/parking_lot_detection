@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:parking_lot_frontend/core/push.dart';
 
+import '../finders.dart';
 import '../fake_backend.dart';
 
 Map<String, Object?> _video(String status) => {
@@ -34,14 +35,14 @@ void main() {
     final browser = FakeBrowser();
     await pumpApp(tester, backend, '/videos/7', browser: browser);
 
-    expect(find.text('분석이 끝나면 알려 드릴까요?'), findsOneWidget);
+    expect(findText('분석이 끝나면 알려 드릴까요?'), findsOneWidget);
     expect(browser.subscribeCalls, 0); // 버튼을 누르기 전에는 묻지 않는다
-    await tester.tap(find.widgetWithText(FilledButton, '알림 받기'));
+    await tester.tap(findWidgetWithText(FilledButton, '알림 받기'));
     await settle(tester);
     expect(browser.permission, 'granted');
     expect(saved?['endpoint'], 'https://fcm.googleapis.com/fcm/send/test');
-    expect(find.text('분석이 끝나면 알려 드릴까요?'), findsNothing);
-    expect(find.text(pushStatusText(PushStatus.on)), findsOneWidget); // 스낵바
+    expect(findText('분석이 끝나면 알려 드릴까요?'), findsNothing);
+    expect(findText(pushStatusText(PushStatus.on)), findsOneWidget); // 스낵바
   });
 
   testWidgets('허용하지 않으면 구독을 보내지 않고 막혔다고 알린다', (tester) async {
@@ -51,10 +52,10 @@ void main() {
     }, role: 'victim');
     final browser = FakeBrowser()..grantOnAsk = false;
     await pumpApp(tester, backend, '/videos/7', browser: browser);
-    await tester.tap(find.widgetWithText(FilledButton, '알림 받기'));
+    await tester.tap(findWidgetWithText(FilledButton, '알림 받기'));
     await settle(tester);
     expect(backend.calls, isNot(contains('PUT /api/push/subscription')));
-    expect(find.text(pushStatusText(PushStatus.blocked)), findsOneWidget);
+    expect(findText(pushStatusText(PushStatus.blocked)), findsOneWidget);
   });
 
   testWidgets('서버에 키가 없거나 [닫기]로 닫으면 카드가 보이지 않는다', (tester) async {
@@ -63,7 +64,7 @@ void main() {
       'GET /api/push/public-key': (_) => json({'public_key': null}),
     }, role: 'victim');
     await pumpApp(tester, noKey, '/videos/7');
-    expect(find.text('분석이 끝나면 알려 드릴까요?'), findsNothing);
+    expect(findText('분석이 끝나면 알려 드릴까요?'), findsNothing);
     await unmount(tester);
 
     final backend = FakeBackend({
@@ -72,9 +73,9 @@ void main() {
     }, role: 'victim');
     final browser = FakeBrowser();
     await pumpApp(tester, backend, '/videos/7', browser: browser);
-    await tester.tap(find.widgetWithText(TextButton, '닫기'));
+    await tester.tap(findWidgetWithText(TextButton, '닫기'));
     await tester.pump();
-    expect(find.text('분석이 끝나면 알려 드릴까요?'), findsNothing);
+    expect(findText('분석이 끝나면 알려 드릴까요?'), findsNothing);
     expect(browser.local[pushPromptDismissedKey], '1');
   });
 
@@ -84,13 +85,13 @@ void main() {
       'PUT /api/push/subscription': (_) => json(null, 204),
     });
     await pumpApp(tester, backend, '/settings');
-    expect(find.text('분석 완료 알림'), findsOneWidget);
-    expect(find.text(pushStatusText(PushStatus.off)), findsOneWidget);
-    await tester.ensureVisible(find.widgetWithText(OutlinedButton, '알림 받기'));
-    await tester.tap(find.widgetWithText(OutlinedButton, '알림 받기'));
+    expect(findText('분석 완료 알림'), findsOneWidget);
+    expect(findText(pushStatusText(PushStatus.off)), findsOneWidget);
+    await tester.ensureVisible(findWidgetWithText(OutlinedButton, '알림 받기'));
+    await tester.tap(findWidgetWithText(OutlinedButton, '알림 받기'));
     await settle(tester);
-    expect(find.text(pushStatusText(PushStatus.on)), findsWidgets);
-    expect(find.widgetWithText(OutlinedButton, '알림 받기'), findsNothing);
+    expect(findText(pushStatusText(PushStatus.on)), findsWidgets);
+    expect(findWidgetWithText(OutlinedButton, '알림 받기'), findsNothing);
   });
 
   testWidgets('이미 허용한 브라우저로 로그인하면 묻지 않고 구독을 새 세션에 저장한다 (D-358 3번)', (tester) async {
@@ -103,7 +104,7 @@ void main() {
     await pumpApp(tester, backend, '/login', browser: browser);
     await tester.enterText(find.byType(TextField).at(0), 'admin1');
     await tester.enterText(find.byType(TextField).at(1), 'pw');
-    await tester.tap(find.widgetWithText(FilledButton, '로그인'));
+    await tester.tap(findWidgetWithText(FilledButton, '로그인'));
     await settle(tester);
     expect(backend.calls, contains('PUT /api/push/subscription'));
   });

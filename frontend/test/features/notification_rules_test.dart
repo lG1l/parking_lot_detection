@@ -93,7 +93,8 @@ void main() {
     expect(title(VideoStatus.finished, admin: false), '사건 시각을 확인해 주세요!');
     expect(title(VideoStatus.exhausted, admin: false), '사건 시각을 확인해 주세요!');
     // 관리자의 끝 알림은 내가 한 일이라 오른쪽, 피해자 쪽과 다른 상태 알림은 왼쪽
-    bool mine(String status, {required bool admin}) => noticeIsMine(statusNoticeOf(_video(status), admin: admin)!, admin: admin);
+    bool mine(String status, {required bool admin}) =>
+        noticeIsMine(statusNoticeOf(_video(status), admin: admin)!, admin: admin);
     expect(mine(VideoStatus.finished, admin: true), isTrue);
     expect(mine(VideoStatus.exhausted, admin: true), isTrue);
     expect(mine(VideoStatus.finished, admin: false), isFalse);
