@@ -27,13 +27,17 @@ from pipeline.vlm.frames import load_clips
 
 # 시각을 소수로 다루다 생기는 오차를 흡수하는 값 (초)
 _TIME_EPS = 1e-6
+# 읽을 구간으로 건너뛸 때 구간 시작보다 이만큼 앞으로 간다 (초).
+# 건너뛴 자리가 조금 어긋나도 구간의 첫 프레임을 놓치지 않게 하기 위해서다.
+# 청크 디코더(candidates/s1_base/chunks.py)와 같은 값이다. 바꾸면 함께 고친다 (D-427, D-437)
+_SEEK_BACK_SEC = 2.0
 
 Rect = tuple[int, int, int, int]  # x1, y1, x2, y2 (원본 픽셀)
 Clip = tuple[float, float]  # 클립의 (시작, 끝) 시각 (초)
 
 
 class ClipError(Exception):
-    """ffmpeg가 없거나 인코딩에 실패했을 때."""
+    """ffmpeg가 없거나 인코딩에 실패했을 때, 또는 영상에서 건너뛴 자리가 어긋났을 때."""
 
 
 @dataclass
@@ -66,30 +70,86 @@ def clip_numbers_at(time_sec: float, clips: list[Clip]) -> list[int]:
     ]
 
 
+def read_ranges(clips: list[Clip]) -> list[Clip]:
+    """영상에서 읽을 구간을 시작 시각순으로 돌려준다 (D-437).
+
+    클립을 시작 시각순으로 놓고 겹치거나 맞닿는 것끼리 합친 것이다.
+    받은 목록은 바꾸지 않는다. 클립 번호는 받은 목록의 순서이기 때문이다.
+    """
+    ranges: list[Clip] = []
+    for start, end in sorted(clips):
+        if ranges and start <= ranges[-1][1]:
+            ranges[-1] = (ranges[-1][0], max(ranges[-1][1], end))
+        else:
+            ranges.append((start, end))
+    return ranges
+
+
+def seek_target(position_sec: float, range_start: float) -> float | None:
+    """다음 읽을 구간으로 건너뛸 시각을 준다. 건너뛰지 않고 이어 읽을 때는 None이다.
+
+    position_sec은 지금까지 읽은 자리다. 건너뛸 시각이 그보다 뒤가 아니면
+    건너뛰어도 얻는 것이 없고, 뒤로 돌아가면 같은 프레임을 두 번 읽게 된다.
+    """
+    target = range_start - _SEEK_BACK_SEC
+    return target if target > position_sec else None
+
+
+def check_first_frame_after_seek(time_sec: float, range_start: float) -> None:
+    """건너뛴 뒤 처음 읽은 프레임이 구간 시작보다 앞이 아니면 멈춘다 (D-437 결정 3).
+
+    앞이 아니면 구간의 첫 프레임을 이미 지나쳤을 수 있다.
+    빠진 채로 계속하면 가리지 않은 프레임이 클립에서 빠진다.
+    """
+    if time_sec + _TIME_EPS >= range_start:
+        raise ClipError(
+            f"영상에서 건너뛴 자리({time_sec:.3f}초)가 읽을 구간의 시작({range_start:.3f}초)보다"
+            " 앞이 아닙니다. 구간의 첫 프레임을 놓쳤을 수 있습니다"
+        )
+
+
 def iter_clip_frames(video_path: str, clips: list[Clip]) -> Iterator[ClipFrame]:
-    """영상을 한 번 읽으며 클립에 들어가는 원본 프레임을 모두 차례로 내준다.
+    """영상에서 클립이 있는 곳만 읽으며 클립에 들어가는 원본 프레임을 모두 차례로 내준다.
 
     프레임을 번호가 아니라 영상이 알려 주는 시각으로 고른다. 프레임이 빠진 영상에서
     구간이 밀리지 않게 하기 위해서다 (D-300과 같은 방식).
+    클립 사이의 빈 곳은 읽지 않고 건너뛴다 (D-437). 내주는 프레임은 처음부터 다 읽을 때와 같다.
     """
     cap = cv2.VideoCapture(video_path)
     if not cap.isOpened():
         raise FileNotFoundError(f"영상을 열 수 없습니다: {video_path}")
-    last_end = max((end for _, end in clips), default=0.0)
+    position_sec = 0.0  # 지금까지 읽은 자리
+    # 읽어 두었지만 아직 어느 구간에 드는지 정하지 않은 프레임의 시각.
+    # 구간이 끝났다고 알려 준 프레임은 다음 구간의 프레임일 수 있어 버리지 않고 다시 본다
+    pending_sec: float | None = None
     try:
-        # grab()은 다음 프레임으로 넘어가기만 하고 화면을 풀지 않는다.
-        # 어느 클립에도 안 들어가는 프레임은 화면을 풀지 않고 빨리 지나간다.
-        while cap.grab():
-            time_sec = cap.get(cv2.CAP_PROP_POS_MSEC) / 1000.0
-            if time_sec >= last_end - _TIME_EPS:
-                break  # 마지막 클립까지 끝났으면 영상을 더 읽지 않는다
-            numbers = clip_numbers_at(time_sec, clips)
-            if not numbers:
-                continue
-            ok, image = cap.retrieve()
-            if not ok:
-                break
-            yield ClipFrame(time_sec, image, numbers)
+        for start, end in read_ranges(clips):
+            target = seek_target(position_sec, start)
+            if target is not None:
+                cap.set(cv2.CAP_PROP_POS_MSEC, target * 1000.0)
+                pending_sec = None  # 건너뛰었으니 읽어 둔 프레임은 구간보다 앞이다
+            just_sought = target is not None
+            while True:
+                if pending_sec is None:
+                    # grab()은 다음 프레임으로 넘어가기만 하고 화면을 풀지 않는다.
+                    # 구간에 안 드는 프레임은 화면을 풀지 않고 빨리 지나간다.
+                    if not cap.grab():
+                        return  # 영상이 끝났다
+                    pending_sec = cap.get(cv2.CAP_PROP_POS_MSEC) / 1000.0
+                    if just_sought:
+                        check_first_frame_after_seek(pending_sec, start)
+                        just_sought = False
+                time_sec = pending_sec
+                if time_sec >= end - _TIME_EPS:
+                    position_sec = time_sec
+                    break  # 이 구간이 끝났다. 이 프레임은 다음 구간에서 다시 본다
+                pending_sec = None
+                if time_sec < start - _TIME_EPS:
+                    continue  # 구간 시작 전의 프레임은 버린다
+                ok, image = cap.retrieve()
+                if not ok:
+                    return
+                yield ClipFrame(time_sec, image, clip_numbers_at(time_sec, clips))
     finally:
         cap.release()
 
