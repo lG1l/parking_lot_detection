@@ -370,7 +370,7 @@ class _CandidatesPageState extends ConsumerState<CandidatesPage> {
                 SizedBox(width: 12),
                 Expanded(
                   child: WordText(
-                    '다음 영상 묶음을 만드는 중입니다. 그동안 [◀ 이전]으로 앞 묶음을 다시 보고 [찾음]을 누를 수 있습니다.',
+                    '다음 영상 묶음을 비식별화하는 중입니다. 끝나면 자동으로 열립니다. 그동안 [◀ 이전]으로 앞 묶음을 다시 보고 [찾음]을 누를 수 있습니다.',
                     style: TextStyle(fontSize: 15, height: 1.6, color: subColor),
                   ),
                 ),
