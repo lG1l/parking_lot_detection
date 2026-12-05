@@ -1,4 +1,5 @@
 import json
+import threading
 
 import numpy as np
 import pytest
@@ -120,25 +121,51 @@ def _answers(tmp_path) -> list[dict]:
     return [json.loads(line) for line in lines]
 
 
-def test_후보가_끝날_때마다_답을_적고_오류가_나도_앞의_답은_남는다(tmp_path):
-    good = _response(json.dumps({"reason": "근거", "score": 7}))
-    calls = []
+def _clips(answers: list[dict]) -> list[tuple[float, float]]:
+    """답 줄들의 구간. 답 파일의 줄 순서는 끝난 순서라 정렬해서 견준다 (D-436)."""
+    return sorted((a["start_sec"], a["end_sec"]) for a in answers)
+
+
+def _numbered_request(candidate: CandidateFrames) -> dict:
+    """가짜 호출이 어느 후보의 요청인지 알아보게 후보 번호만 담는다."""
+    return {"number": candidate.number}
+
+
+def test_끝나는_순서가_달라도_결과는_번호순이다(tmp_path):
+    others_written = threading.Event()
+    written = []
+
+    def on_answer(path: str) -> None:
+        written.append(path)
+        if len(written) == 2:
+            others_written.set()
+
+    def send(request: dict) -> dict:
+        number = request["number"]
+        if number == 1:
+            # 후보 1의 답을 맨 나중에 준다: 후보 2·3의 답이 적힐 때까지 기다린다
+            assert others_written.wait(timeout=10)
+        return _response(json.dumps({"reason": f"후보 {number}", "score": number * 10}))
+
+    results = score_candidates(_candidates(), 3, _numbered_request, send, str(tmp_path), on_answer)
+    assert [r.score for r in results] == [10, 20, 30]
+    answers = _answers(tmp_path)
+    assert answers[-1]["vlm_score"] == 10  # 후보 1이 맨 나중에 적혔다
+    assert _clips(answers) == CLIPS
+
+
+def test_한_후보가_오류여도_나머지_답은_남고_모을_때_오류가_올라온다(tmp_path):
     uploaded = []
 
     def send(request: dict) -> dict:
-        calls.append(request)
-        if len(calls) == 2:
+        if request["number"] == 2:
             raise TimeoutError("둘째 후보에서 API가 답하지 않는다")
-        return good
+        return _response(json.dumps({"reason": "근거", "score": 7}))
 
     with pytest.raises(TimeoutError):
-        score_candidates(
-            _candidates(), 3, lambda c: _request(), send, str(tmp_path), uploaded.append
-        )
-    assert _answers(tmp_path) == [
-        {"start_sec": 12.0, "end_sec": 22.0, "vlm_score": 7, "reason": "근거"}
-    ]
-    assert uploaded == [str(tmp_path / ANSWERS_NAME)]
+        score_candidates(_candidates(), 3, _numbered_request, send, str(tmp_path), uploaded.append)
+    assert _clips(_answers(tmp_path)) == [CLIPS[0], CLIPS[2]]
+    assert uploaded == [str(tmp_path / ANSWERS_NAME)] * 2
 
 
 @pytest.mark.parametrize(("use_saved", "expected_calls"), [(True, 1), (False, 3)])
@@ -149,13 +176,20 @@ def test_저장된_답_쓰기를_켜면_답이_있는_후보를_부르지_않는
     ]
     (tmp_path / ANSWERS_NAME).write_text("".join(json.dumps(row) + "\n" for row in saved))
     send = FakeSend([_response(json.dumps({"reason": "새 근거", "score": 3}))])
+    built = []
+
+    def to_request(candidate: CandidateFrames) -> dict:
+        built.append(candidate.number)
+        return _request()
 
     results = score_candidates(
-        _candidates(), 3, lambda c: _request(), send, str(tmp_path), use_saved=use_saved
+        _candidates(), 3, to_request, send, str(tmp_path), use_saved=use_saved
     )
     assert len(send.requests) == expected_calls
+    # 답이 있는 후보는 요청도 만들지 않는다
+    assert len(built) == expected_calls
     # 켬이든 끔이든 답 파일에는 후보마다 한 줄씩 있다
-    assert [(a["start_sec"], a["end_sec"]) for a in _answers(tmp_path)] == CLIPS
+    assert _clips(_answers(tmp_path)) == CLIPS
 
     rows = rank_scores(CLIPS, [(r.score, r.reason) for r in results])
     if use_saved:

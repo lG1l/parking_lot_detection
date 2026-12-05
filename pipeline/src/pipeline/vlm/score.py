@@ -5,8 +5,9 @@
 
 형식이 틀린 응답은 오류 글을 붙여 다시 부르고, 끝내 실패한 후보는 파싱 실패 목록으로 보낸다 (D-93).
 후보마다 호출 하나이고 여러 후보를 동시에 보낸다 (D-410).
+후보를 하나씩 맡기고 끝에 모으는 묶음(ScoreRun)은 탐지 도중에 보내는 작업 경로도 쓴다 (D-436).
 API 오류가 나면 재시도 없이 멈추고 점수 파일을 쓰지 않는다 (D-344 다-4).
-답이 나온 후보는 답 파일(answers.jsonl)에 한 줄씩 덧붙인다. "저장된 답 쓰기"를 켜면
+답이 나온 후보는 끝나는 대로 답 파일(answers.jsonl)에 한 줄씩 덧붙인다. "저장된 답 쓰기"를 켜면
 다시 돌 때 답이 있는 후보를 부르지 않는다 (D-363 라-12).
 보내는 프레임은 비식별화하지 않은 원본 크롭이다 (불변 조건 3). 학교 대체 LLM API로 보내고,
 사진 한도로 거절된 요청만 팀장의 OpenAI API로 다시 보낸다 (D-385).
@@ -15,8 +16,9 @@ API 오류가 나면 재시도 없이 멈추고 점수 파일을 쓰지 않는�
 import json
 import os
 import sys
+import threading
 from collections.abc import Callable, Iterable
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import Future, ThreadPoolExecutor
 from dataclasses import dataclass
 
 import openai
@@ -100,18 +102,123 @@ def read_answers(out_dir: str) -> dict[tuple[float, float], tuple[int | None, st
     return {(r["start_sec"], r["end_sec"]): (r["vlm_score"], r["reason"]) for r in rows}
 
 
-def append_answer(out_dir: str, candidate: CandidateFrames, result: CandidateScore) -> str:
+def append_answer(out_dir: str, start_sec: float, end_sec: float, result: CandidateScore) -> str:
     """후보 하나의 답을 답 파일 끝에 한 줄로 덧붙이고 경로를 돌려준다."""
     path = os.path.join(out_dir, ANSWERS_NAME)
     row = {
-        "start_sec": candidate.start_sec,
-        "end_sec": candidate.end_sec,
+        "start_sec": start_sec,
+        "end_sec": end_sec,
         "vlm_score": result.score,
         "reason": result.reason,
     }
     with open(path, "a", encoding="utf-8") as f:
         f.write(json.dumps(row, ensure_ascii=False) + "\n")
     return path
+
+
+class ScoreRun:
+    """후보를 하나씩 맡아 VLM 스레드에서 부르고, 끝에 번호순 결과를 모아 준다 (D-410, D-436).
+
+    맡기기(submit)는 후보가 생기는 대로 부르고, 모으기(collect)는 다 맡긴 뒤 한 번 부른다.
+    답은 호출이 끝나는 대로 답 파일에 적는다. 그래서 답 파일의 줄 순서는 끝난 순서다.
+    use_saved가 참이면 답 파일에 답이 있는 후보는 부르지 않고 그 답을 쓴다.
+    거짓이면 앞선 실행의 답 파일을 지우고 모두 부른다 (지난 답이 섞이지 않게).
+    """
+
+    def __init__(
+        self,
+        send: Send,
+        out_dir: str,
+        on_answer: OnAnswer | None = None,
+        use_saved: bool = False,
+        total: int | None = None,
+    ):
+        os.makedirs(out_dir, exist_ok=True)
+        self._send = send
+        self._out_dir = out_dir
+        self._on_answer = on_answer
+        self._total = total  # 전체 후보 수. 탐지 도중에 맡길 때는 몰라서 None이다
+        self._saved = read_answers(out_dir) if use_saved else {}
+        if self._saved:
+            print(f"저장된 답 {len(self._saved)}개를 읽었다. 구간이 같은 후보는 부르지 않는다")
+        if not use_saved and os.path.isfile(os.path.join(out_dir, ANSWERS_NAME)):
+            os.remove(os.path.join(out_dir, ANSWERS_NAME))
+        self._pool = ThreadPoolExecutor(max_workers=MAX_CONCURRENT_CALLS)
+        # 끝나지 않은 후보 수의 상한. 맡긴 후보가 원본 크롭이나 요청을 쥐므로 끝을 둔다 (D-436 결정 3)
+        self._slots = threading.Semaphore(MAX_CONCURRENT_CALLS)
+        # 답 적기와 on_answer를 한 번에 하나만 한다. 늦게 시작한 올리기가 새 파일을 옛 파일로 덮지 않게
+        self._write_lock = threading.Lock()
+        self._items: list[
+            tuple[int, CandidateScore | Future]
+        ] = []  # (후보 번호, 저장된 답 또는 호출)
+
+    def has_saved(self, start_sec: float, end_sec: float) -> bool:
+        """이 구간의 답이 저장돼 있어 부르지 않을 후보인가."""
+        return (start_sec, end_sec) in self._saved
+
+    def _name(self, number: int) -> str:
+        return f"후보 {number}" if self._total is None else f"후보 {number}/{self._total}"
+
+    def submit(
+        self,
+        number: int,
+        start_sec: float,
+        end_sec: float,
+        frame_count: int,
+        make_request: Callable[[], dict],
+    ) -> None:
+        """후보 하나를 맡긴다. make_request는 VLM 스레드에서 불린다.
+
+        끝나지 않은 후보가 상한이면 하나가 끝날 때까지 기다린다.
+        이 묶음은 make_request를 쥐지 않는다. 호출이 끝나면 요청과 그 안의 프레임이 놓인다.
+        """
+        if self.has_saved(start_sec, end_sec):
+            self._items.append((number, CandidateScore(*self._saved[(start_sec, end_sec)], 0, 0)))
+            return
+        label = f"{self._name(number)} · {start_sec:g}~{end_sec:g}초 · 판정 프레임 {frame_count}장"
+        self._slots.acquire()
+        future = self._pool.submit(self._call, start_sec, end_sec, label, make_request)
+        self._items.append((number, future))
+
+    def _call(
+        self, start_sec: float, end_sec: float, label: str, make_request: Callable[[], dict]
+    ) -> CandidateScore:
+        """VLM 스레드에서 돈다: 요청 만들기 → 호출 → 답 한 줄 적기."""
+        try:
+            result = score_candidate(make_request(), self._send, label)
+            with self._write_lock:
+                path = append_answer(self._out_dir, start_sec, end_sec, result)
+                if self._on_answer is not None:
+                    self._on_answer(path)
+            return result
+        finally:
+            self._slots.release()
+
+    def close(self) -> None:
+        """맡긴 호출이 모두 끝나 답이 적힐 때까지 기다린다. 오류는 올리지 않는다."""
+        self._pool.shutdown(wait=True)
+
+    def collect(self) -> list[CandidateScore]:
+        """모두 끝나기를 기다려 번호순 결과를 준다.
+
+        오류가 난 후보가 있으면 나머지 후보의 답이 적힌 뒤에 첫 오류(번호순)를 올린다.
+        """
+        self.close()
+        results = []
+        first_error = None
+        for number, item in self._items:
+            if isinstance(item, CandidateScore):
+                results.append(item)
+                continue
+            try:
+                results.append(item.result())
+            except Exception as e:  # noqa: BLE001 - 종류를 가리지 않고 모은 뒤 그대로 다시 올린다
+                kind = "API 오류" if isinstance(e, openai.APIError) else "오류"
+                print(f"{self._name(number)} · {kind}: {type(e).__name__}")
+                first_error = first_error or e
+        if first_error is not None:
+            raise first_error
+        return results
 
 
 def score_candidates(
@@ -123,55 +230,27 @@ def score_candidates(
     on_answer: OnAnswer | None = None,
     use_saved: bool = False,
 ) -> list[CandidateScore]:
-    """후보를 동시에 부르고, 답을 후보 번호순으로 적는다 (D-363 라-12, D-410).
+    """후보를 동시에 부르고 번호순 결과를 준다 (D-363 라-12, D-410). 답은 끝나는 대로 적힌다 (D-436).
 
-    use_saved가 참이면 답 파일에 답이 있는 후보는 부르지 않고 그 답을 쓴다.
-    거짓이면 앞선 실행의 답 파일을 지우고 모두 부른다 (지난 답이 섞이지 않게).
-    API 오류가 난 후보가 있으면 나머지 후보의 답을 적은 뒤 첫 오류를 올린다.
+    use_saved와 오류 처리는 ScoreRun 그대로다.
     """
-    os.makedirs(out_dir, exist_ok=True)
-    saved = read_answers(out_dir) if use_saved else {}
-    if saved:
-        print(f"저장된 답 {len(saved)}개를 쓴다 (부를 후보 {total - len(saved)}개)")
-    if not use_saved and os.path.isfile(os.path.join(out_dir, ANSWERS_NAME)):
-        os.remove(os.path.join(out_dir, ANSWERS_NAME))
-
-    pending = []  # (후보, 저장된 답 또는 진행 중인 호출)
-    with ThreadPoolExecutor(max_workers=MAX_CONCURRENT_CALLS) as pool:
+    run = ScoreRun(send, out_dir, on_answer, use_saved, total)
+    try:
         for candidate in candidates:
-            clip = (candidate.start_sec, candidate.end_sec)
-            if clip in saved:
-                pending.append((candidate, CandidateScore(*saved[clip], 0, 0)))
-                continue
-            label = (
-                f"후보 {candidate.number}/{total}"
-                f" · {candidate.start_sec:g}~{candidate.end_sec:g}초"
-                f" · 판정 프레임 {len(candidate.frames)}장"
+            # 요청은 여기서 만든다. 후보가 영상을 읽는 발생기에서 오므로 영상은 이 스레드 하나만 읽는다
+            saved = run.has_saved(candidate.start_sec, candidate.end_sec)
+            request = None if saved else to_request(candidate)
+            run.submit(
+                candidate.number,
+                candidate.start_sec,
+                candidate.end_sec,
+                len(candidate.frames),
+                lambda request=request: request,
             )
-            # 요청은 여기서 만든다. 영상은 이 스레드 하나만 읽는다
-            pending.append(
-                (candidate, pool.submit(score_candidate, to_request(candidate), send, label))
-            )
-
-        results = []
-        first_error = None
-        for candidate, item in pending:
-            if isinstance(item, CandidateScore):
-                results.append(item)
-                continue
-            try:
-                result = item.result()
-            except openai.APIError as e:
-                print(f"후보 {candidate.number}/{total} · API 오류: {type(e).__name__}")
-                first_error = first_error or e
-                continue
-            results.append(result)
-            path = append_answer(out_dir, candidate, result)
-            if on_answer is not None:
-                on_answer(path)
-    if first_error is not None:
-        raise first_error
-    return results
+    finally:
+        # 후보를 읽다 오류가 나도 이미 맡긴 호출의 답은 적히게 한다
+        run.close()
+    return run.collect()
 
 
 def rank_scores(
