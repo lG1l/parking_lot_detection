@@ -108,7 +108,35 @@ Future<bool> confirm(
 
 /// 한글 문장이 띄어쓰기에서만 줄을 바꾸게 한다. 한글은 글자마다 줄이 바뀔 수 있어("다시 시 / 도")
 /// 한 단어 안의 글자 사이에 줄바꿈 금지 문자(U+2060)를 끼운다. 보이는 글자는 그대로다.
-String keepWords(String text) => text.split(' ').map((w) => w.split('').join('\u2060')).join(' ');
+///
+/// 글자는 코드 단위가 아니라 보이는 글자([String.characters]) 단위로 나눈다. 코드 단위로 나누면
+/// 이모지처럼 두 칸짜리 문자가 반으로 쪼개진다. 맥이 자모로 풀어 쓴 한글은 먼저 완성형으로 합친다([composeHangul]).
+String keepWords(String text) => composeHangul(text).split(' ').map((w) => w.characters.join('\u2060')).join(' ');
+
+/// 자모로 풀어 쓴 한글(NFD, 맥 파일 이름 "ㅌ+ㅔ+ㅅ+ㅡ…")을 완성형 글자(NFC)로 합친다. 한글 밖의 글자는 그대로 둔다.
+/// 맥에서 고른 파일의 이름이 이렇게 오고, 그대로 그리면 글자가 자모로 흩어져 보인다.
+String composeHangul(String text) {
+  bool isL(int c) => c >= 0x1100 && c <= 0x1112; // 첫소리
+  bool isV(int c) => c >= 0x1161 && c <= 0x1175; // 가운뎃소리
+  bool isT(int c) => c >= 0x11A8 && c <= 0x11C2; // 끝소리
+  bool isLV(int c) => c >= 0xAC00 && c <= 0xD7A3 && (c - 0xAC00) % 28 == 0; // 받침 없는 완성형
+  final runes = text.runes.toList();
+  if (!runes.any((c) => isV(c) || isT(c))) return text;
+  final out = StringBuffer();
+  for (var i = 0; i < runes.length; i++) {
+    var c = runes[i];
+    if (isL(c) && i + 1 < runes.length && isV(runes[i + 1])) {
+      c = 0xAC00 + ((c - 0x1100) * 21 + (runes[i + 1] - 0x1161)) * 28;
+      i++;
+    }
+    if (isLV(c) && i + 1 < runes.length && isT(runes[i + 1])) {
+      c += runes[i + 1] - 0x11A7;
+      i++;
+    }
+    out.writeCharCode(c);
+  }
+  return out.toString();
+}
 
 /// [keepWords]로 바꾼 글자를 원래 문장으로 (테스트에서 문장을 찾을 때).
 String plainWords(String text) => text.replaceAll('\u2060', '');

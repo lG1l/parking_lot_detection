@@ -1649,7 +1649,10 @@ void main() {
       find.descendant(of: find.byType(StillCanvas), matching: find.byType(GestureDetector)).first,
     );
     final scale = still.width / 1920;
-    Offset at(double x, double y) => still.topLeft + Offset(x * scale, y * scale);
+    // 단계마다 오른쪽 패널 높이가 달라 사진이 세로로 옮겨질 수 있으므로 누를 때마다 다시 잰다
+    Offset at(double x, double y) =>
+        tester.getRect(find.descendant(of: find.byType(StillCanvas), matching: find.byType(GestureDetector)).first).topLeft +
+        Offset(x * scale, y * scale);
     final next = findWidgetWithText(FilledButton, '다음');
     Future<void> tapNext() async {
       await tester.tap(next);
@@ -1666,6 +1669,16 @@ void main() {
     await tester.dragFrom(at(300, 400), Offset(300 * scale, 200 * scale)); // ③ 차량 bbox 왼쪽 밖에서 시작 (D-231)
     await tester.pump();
     await tapNext();
+    // ④ 처음 들어오면 꼭짓점 안내 창이 뜨고, [이전 단계]로 갔다 와도 다시 뜨지 않는다
+    expect(findText('네모칸을 꼼꼼히 찍어 주세요'), findsOneWidget);
+    await tester.tap(findText('확인했습니다'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 500));
+    await tester.tap(findText('이전 단계'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 500));
+    await tapNext();
+    expect(findText('네모칸을 꼼꼼히 찍어 주세요'), findsNothing);
     for (final (x, y) in const [(450.0, 600.0), (1150.0, 600.0), (1150.0, 790.0), (450.0, 790.0)]) {
       await tester.tapAt(at(x, y)); // ④ 네 모서리
       await tester.pump();
@@ -1725,7 +1738,10 @@ void main() {
       find.descendant(of: find.byType(StillCanvas), matching: find.byType(GestureDetector)).first,
     );
     final scale = still.width / 1920;
-    Offset at(double x, double y) => still.topLeft + Offset(x * scale, y * scale);
+    // 단계마다 오른쪽 패널 높이가 달라 사진이 세로로 옮겨질 수 있으므로 누를 때마다 다시 잰다
+    Offset at(double x, double y) =>
+        tester.getRect(find.descendant(of: find.byType(StillCanvas), matching: find.byType(GestureDetector)).first).topLeft +
+        Offset(x * scale, y * scale);
     final next = findWidgetWithText(FilledButton, '다음');
 
     expect(tester.widget<FilledButton>(next).onPressed, isNull);
@@ -1766,7 +1782,10 @@ void main() {
       find.descendant(of: find.byType(StillCanvas), matching: find.byType(GestureDetector)).first,
     );
     final scale = still.width / 1920;
-    Offset at(double x, double y) => still.topLeft + Offset(x * scale, y * scale);
+    // 단계마다 오른쪽 패널 높이가 달라 사진이 세로로 옮겨질 수 있으므로 누를 때마다 다시 잰다
+    Offset at(double x, double y) =>
+        tester.getRect(find.descendant(of: find.byType(StillCanvas), matching: find.byType(GestureDetector)).first).topLeft +
+        Offset(x * scale, y * scale);
     final next = findWidgetWithText(FilledButton, '다음');
     Future<void> tapNext() async {
       await tester.tap(next);
@@ -1803,6 +1822,9 @@ void main() {
       await tester.pump();
     }
     await tapNext();
+    await tester.tap(findText('확인했습니다'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 500));
 
     // ④ 네 모서리를 찍고, 아래 두 점을 위로 끌어 옮긴다
     for (final (x, y) in const [(450.0, 600.0), (1150.0, 600.0), (1150.0, 790.0), (450.0, 790.0)]) {
@@ -1818,7 +1840,7 @@ void main() {
     // 점을 꼬이게 끌면 끌기 전 자리로 돌아간다
     await tester.dragFrom(at(450, 600), Offset(850 * scale, 50 * scale)); // 점 0을 오른쪽 변 너머로
     await tester.pump();
-    expect(findText('모서리를 차 둘레를 따라 차례로 찍어주세요.'), findsOneWidget);
+    expect(findText('꼭짓점을 차 둘레를 따라 차례로 찍어주세요.'), findsOneWidget);
     await tapNext();
 
     // ⑤ 옮긴 자리(y = 700)의 변 2가 눌린다

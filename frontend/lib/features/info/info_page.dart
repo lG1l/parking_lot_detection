@@ -1028,7 +1028,7 @@ class _PhotoBackdrop extends StatelessWidget {
 const List<_CalloutData> _stillMarks = [
   (icon: Icons.directions_car_rounded, title: '내 차량', text: '노란색으로 표시된 내 차를 누릅니다.'),
   (icon: Icons.crop_free_rounded, title: '파손 부위', text: '빨간 모서리로 파손된 곳을 표시합니다.'),
-  (icon: Icons.grid_on_rounded, title: '바닥 모서리', text: '네 점으로 차량의 바닥 모서리를 표시합니다.'),
+  (icon: Icons.grid_on_rounded, title: '차량 네모칸', text: '네 점으로 차가 딱 들어오는 네모칸을 표시합니다.'),
   (icon: Icons.blur_on_rounded, title: '가려진 번호판', text: '얼굴과 번호판 등 개인정보는 가려집니다.'),
 ];
 

@@ -144,7 +144,8 @@ class _AdminUploadPageState extends ConsumerState<AdminUploadPage> {
     try {
       (:videoId, :uploadUrl) = await _api.presignUpload(
         widget.caseId,
-        filename: file.name,
+        // 맥의 풀어 쓴 한글 이름을 완성형으로 보내 목록·검색에서 같은 글자로 다룬다
+        filename: composeHangul(file.name),
         sizeBytes: file.size,
         recordingStartedAt: recordingAt,
         agreement: {'version': agreementVersion, ..._checks},

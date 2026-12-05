@@ -78,6 +78,9 @@ class _DamageInputPageState extends ConsumerState<DamageInputPage> {
   bool _stillFailed = false;
 
   InputStep _step = InputStep.vehicle;
+
+  /// 네모칸 단계 첫 안내 창을 이미 띄웠는지. 이 화면을 여는 동안 한 번만 띄운다.
+  bool _cornersNoticeShown = false;
   int? _detId;
   int? _hoverDetId;
   bool? _visible;
@@ -162,10 +165,37 @@ class _DamageInputPageState extends ConsumerState<DamageInputPage> {
 
   void _setError(String? message) => setState(() => _stepError = message);
 
-  void _go(InputStep step) => setState(() {
-    _step = step;
-    _stepError = null;
-  });
+  void _go(InputStep step) {
+    setState(() {
+      _step = step;
+      _stepError = null;
+    });
+    // 네모칸 네 점은 후보 클립을 고르는 데 가장 중요하게 쓰여, 이 단계에 처음 들어올 때 한 번만 꼼꼼히 찍어 달라고 알린다.
+    // [이전 단계]로 갔다가 다시 와도 띄우지 않는다
+    if (step == InputStep.corners && !_cornersNoticeShown) {
+      _cornersNoticeShown = true;
+      _showCornersNotice();
+    }
+  }
+
+  /// 네모칸 단계 첫 안내 창. 창 밖을 눌러도 닫히지 않고 [확인했습니다]로만 닫는다.
+  Future<void> _showCornersNotice() => showDialog<void>(
+    context: context,
+    barrierDismissible: false,
+    builder: (context) => AlertDialog(
+      icon: const DialogBadge(Icons.crop_free_rounded),
+      title: const WordText('네모칸을 꼼꼼히 찍어 주세요', textAlign: TextAlign.center),
+      content: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 392),
+        child: const WordText(
+          '이 네 점은 후보 영상을 고를 때 가장 중요하게 쓰입니다.\n차가 네모칸 안에 딱 들어오도록 정확히 찍어 주세요.',
+          textAlign: TextAlign.center,
+        ),
+      ),
+      actionsAlignment: MainAxisAlignment.center,
+      actions: [FilledButton(onPressed: () => Navigator.pop(context), child: const WordText('확인했습니다'))],
+    ),
+  );
 
   // ① 차량 고르기
   void _tapVehicle(double x, double y) {
@@ -196,7 +226,7 @@ class _DamageInputPageState extends ConsumerState<DamageInputPage> {
     _setError(null);
   }
 
-  // ④ 바닥 네 모서리
+  // ④ 차량 네모칸 (바닥 네 꼭짓점)
   void _tapCorner(double x, double y) {
     if (_corners.length >= 4) return;
     final p = toImagePoint(x, y, 1, _natural!.width.round(), _natural!.height.round());
@@ -207,7 +237,7 @@ class _DamageInputPageState extends ConsumerState<DamageInputPage> {
         _corners = [];
         _frontEdge = null;
       });
-      _setError('모서리를 차 둘레를 따라 차례로 찍어주세요.');
+      _setError('꼭짓점을 차 둘레를 따라 차례로 찍어주세요.');
       return;
     }
     // 변 번호가 점 순서에 묶여 있어 앞쪽 변·파손 변도 지운다 (D-212)
@@ -233,7 +263,7 @@ class _DamageInputPageState extends ConsumerState<DamageInputPage> {
     _cornersBeforeDrag = null;
     if (_corners.length == 4 && isTwisted(_corners) && before != null) {
       setState(() => _corners = before);
-      _setError('모서리를 차 둘레를 따라 차례로 찍어주세요.');
+      _setError('꼭짓점을 차 둘레를 따라 차례로 찍어주세요.');
       return;
     }
     _setError(null);
@@ -312,7 +342,7 @@ class _DamageInputPageState extends ConsumerState<DamageInputPage> {
   Future<String?> _uploadPhoto(PickedFile photo) async {
     while (true) {
       // 18번 에러(RAW_EXPIRED·INVALID_STATE 등)는 창을 띄우지 않고 _save의 catch로 간다
-      final presign = await _api.presignPhoto(_id, filename: photo.name, sizeBytes: photo.size);
+      final presign = await _api.presignPhoto(_id, filename: composeHangul(photo.name), sizeBytes: photo.size);
       final status = await ref.read(browserProvider).putFile(presign.uploadUrl, photo);
       if (status == 200) return presign.photoKey;
       if (!mounted) return '';
@@ -392,7 +422,7 @@ class _DamageInputPageState extends ConsumerState<DamageInputPage> {
       _visible == true
           ? ('파손 부위를 드래그해 주세요', '가려진 부위는 짐작해서 그려도 됩니다. 사진/파손 부위 버튼을 통해 원하는 것을 드래그할 수 있습니다.')
           : ('보이지 않는 파손이 있을 위치를 작은 사각형으로 드래그해주세요', '가려진 부위는 짐작해서 그려도 됩니다. 사진/파손 부위 버튼을 통해 원하는 것을 드래그할 수 있습니다.'),
-    InputStep.corners => ('차가 바닥에 닿는 네 모서리를 차례로 눌러주세요', '가려진 모서리는 짐작해서 찍어도 됩니다. 점을 드래그하면 이동시킬 수 있습니다.'),
+    InputStep.corners => ('차가 네모칸 안에 딱 들어오도록 네 꼭짓점을 차례로 눌러주세요', '가려진 꼭짓점은 짐작해서 찍어도 됩니다. 점을 드래그하면 이동시킬 수 있습니다.'),
     InputStep.front => ('차의 앞쪽 변을 눌러주세요', '차량 앞쪽이 보이지 않는다면 뒤쪽 변을 눌러주세요.'),
     InputStep.edges => ('파손이 있는 쪽 변을 눌러주세요', '모서리 파손이라면 이웃한 두 변을 눌러주세요.'),
     InputStep.extras => ('파손 사진과 설명을 남겨주세요', '비워 두고 다음으로 넘어가도 됩니다.'),
@@ -734,8 +764,43 @@ class _DamageInputPageState extends ConsumerState<DamageInputPage> {
       ],
       InputStep.damage => [_redoButton('파손 부위 다시 그리기', _damage == null ? null : () => setState(() => _damage = null))],
       InputStep.corners => [
+        // 네 꼭짓점이 무엇인지: 찍는 동안 늘 보이게 단계 패널 안에 둔다 (분홍 띠 안내 상자)
+        Container(
+          padding: const EdgeInsets.fromLTRB(12, 12, 14, 12),
+          decoration: BoxDecoration(
+            color: Colors.white.withValues(alpha: 0.05),
+            borderRadius: BorderRadius.circular(12),
+            border: const Border(left: BorderSide(color: focusLineColor, width: 3)),
+          ),
+          child: const Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            spacing: 10,
+            children: [
+              Padding(
+                padding: EdgeInsets.only(top: 1),
+                child: Icon(Icons.lightbulb_outline_rounded, size: 18, color: pointColor),
+              ),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  spacing: 4,
+                  children: [
+                    WordText(
+                      '네 꼭짓점이란?',
+                      style: TextStyle(fontSize: 14, fontWeight: FontWeight.w700, color: pointColor),
+                    ),
+                    WordText(
+                      '내 차를 위에서 내려다봤을 때 생기는 직사각형의 꼭짓점입니다! 차량의 주차칸을 찍는다고 생각해주세요.',
+                      style: TextStyle(fontSize: 13.5, height: 1.55, color: subColor),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ),
         _redoButton(
-          '바닥 모서리 다시 찍기',
+          '네모칸 다시 찍기',
           _corners.isEmpty
               ? null
               : () => setState(() {
@@ -821,7 +886,7 @@ class _DamageInputPageState extends ConsumerState<DamageInputPage> {
       ('선택한 차량', '노랗게 칠한 차'),
       ('파손 방향', _visible == true ? 'CCTV 쪽' : '건너편'),
       ('파손 부위', '빨간 사각형'),
-      ('바닥 모서리', '${_corners.length}개'),
+      ('차량 네모칸', '꼭짓점 ${_corners.length}개'),
       ('앞쪽 변', '초록 선'),
       ('파손 변', '${_edges.length}개'),
       ('사진', photo == null ? '없음' : photo.name),
@@ -960,4 +1025,4 @@ class _ChoiceTile extends StatelessWidget {
 }
 
 /// 입력 여덟 단계 이름 (07장 2.6). 소제목과 단계 막대가 같이 쓴다.
-const _stepLabels = ['차량 고르기', '파손 방향', '파손 부위 드래그', '바닥 네 모서리', '앞쪽 변 고르기', '파손 변 고르기', '사진·설명 (선택)', '확인 후 저장'];
+const _stepLabels = ['차량 고르기', '파손 방향', '파손 부위 드래그', '차량 네 꼭짓점 찍기', '앞쪽 변 고르기', '파손 변 고르기', '사진·설명 (선택)', '확인 후 저장'];
