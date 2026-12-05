@@ -10,6 +10,7 @@ import json
 import os
 import threading
 from collections.abc import Callable
+from dataclasses import dataclass
 
 import numpy as np
 
@@ -29,7 +30,7 @@ from pipeline.candidates.s1_base.video import SAMPLING_FPS
 from pipeline.candidates.s3_tracks.track_preview import make_track_preview
 from pipeline.candidates.s5_clips.candidate_list import CANDIDATES_FILE
 from pipeline.candidates.s5_clips.flow_candidates import new_flow_judge, write_results
-from pipeline.chain import DIR_CANDIDATES, DIR_FILTER, DIR_TRACKS
+from pipeline.vlm.call import CallError
 from pipeline.vlm.frames import (
     CandidateFrames,
     Rect,
@@ -168,8 +169,24 @@ def redecode_crops(
     return [found[t] for t in times]
 
 
+@dataclass
+class PendingFrames:
+    """확정된 후보 하나와, 그 후보의 프레임을 만드는 함수 (D-436).
+
+    쥔 프레임은 이미 잡아 두었다. 다시 풀기는 make를 부를 때 한다. 추적 스레드가 아니라
+    VLM 스레드에서 부르게 하려는 것이다.
+    """
+
+    number: int
+    start_sec: float
+    end_sec: float
+    frame_count: int
+    path: str  # PATH_HELD 또는 PATH_REDECODE
+    make: Callable[[], CandidateFrames]
+
+
 class FrameTaker:
-    """후보가 확정될 때마다 그 후보의 안내 프레임과 판정 프레임을 꺼내 on_frames에 넘긴다.
+    """후보가 확정될 때마다 그 후보의 프레임을 만드는 함수를 on_pending에 넘긴다.
 
     FlowJudge의 clip_watcher로 쓴다. 고르는 규칙은 영상을 따로 푸는 길(iter_candidate_frames)과 같은
     pick_frames다. 고른 프레임을 모두 쥐고 있으면 거기서 꺼내고, 한 장이라도 없으면 걸친 청크를
@@ -182,13 +199,13 @@ class FrameTaker:
         video_path: str,
         data: AnalysisInput,
         crop_rect: Rect,
-        on_frames: Callable[[CandidateFrames, str], None],
+        on_pending: Callable[[PendingFrames], None],
     ) -> None:
         self._keep = keep
         self._video_path = video_path
         self._data = data
         self._crop_rect = crop_rect
-        self._on_frames = on_frames
+        self._on_pending = on_pending
         self._guide: np.ndarray | None = None
         self._count = 0  # 지금까지 확정된 후보 수
 
@@ -197,30 +214,34 @@ class FrameTaker:
 
     def on_candidate(self, line: dict) -> None:
         self._count += 1
+        number, start_sec, end_sec = self._count, line["start_sec"], line["end_sec"]
         times = self._keep.times()
         picks = pick_frames(times, line)
-        path = PATH_HELD
-        images = self._keep.take(picks)
-        if images is None:
-            path = PATH_REDECODE
-            # 보관함의 잠금 밖에서 푼다. 푸는 동안에도 디코더 쪽은 계속 넣는다
-            images = redecode_crops(
-                self._video_path,
-                self._crop_rect,
-                line["start_sec"],
-                line["end_sec"],
-                [times[i] for i in picks],
-            )
+        if not picks:
+            # 고르기는 시각만으로 하므로 여기서 안다. 탐지를 멈춘다 (D-436 결정 7)
+            raise CallError(f"후보 {number}의 프레임이 없다 (영상이 클립 시작보다 먼저 끝났다)")
+        pick_times = [times[i] for i in picks]
+        # 하한을 알리기 전에 잡아야 버려지지 않는다. 없으면 make를 부를 때 다시 푼다
+        held = self._keep.take(picks)
         if self._guide is None and self._keep.first is not None:
             # 안내 프레임은 영상 첫 프레임이고 모든 후보가 같은 것을 쓴다 (D-373)
             self._guide = make_guide(self._keep.first, self._data, self._crop_rect)
-        frames = [
-            VlmFrame(n, times[i], image) for n, (i, image) in enumerate(zip(picks, images), 1)
-        ]
-        result = CandidateFrames(
-            self._count, line["start_sec"], line["end_sec"], self._guide, frames
-        )
-        self._on_frames(result, path)
+        guide = self._guide
+
+        def make() -> CandidateFrames:
+            images = held
+            if images is None:
+                images = redecode_crops(
+                    self._video_path, self._crop_rect, start_sec, end_sec, pick_times
+                )
+            frames = [
+                VlmFrame(n, time_sec, image)
+                for n, (time_sec, image) in enumerate(zip(pick_times, images), 1)
+            ]
+            return CandidateFrames(number, start_sec, end_sec, guide, frames)
+
+        path = PATH_REDECODE if held is None else PATH_HELD
+        self._on_pending(PendingFrames(number, start_sec, end_sec, len(picks), path, make))
 
 
 def _digest(image: np.ndarray | None) -> str | None:
@@ -248,16 +269,20 @@ def check_frames(
     보관을 켜고 탐지를 한 번 돌린 뒤, 그 실행이 쓴 후보 목록으로 iter_candidate_frames를 돌려
     후보마다 견준다. 결과는 out_dir의 frames_check.jsonl이다. 화면은 저장하지 않는다.
     """
+    # chain이 이 모듈을 쓰는 쪽(flow_score)을 불러오므로 맨 위에서 불러오면 서로 물린다
+    from pipeline.chain import DIR_CANDIDATES, DIR_FILTER, DIR_TRACKS
+
     size = video_size(video_path)
     data = load_input(input_path, *size)
     crop = build_roi(data, size).crop
     keep = FrameKeep(limit_bytes, waiting_chunk_count(chunk_crop_bytes(crop)))
     taken: dict[tuple[float, float], tuple[str, dict]] = {}
 
-    def on_frames(frames: CandidateFrames, path: str) -> None:
-        taken[(frames.start_sec, frames.end_sec)] = (path, frames_digest(frames))
+    def on_pending(pending: PendingFrames) -> None:
+        # 받자마자 만든다. 이 확인은 프레임이 같은지만 본다
+        taken[(pending.start_sec, pending.end_sec)] = (pending.path, frames_digest(pending.make()))
 
-    flow = new_flow_judge(data, size, FrameTaker(keep, video_path, data, crop.rect, on_frames))
+    flow = new_flow_judge(data, size, FrameTaker(keep, video_path, data, crop.rect, on_pending))
     tracks_dir = os.path.join(out_dir, DIR_TRACKS)
     candidates_dir = os.path.join(out_dir, DIR_CANDIDATES)
     make_track_preview(

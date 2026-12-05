@@ -3,6 +3,7 @@ import pytest
 
 from pipeline.candidates.s1_base.chunks import split_chunks
 from pipeline.vlm import frame_keep
+from pipeline.vlm.call import CallError
 from pipeline.vlm.frame_keep import (
     PATH_HELD,
     PATH_REDECODE,
@@ -78,7 +79,7 @@ LINE = {"start_sec": 0.2, "end_sec": 0.7, "likely_moments": [], "motion_ranges":
     ("keep_from", "expected_path", "expected_value"),
     [(0.0, PATH_HELD, 2), (0.5, PATH_REDECODE, 99)],
 )
-def test_쥐고_있으면_거기서_꺼내고_한_장이라도_없으면_다시_풀어_꺼낸다(
+def test_쥐고_있으면_거기서_꺼내고_없으면_넘겨받은_함수를_부를_때_다시_푼다(
     monkeypatch, keep_from, expected_path, expected_value
 ):
     asked = []
@@ -93,12 +94,30 @@ def test_쥐고_있으면_거기서_꺼내고_한_장이라도_없으면_다시_
     for index in range(10):
         keep.put(index, index / 10, FRAME + index)
     got = []
-    taker = FrameTaker(keep, "v.mp4", None, (0, 0, 2, 2), lambda f, path: got.append((f, path)))
+    taker = FrameTaker(keep, "v.mp4", None, (0, 0, 2, 2), got.append)
 
     taker.on_keep_from(keep_from)
     taker.on_candidate(LINE)
 
-    frames, path = got[0]
-    assert path == expected_path
+    pending = got[0]
+    assert (pending.number, pending.start_sec, pending.end_sec) == (1, 0.2, 0.7)
+    assert (pending.path, pending.frame_count) == (expected_path, 1)
+    # 후보가 확정될 때(추적 스레드)는 다시 풀지 않는다
+    assert asked == []
+    # 확정 뒤에 하한이 올라가 버려져도 잡아 둔 프레임은 그대로다
+    taker.on_keep_from(1.0)
+
+    frames = pending.make()
+
     assert [(f.time_sec, int(f.image[0, 0, 0])) for f in frames.frames] == [(0.2, expected_value)]
-    assert asked == ([] if path == PATH_HELD else [(0.2, 0.7, [0.2])])
+    assert asked == ([] if expected_path == PATH_HELD else [(0.2, 0.7, [0.2])])
+
+
+def test_고른_프레임이_없는_후보는_확정될_때_오류를_낸다():
+    # 영상이 클립 시작보다 먼저 끝났다: 넣은 프레임이 하나도 없다
+    got = []
+    taker = FrameTaker(FrameKeep(), "v.mp4", None, (0, 0, 2, 2), got.append)
+
+    with pytest.raises(CallError):
+        taker.on_candidate(LINE)
+    assert got == []
