@@ -352,6 +352,9 @@ def handle_stage2(
             )
             return False
         # 이어서 하기를 켰으면 저장한 곳부터 잇는다 (라-7)
+    elif mode.resume and job.status in ("ready", "batch_running"):
+        # ready 뒤에 묶음 2를 준비하다 죽어 다시 받은 것이다. next_batch를 받았을 때와 같은 길로 잇는다 (D-439)
+        return handle_next_batch(engine, storage, job_id, model_dir, mode)
     elif job.status != "stage1_done" or job.input_completed_at is None:
         return True  # 맡는 상태가 아니거나 입력 전이다
     else:

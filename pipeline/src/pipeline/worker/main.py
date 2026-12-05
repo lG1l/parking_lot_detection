@@ -68,11 +68,13 @@ AWS_ENV_NAMES = (
     idle.ENV_NAME,
 )
 
-# 메시지 종류마다 워커가 맡은 상태 (04장 4.4). failed로 바꿀 때 이 상태일 때만 바꾼다
+# 메시지 종류마다 워커가 맡은 상태들 (04장 4.4). failed로 바꿀 때 이 상태일 때만 바꾼다.
+# stage2는 ready 뒤에 묶음 2도 가리므로, 그사이 [다음]이 눌린 batch_running도 맡는다 (D-439).
+# ready는 맡은 상태가 아니다. 묶음 1은 볼 수 있어야 해서 failed로 바꾸지 않는다
 HELD_STATUS = {
-    "stage1": "stills_running",
-    "stage2": "stage2_running",
-    "next_batch": "batch_running",
+    "stage1": ("stills_running",),
+    "stage2": ("stage2_running", "batch_running"),
+    "next_batch": ("batch_running",),
 }
 
 # 죽은 작업 이어서 하기 상한 (01장 1.6, D-94). 처음 돌린 것까지 이만큼 돌리고, 그다음에 받으면 failed다
@@ -215,7 +217,10 @@ def poll_once(engine: Engine, storage: Path, weights_path: str, model_dir: str) 
 # ---- AWS 모드의 고리 (D-363 라-4·라-5·라-6) ----
 def fail_job(engine: Engine, job_id: int, kind: str, failure_kind: str, message: str) -> None:
     """맡은 상태일 때만 failed로 바꾸고 한 줄 찍는다. error_message는 찍는 글과 같다 (임시)."""
-    if db.fail_job(engine, job_id, HELD_STATUS[kind], failure_kind, message):
+    # db.fail_job은 상태 하나를 받는다. 맡은 상태마다 불러 맞는 하나가 바뀐다
+    if any(
+        db.fail_job(engine, job_id, status, failure_kind, message) for status in HELD_STATUS[kind]
+    ):
         print(f"job {job_id}: failed ({failure_kind}): {message}", flush=True)
     else:
         print(f"job {job_id}: 맡은 상태가 아니라 failed로 바꾸지 않았다: {message}", flush=True)
@@ -225,12 +230,23 @@ def fail_if_over_limit(engine: Engine, job_id: int, kind: str, receive_count: in
     """받은 횟수가 상한을 넘었고 맡은 상태이면 failed로 바꾸고 True를 준다 (전이 13 ④).
 
     상한을 넘겨 다시 왔다는 것은 워커가 상한만큼 죽었다는 뜻이다.
-    맡은 상태가 아니면(이미 끝났거나 아직 맡기 전) 평소대로 처리하게 False를 준다.
+    상태가 ready이면 failed로 바꾸지 않고 처리 없이 지우게 True를 준다 (D-439).
+    다음 묶음을 준비하다 죽은 것인데, 그냥 처리하면 끝없이 다시 받아 같은 일을 되풀이한다.
+    그 밖에 맡은 상태가 아니면(이미 끝났거나 아직 맡기 전) 평소대로 처리하게 False를 준다.
     """
     if receive_count <= RESUME_LIMIT:
         return False
     job = db.read_job(engine, job_id)
-    if job is None or job.status != HELD_STATUS[kind]:
+    if job is None:
+        return False
+    if job.status == "ready":
+        print(
+            f"job {job_id}: {kind}: 받은 횟수 {receive_count}가 상한 {RESUME_LIMIT}을 넘었다 "
+            "(ready라 failed로 바꾸지 않고 지운다)",
+            flush=True,
+        )
+        return True
+    if job.status not in HELD_STATUS[kind]:
         return False
     message = f"{kind}: 받은 횟수 {receive_count}가 상한 {RESUME_LIMIT}을 넘었다"
     fail_job(engine, job_id, kind, FAILURE_DIED, message)

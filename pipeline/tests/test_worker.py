@@ -656,6 +656,23 @@ def test_stage2_aws_raises_when_batch2_fails(tmp_path, monkeypatch):
     assert calls == ["reset", "clips", "ready"]
 
 
+@mock_aws
+@pytest.mark.parametrize("status", ["ready", "batch_running"])
+def test_stage2_aws_resumes_next_batch_after_ready(tmp_path, monkeypatch, status):
+    # AWS: ready·batch_running에서 다시 받은 stage2 메시지는 분석·후보 넣기 없이 다음 묶음 준비를 잇는다 (D-439).
+    # 로컬 모드는 지운다 (test_poll_once_stage2_by_status의 ready 줄)
+    store = _s3_store()
+    store.client.put_object(Bucket="p-raw", Key=RAW_KEY, Body=b"video")
+    store.client.put_object(Bucket="p-analysis", Key=s3_store.candidates_key(7), Body=b"")
+    store.client.put_object(Bucket="p-analysis", Key=s3_store.tracks_key(7), Body=b"tracks\n")
+    calls = _resume_setup(monkeypatch, status, [41, 42])
+    mode = s3_store.Mode(store, resume=True)
+
+    assert stage2.handle_stage2(None, tmp_path, 42, "w.pt", "models", mode) is True
+
+    assert calls == ["reset", *NEXT_BATCH_CALLS]
+
+
 def test_resume_off_keeps_stopped_job(tmp_path, monkeypatch):
     # 끔(로컬)·stage2_running: 아무것도 부르지 않고 메시지를 남긴다 (지금 그대로)
     calls = _resume_setup(monkeypatch, "stage2_running", [41])
@@ -736,6 +753,40 @@ def test_poll_aws_once_fails_job_over_limit(tmp_path, monkeypatch):
     assert _poll_aws(client, queue_url, tmp_path, s3_store.Mode(resume=True)) is True
 
     assert failed == [(42, "stills_running", "worker_died")]
+    assert sqs_queue.receive_one(client, queue_url, 0) is None
+
+
+# (메시지 종류, 작업 상태, failed로 바꾼 상태. None이면 바꾸지 않는다)
+@mock_aws
+@pytest.mark.parametrize(
+    ("kind", "status", "failed_from"),
+    [
+        ("stage2", "stage2_running", "stage2_running"),
+        ("stage2", "batch_running", "batch_running"),  # 묶음 2를 기다리는 중이었다
+        ("stage2", "ready", None),  # 묶음 1은 볼 수 있어야 한다
+        ("next_batch", "ready", None),
+    ],
+)
+def test_poll_aws_once_over_limit_by_status(tmp_path, monkeypatch, kind, status, failed_from):
+    # 상한을 넘긴 메시지: 맡은 상태면 failed, ready면 그대로 둔다. 어느 쪽이든 처리 없이 지운다 (D-439)
+    body = json.dumps({"job_id": 42, "kind": kind})
+    client, queue_url = _sqs_queue_with(body, main.RESUME_LIMIT)
+    failed = []
+
+    def fake_fail_job(engine, job_id, from_status, failure_kind, message):
+        # 진짜와 같이 그 상태일 때만 바꾼다
+        if from_status != status:
+            return False
+        failed.append(from_status)
+        return True
+
+    monkeypatch.setattr(main.db, "read_job", lambda engine, job_id: SimpleNamespace(status=status))
+    monkeypatch.setattr(main.db, "fail_job", fake_fail_job)
+    monkeypatch.setattr(main, "handle_message", lambda *args: pytest.fail("처리를 불렀다"))
+
+    assert _poll_aws(client, queue_url, tmp_path, s3_store.Mode(resume=True)) is True
+
+    assert failed == ([] if failed_from is None else [failed_from])
     assert sqs_queue.receive_one(client, queue_url, 0) is None
 
 
