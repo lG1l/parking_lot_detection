@@ -1,8 +1,12 @@
 """탐지가 끊긴 프레임을 메워 "가릴 박스 파일" mask_boxes.jsonl을 쓴다 (D-350).
 
 탐지 파일(deid_boxes.jsonl)은 프레임마다 따로 찾은 박스라, 얼굴·번호판이 한두 장씩 빠진다.
+탐지는 10fps로만 해서, 그 사이 프레임의 줄에는 박스가 아예 없다 ("dets": null, D-440).
 저자 코드(tracker/offline_tracker.py)의 track_video를 그대로 불러, 박스를 앞·뒤 두 방향으로
 잇고 짧은 틈은 보간, 끝은 조금 연장한다. 저자 코드는 고치지 않는다.
+
+추적기가 사이 프레임을 채우지 못한 탐지 박스는, 그 박스를 사이 프레임에 같은 자리로 둔다 (대비책, D-440).
+한 장만 잡힌 박스나 연장 자격이 없는 짧은 트랙의 끝이 탐지한 프레임 한 장에서만 가려지지 않게 한다.
 
 틈을 메운 뒤에도 얼굴이 가려지지 않는 사람은, 사람 트랙(2_tracks/tracks.jsonl)의 사람 박스 전체를
 그 프레임의 가릴 박스로 더한다. 얼굴이 다시 잡힌 프레임부터는 더하지 않는다.
@@ -47,9 +51,12 @@ TRACK_MIN_EXTRAPOLATE = 5  # 탐지가 이 장수 이상인 트랙만 끝을 연
 # 얼굴 대신 사람 전체를 가리는 박스의 클래스 이름과 "어떻게 얻었나" 값
 PERSON_CLS = "person"
 PERSON_KIND = "fallback"
+# 추적기가 채우지 못한 사이 프레임에 탐지 박스를 같은 자리로 둔 박스의 "어떻게 얻었나" 값 (D-440)
+HELD_KIND = "held"
 
 Box = list[float]  # [x1, y1, x2, y2] 원본 좌표
-Row = tuple[float, list[Det]]  # 탐지 파일의 한 줄 (프레임 시각, 박스 목록)
+# 탐지 파일의 한 줄 (프레임 시각, 박스 목록). 탐지하지 않은 프레임은 박스 목록이 None이다 (D-440)
+Row = tuple[float, list[Det] | None]
 PersonTrack = list[tuple[float, Box]]  # 사람 트랙 한 개: 시각 순서의 (시각, 박스)
 
 
@@ -58,12 +65,16 @@ class TrackError(Exception):
 
 
 def load_rows(boxes_path: str) -> list[Row]:
-    """탐지 파일을 시각 순서의 (프레임 시각, 박스 목록) 목록으로 읽는다."""
+    """탐지 파일을 시각 순서의 (프레임 시각, 박스 목록) 목록으로 읽는다.
+
+    탐지하지 않은 프레임("dets": null)은 박스 목록을 None으로 둔다. 빈 목록(탐지했는데 없었다)과 다르다.
+    """
     if not os.path.isfile(boxes_path):
         raise TrackError(f"탐지 파일이 없습니다: {boxes_path}")
     with open(boxes_path) as boxes_file:
         rows = [json.loads(line) for line in boxes_file]
-    return sorted((row["t"], row["dets"]) for row in rows)
+    # 시각으로만 줄을 세운다 (None과 목록은 서로 견줄 수 없다)
+    return sorted(((row["t"], row["dets"]) for row in rows), key=lambda row: row[0])
 
 
 def split_runs(rows: list[Row], fps: float) -> list[list[Row]]:
@@ -149,6 +160,47 @@ def faceless_people(people: list[Box], dets: list[Det]) -> list[Box]:
     ]
 
 
+def _iou(a: Box, b: Box) -> float:
+    """두 박스가 겹친 넓이 ÷ 합친 넓이 (0~1)."""
+    overlap = max(0, min(a[2], b[2]) - max(a[0], b[0])) * max(0, min(a[3], b[3]) - max(a[1], b[1]))
+    union = (a[2] - a[0]) * (a[3] - a[1]) + (b[2] - b[0]) * (b[3] - b[1]) - overlap
+    return overlap / union if union > 0 else 0.0
+
+
+def _is_covered(det: Det, masked: list[Det]) -> bool:
+    """이 프레임의 추적기 박스 가운데 같은 종류이고 탐지 박스와 "같은 것"인 박스가 있는가.
+
+    "같은 것"의 기준은 추적기가 박스를 잇는 기준(TRACK_MIN_IOU)을 그대로 쓴다.
+    종류가 다른 박스는 덮은 것으로 보지 않는다 (얼굴 박스가 번호판 자리에 있어도 번호판은 덮이지 않았다).
+    """
+    return any(
+        other["cls"] == det["cls"] and _iou(other["bbox"], det["bbox"]) >= TRACK_MIN_IOU
+        for other in masked
+    )
+
+
+def held_boxes(run: list[Row], masked: list[list[Det]]) -> list[list[Det]]:
+    """추적기가 채우지 못한 사이 프레임에, 탐지 박스를 같은 자리로 둔 박스를 프레임마다 돌려준다 (D-440).
+
+    run은 이어진 프레임 한 묶음이고 masked는 그 프레임들의 추적기 결과다.
+    탐지 박스마다 앞쪽·뒤쪽 사이 프레임(가장 가까운 탐지한 프레임 전까지)을 따로, 프레임마다 따로 본다.
+    탐지한 프레임과 묶음 밖으로는 나가지 않는다.
+    """
+    held: list[list[Det]] = [[] for _ in run]
+    for i, (_, dets) in enumerate(run):
+        for det in dets or []:
+            for step in (-1, 1):
+                j = i + step
+                # 탐지하지 않은 프레임이 이어지는 동안만 간다
+                while 0 <= j < len(run) and run[j][1] is None:
+                    if not _is_covered(det, masked[j]):
+                        held[j].append(
+                            {"cls": det["cls"], "bbox": list(det["bbox"]), "kind": HELD_KIND}
+                        )
+                    j += step
+    return held
+
+
 def load_tracker(model_dir: str):
     """저자 추적 코드(offline_tracker 모듈)를 불러온다.
 
@@ -165,8 +217,20 @@ def load_tracker(model_dir: str):
     return offline_tracker
 
 
+def tracker_detections(run: list[Row]) -> dict[int, list[tuple]]:
+    """묶음 한 개의 박스를 저자 추적기가 받는 모양으로 바꾼다: {프레임 순서: [(종류, 점수, 박스)]}.
+
+    탐지하지 않은 프레임은 "박스 없음"으로 넣는다. 추적기는 프레임 순서와 개수만 보므로,
+    사이 프레임을 빼지 않고 넣어야 틈 0.5초·연장 0.25초가 원본 프레임 기준 그대로 계산된다.
+    """
+    return {
+        i: [(_CATEGORY[det["cls"]], det["conf"], det["bbox"]) for det in dets or []]
+        for i, (_, dets) in enumerate(run)
+    }
+
+
 def tracker_inputs(run: list[Row], tracker):
-    """묶음 한 개를 저자 추적기가 받는 모양으로 바꾼다: (상수 묶음, {프레임 순서: [(종류, 점수, 박스)]}).
+    """묶음 한 개를 저자 추적기가 받는 모양으로 바꾼다: (상수 묶음, 프레임별 박스).
 
     임계값은 우리 탐지 임계값(D-346, D-420)을 주고, 잇는 조건은 보수적으로 바꿨다(D-420).
     나머지 상수(틈 0.5초, 연장 0.25초 등)는 저자 기본값이다.
@@ -187,11 +251,7 @@ def tracker_inputs(run: list[Row], tracker):
         inflate=0.0,  # 끝을 연장할 때 박스를 키우지 않는다
         min_extrapolate=TRACK_MIN_EXTRAPOLATE,
     )
-    detections = {
-        i: [(_CATEGORY[det["cls"]], det["conf"], det["bbox"]) for det in dets]
-        for i, (_, dets) in enumerate(run)
-    }
-    return params, detections
+    return params, tracker_detections(run)
 
 
 def track_run(run: list[Row], size: tuple[int, int], fps: float, tracker) -> list[list[tuple]]:
@@ -215,7 +275,8 @@ def run_track(
 ) -> None:
     """탐지 파일의 모든 프레임에 대해 가릴 박스 파일을 쓴다.
 
-    틈을 메운 뒤에도 얼굴 박스가 없는 사람은 그 프레임에서 사람 박스 전체를 가릴 박스로 더한다.
+    추적기가 채우지 못한 사이 프레임에는 탐지 박스를 같은 자리로 둔다 (held_boxes).
+    그 뒤에도 얼굴 박스가 없는 사람은 그 프레임에서 사람 박스 전체를 가릴 박스로 더한다.
     """
     size = video_size(video_path)
     fps = video_fps(video_path)
@@ -223,14 +284,20 @@ def run_track(
     people = load_person_tracks(tracks_path)
     tracker = load_tracker(model_dir)
 
-    counts = {"detected": 0, "interpolated": 0, "extrapolated": 0, PERSON_KIND: 0}
+    counts = {"detected": 0, "interpolated": 0, "extrapolated": 0, HELD_KIND: 0, PERSON_KIND: 0}
     person_frames = 0  # 사람 전체를 가린 박스가 하나라도 있는 프레임 수
     os.makedirs(os.path.dirname(out_path) or ".", exist_ok=True)
     with open(out_path, "w") as out_file:
         for run in split_runs(rows, fps):
             tracked = track_run(run, size, fps, tracker)
-            for (t, _), frame in zip(run, tracked, strict=True):
-                dets = [det for cls, box, kind in frame if (det := to_det(cls, box, kind, size))]
+            masked = [
+                [det for cls, box, kind in frame if (det := to_det(cls, box, kind, size))]
+                for frame in tracked
+            ]
+            held = held_boxes(run, masked)
+            for (t, _), dets, kept in zip(run, masked, held, strict=True):
+                # 같은 자리로 둔 얼굴 박스도 "얼굴이 가려졌다"로 보도록 사람 전체 가리기보다 먼저 더한다
+                dets += kept
                 whole = [
                     det
                     for box in faceless_people(person_boxes_at(people, t), dets)
@@ -244,7 +311,8 @@ def run_track(
             print(f"{run[0][0]:g}~{run[-1][0]:g}초 · {len(run)}장")
     print(
         f"그 프레임에서 탐지 {counts['detected']} · 틈 보간 {counts['interpolated']} · "
-        f"끝 연장 {counts['extrapolated']} · 사람 전체 {counts[PERSON_KIND]}"
+        f"끝 연장 {counts['extrapolated']} · 그대로 둠 {counts[HELD_KIND]} · "
+        f"사람 전체 {counts[PERSON_KIND]}"
         f"(프레임 {person_frames}장, 사람 트랙 {len(people)}개) → {out_path}"
     )
 
