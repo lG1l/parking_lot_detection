@@ -13,7 +13,7 @@
 | 객체탐지 | YOLO11m-seg. 1단계 정지 장면 차량 탐지와 2단계 채널 A·내 차 영역에 같은 모델을 쓴다 (시작값, U-06 실측으로 조정) | 차·사람 탐지, 정지 장면의 차량 다각형, 내 차 영역 | 팀장 | D-4, D-196, D-221, D-260 |
 | 추적 | ByteTrack (`trackers` 2.6.1 고정) | 탐지 결과를 이어 트랙을 만든다. `supervision` 0.31.0부터 ByteTrack이 빠졌다. `opencv-python`을 함께 설치하므로 OpenCV를 직접 빌드하면(D-198) 충돌을 막아야 한다 | 팀장 | D-4, D-196, D-200 |
 | 비식별화 | 사람 탐지 + 번호판 탐지 후 모자이크 (모델은 UrbanAnonymizer D-FINE-X 1408, D-406) | PRD 3.1 | 팀장 | |
-| 영상 처리 | FFmpeg, OpenCV, PyNvVideoCodec | 디코딩, 청크 분할, 클립 자르기, H.264 인코딩. OpenCV는 기본 pip 패키지로 시작하고, MOG2가 너무 느리면 GPU용으로 직접 빌드한다. PyNvVideoCodec 2.2.4는 AWS 모드에서 영상 분석의 청크를 NVDEC으로 푸는 데만 쓴다 (MIT. 리눅스 x86_64에서만 설치된다) | 팀장 | D-198, D-444 |
+| 영상 처리 | FFmpeg, OpenCV, PyNvVideoCodec | 디코딩, 청크 분할, 클립 자르기, H.264 인코딩. OpenCV는 기본 pip 패키지로 시작하고, MOG2가 너무 느리면 GPU용으로 직접 빌드한다. PyNvVideoCodec 2.2.4는 AWS 모드에서 영상 분석의 청크와 비식별화의 클립 구간을 NVDEC으로 푸는 데 쓴다 (MIT. 리눅스 x86_64에서만 설치된다) | 팀장 | D-198, D-444, D-446 |
 | VLM | 학교 대체 LLM API (NxtCloud LLM Gateway, OpenAI 호환). 모델은 `bedrock-gpt-6.1-sol` 하나다 (D-408. 시연 두 입력을 `bedrock-gpt-6-luna`와 견줘 확정했다) | PRD 3.4. GPU 워커가 호출한다. 학교가 Bedrock 직접 권한 대신 준다 | 팀장 | D-6, D-14, D-276, D-375, D-408 |
 | DB | PostgreSQL 16 (백엔드 EC2에 apt로 직접 설치, 로컬은 Docker `postgres:16`) | 백엔드와 GPU 워커가 함께 접속해야 한다. 추가 비용 없음 | 팀원 2 | D-17, D-144 |
 | 작업 대기열 | AWS SQS 표준 대기열 1개 | 백엔드 → GPU 워커 작업 전달. 재전달 기본 제공, 무료 범위. DLQ는 두지 않는다 | 팀원 2, 팀장 | D-16, D-56 |
