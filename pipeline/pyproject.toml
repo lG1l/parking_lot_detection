@@ -15,6 +15,7 @@ dependencies = [
     "sqlalchemy>=2.1.9",
     "psycopg[binary]>=3.3.9",
     "boto3>=1.44.12",
+    "pynvvideocodec>=2.2.4 ; platform_machine == 'x86_64' and sys_platform == 'linux'",
 ]
 
 [dependency-groups]

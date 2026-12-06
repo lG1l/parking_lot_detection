@@ -1,7 +1,12 @@
 import threading
 
+import pytest
+
+from pipeline.candidates.s1_base import chunks as chunks_module
+from pipeline.candidates.s1_base import nvdec
 from pipeline.candidates.s1_base.chunks import (
     Chunk,
+    decode_chunk,
     iter_in_chunk_order,
     select_in_chunk,
     split_chunks,
@@ -79,3 +84,40 @@ def test_청크_0이_늦게_끝나도_청크_순서대로_나온다():
 
     result = list(iter_in_chunk_order(chunks, fake_decode, decoder_count=3))
     assert result == ["0-a", "0-b", "1-a", "1-b", "2-a", "2-b"]
+
+
+def _fake_decoders(monkeypatch: pytest.MonkeyPatch) -> None:
+    """두 디코더를 이름만 내는 가짜로 바꾼다."""
+    monkeypatch.setattr(chunks_module, "_decode_chunk_cpu", lambda *args: iter(["cpu"]))
+    monkeypatch.setattr(nvdec, "decode_chunk_nvdec", lambda *args: iter(["nvdec"]))
+
+
+def test_APP_MODE가_없으면_CPU_디코더를_부른다(monkeypatch):
+    _fake_decoders(monkeypatch)
+    monkeypatch.delenv("APP_MODE", raising=False)
+    assert list(decode_chunk("v.mp4", Chunk(0, 0, 30))) == ["cpu"]
+
+
+def test_APP_MODE가_local이면_CPU_디코더를_부른다(monkeypatch):
+    _fake_decoders(monkeypatch)
+    monkeypatch.setenv("APP_MODE", "local")
+    assert list(decode_chunk("v.mp4", Chunk(0, 0, 30))) == ["cpu"]
+
+
+def test_APP_MODE가_aws이면_NVDEC_디코더를_부른다(monkeypatch):
+    _fake_decoders(monkeypatch)
+    monkeypatch.setenv("APP_MODE", "aws")
+    assert list(decode_chunk("v.mp4", Chunk(0, 0, 30))) == ["nvdec"]
+
+
+def test_NVDEC_디코더는_고르지_않은_간격에서도_select_in_chunk와_같은_프레임을_고른다():
+    # 간격이 0.029 ~ 0.041초로 들쭉날쭉하고, 청크 시작 2초 앞부터 들어온다
+    steps = [0.029, 0.041, 0.033, 0.037, 0.031]
+    times = [28.0]
+    while times[-1] < 61:
+        times.append(times[-1] + steps[len(times) % len(steps)])
+    chunk = Chunk(1, 30, 60)
+    # 화면 자리에 시각을 그대로 싣는다. GPU에서 가져오는 단계는 그대로 넘긴다
+    picked = list(nvdec.pick_frames([(t, t) for t in times], chunk, 10, lambda frame: frame))
+    expected = [times[i] for i in select_in_chunk(times, chunk, fps=10)]
+    assert picked == [(t, t) for t in expected]
