@@ -1218,7 +1218,7 @@ SELECT list_kind,
      둘 다 아니다      → 작업에 unseen 후보가 없으면 status = 'exhausted'      (전이 12)
                          남았으면 상태도 묶음 번호도 그대로 둔다               (D-99)
      (바꿀 때는 updated_at = now())
-  4) 그 목록에 번호 없는 후보(batch_no IS NULL)가 남았으면
+  4) 그 목록에 번호 없는 후보(batch_no IS NULL)가 남았거나, 3)에서 상태를 batch_running으로 바꿨으면
        SQS에 {"job_id": 42, "kind": "next_batch"} 넣기 → 실패하면 롤백하고 500 INTERNAL_ERROR
 커밋
 5) 4)를 했으면 GPU EC2 켜기를 요청한다. 실패해도 200이다 (D-42)
@@ -1226,7 +1226,7 @@ SELECT list_kind,
 
 - **"준비됐다"는 묶음 n+1 후보의 클립 중 `pending`·`running`이 하나도 없다는 뜻이다.** `failed`는 준비된 것으로 본다. 다시 시도할 클립은 새 `pending` 행으로 생기므로 그동안은 준비 안 된 것으로 보인다 (D-109). 워커는 후보에 `batch_no`를 매기는 트랜잭션에서 `pending` 클립 행을 함께 만들므로, 번호가 매겨졌는데 클립 행이 없는 순간은 없다 (04장 4.4).
 - 4)는 3)의 결과와 상관없이 한다. 묶음 n+1이 준비됐으면 워커는 n+2를 만들고, n+1이 아직이면 워커가 그 목록은 "이미 앞서 있음"으로 보고 건너뛴다. 워커는 그 전에 `pending` 클립부터 마저 만든다(04장 4.4, D-99). 메시지가 남아도 해가 없게 해 두어, 백엔드가 워커의 진행을 따지지 않아도 된다.
-- **D-439 차**: 3)에서 `batch_running`으로 바꾼 경우에는 번호 없는 후보가 없어도 `next_batch`를 넣는다 — **백엔드 구현 전** ⚠️ (팀원 2). 그때까지는 주기 점검(D-56)이 10분 뒤에 넣는다. 위 4)의 본문은 지금 코드 그대로다.
+- **D-439 차**: 3)에서 `batch_running`으로 바꾼 경우에는 번호 없는 후보가 없어도 `next_batch`를 넣는다 (e783658).
 - `batch_running`에서 `ready`로 되돌리는 것은 워커다(전이 11). 두 목록의 지금 묶음(`current_batch_no`·`current_failed_batch_no`)에 `pending`·`running` 클립이 없고 `status = 'batch_running'`일 때만 바꾼다(04장 4.4, D-168).
 
 - 2)의 `verdict_at`은 묶음 후보 전부가 같은 값이다 (04장 `candidates`). **열람 불가 후보는 `unseen`이 아니어서 2)가 바꾸지 않는다.** `unseen`만 세므로 `exhausted`에 이르는 데에도 걸리지 않는다 (D-109).

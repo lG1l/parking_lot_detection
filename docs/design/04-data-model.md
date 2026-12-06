@@ -682,7 +682,7 @@ UPDATE analysis_jobs
   1. **이 작업에 `pending` 클립이 있으면 그것부터 마저 만든다.** 상태가 `ready`든 `batch_running`이든 같다. 미리 준비하던 워커가 죽으면 `ready`인 채로 `pending` 클립이 남고, 재전달된 메시지가 아래 2에서 "이미 앞서 있음"으로 지워져 아무도 만들지 않게 되기 때문이다. 두 워커가 같은 클립을 잡는 것은 클립 행의 조건부 UPDATE(`pending` → `running`)로 막는다. (D-94, D-99)
   2. 한 트랜잭션에서 `SELECT status, current_batch_no, current_failed_batch_no ... FOR UPDATE`로 행을 잠그고, **목록마다** `max(batch_no)`가 이미 그 목록의 묶음 번호 + 1 이상이면(한 묶음 앞서 있으면) 건너뛴다. 두 목록 모두 건너뛰면 메시지를 지운다.
   3. 앞서 있지 않은 목록은 번호가 안 매겨진 후보 10개에 `batch_no`를 매기고 `pending` 클립 행을 같은 트랜잭션에서 만든다. 두 번 전달돼도 두 번째는 "이미 앞서 있음"이 된다.
-  - `ApproximateReceiveCount`가 4 이상이면 위와 같이 `failed`로 바꾸고 지운다 (D-94). **상태가 `ready`이면 `failed`로 바꾸지 않고 처리 없이 지운다** (`stage2`·`next_batch` 둘 다. 끝없이 다시 받지 않게). 그 뒤 [다음]을 누르면 `batch_running`이 되고, 13번(D-439 차, 구현 전)이나 주기 점검(D-56, 10분)이 넣는 `next_batch`를 워커가 받아 잇는다 (D-439).
+  - `ApproximateReceiveCount`가 4 이상이면 위와 같이 `failed`로 바꾸고 지운다 (D-94). **상태가 `ready`이면 `failed`로 바꾸지 않고 처리 없이 지운다** (`stage2`·`next_batch` 둘 다. 끝없이 다시 받지 않게). 그 뒤 [다음]을 누르면 `batch_running`이 되고, 13번(D-439 차)이나 주기 점검(D-56, 10분)이 넣는 `next_batch`를 워커가 받아 잇는다 (D-439).
   - **워커는 전이 8로 `ready`로 바꾼 뒤 같은 `stage2` 메시지 처리 안에서 이 순서를 한 번 돈다** (묶음 2에 번호 → 클립 → 전이 11). 그사이 [다음]이 눌려 `batch_running`이면 전이 11로 `ready`가 되고, 아니면 0행이라 `ready` 그대로다 (D-439).
 - 2단계가 중간부터 다시 시작되면 `processed_sec`부터 이어 간다. 그 앞의 구간 파일과 추적기 상태가 S3에 있으므로 다시 탐지하지 않는다 (D-76). 다시 시작시키는 것은 위의 재전달 메시지다 (D-94).
 
