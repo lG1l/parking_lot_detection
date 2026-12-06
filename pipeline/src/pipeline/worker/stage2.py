@@ -35,6 +35,7 @@ from pipeline.chain import (
     DIR_SCORES,
     DIR_TRACKS,
     TRACKS_NAME,
+    Models,
     run_analysis_job,
     run_masking_job,
     run_score_job,
@@ -142,19 +143,35 @@ def clip_source_path(out_dir: Path, number: int) -> Path:
 
 # ---- 처리 ----
 def run_analysis(
-    storage: Path, job_id: int, job, vehicle: dict, damage: dict, weights_path: str
+    storage: Path,
+    job_id: int,
+    job,
+    vehicle: dict,
+    damage: dict,
+    weights_path: str,
+    models: Models | None = None,
 ) -> None:
     """입력 JSON을 쓰고 후보 탐지 + VLM 점수를 돈다. 작업 폴더에 후보 목록·점수 파일이 생긴다."""
     out_dir = job_dir(storage, job_id)
     with stopping_at("분석"):
         input_path = write_input_json(out_dir, vehicle, damage)
         run_analysis_job(
-            str(raw_video_path(storage, job.s3_key)), str(input_path), weights_path, str(out_dir)
+            str(raw_video_path(storage, job.s3_key)),
+            str(input_path),
+            weights_path,
+            str(out_dir),
+            models=models,
         )
 
 
 def make_clips(
-    engine: Engine, storage: Path, job_id: int, job, model_dir: str, mode: Mode = LOCAL_MODE
+    engine: Engine,
+    storage: Path,
+    job_id: int,
+    job,
+    model_dir: str,
+    mode: Mode = LOCAL_MODE,
+    models: Models | None = None,
 ) -> int:
     """그 작업의 pending 클립을 모아 비식별화 작업 한 번으로 만든다 (다-5). 만든 수를 준다.
 
@@ -175,6 +192,7 @@ def make_clips(
             model_dir,
             str(out_dir),
             sorted(set(numbers.values())),
+            models,
         )
         for clip in clips:
             key = masked_clip_key(job.video_id, clip.id)
@@ -187,7 +205,13 @@ def make_clips(
 
 
 def write_results(
-    engine: Engine, storage: Path, job_id: int, job, model_dir: str, mode: Mode = LOCAL_MODE
+    engine: Engine,
+    storage: Path,
+    job_id: int,
+    job,
+    model_dir: str,
+    mode: Mode = LOCAL_MODE,
+    models: Models | None = None,
 ) -> None:
     """작업 폴더의 후보 목록·점수 파일을 DB에 넣고, 묶음 1의 클립을 만들고, 끝 상태로 바꾼다.
 
@@ -208,7 +232,7 @@ def write_results(
             str(raw_video_path(storage, job.s3_key)), str(out_dir / INPUT_NAME)
         )
         db.insert_candidates(engine, job_id, rows, crop_bbox, READY_BATCHES, BATCH_SIZE)
-    clip_count = make_clips(engine, storage, job_id, job, model_dir, mode)
+    clip_count = make_clips(engine, storage, job_id, job, model_dir, mode, models)
     db.finish_stage2_ready(engine, job_id)
     failed = sum(row["list_kind"] == "parse_failed" for row in rows)
     print(
@@ -217,7 +241,7 @@ def write_results(
         flush=True,
     )
     # 사용자가 묶음 1을 보는 동안 묶음 2를 가린다. 순서는 next_batch를 받았을 때와 같다
-    run_next_batch(engine, storage, job_id, job, model_dir, mode)
+    run_next_batch(engine, storage, job_id, job, model_dir, mode, models)
 
 
 # ---- 이어서 하기 (D-363 라-7·라-9·라-12·라-13) ----
@@ -254,7 +278,9 @@ def require_candidates(storage: Path, job_id: int, job, mode: Mode) -> None:
         require_tracks(storage, job_id, job, mode)
 
 
-def resume_analysis(storage: Path, job_id: int, job, weights_path: str, mode: Mode) -> None:
+def resume_analysis(
+    storage: Path, job_id: int, job, weights_path: str, mode: Mode, models: Models | None = None
+) -> None:
     """순서 2~3: 버킷에 후보 목록이 있으면 탐지를 건너뛰고, 답이 있는 후보는 VLM을 부르지 않는다.
 
     후보 목록이 없으면 탐지 도중에 후보가 확정되는 대로 VLM을 부른다 (D-436).
@@ -297,19 +323,26 @@ def resume_analysis(storage: Path, job_id: int, job, weights_path: str, mode: Mo
                 upload_answers,
                 use_saved=True,
                 on_detected=upload_detected,
+                models=models,
             )
 
 
 def resume_clips(
-    engine: Engine, storage: Path, job_id: int, job, model_dir: str, mode: Mode
+    engine: Engine,
+    storage: Path,
+    job_id: int,
+    job,
+    model_dir: str,
+    mode: Mode,
+    models: Models | None = None,
 ) -> None:
     """후보 행이 이미 DB에 있을 때: 분석을 다시 하지 않고 클립 만들기부터 한다 ("다시 받았을 때" 3행)."""
     require_candidates(storage, job_id, job, mode)
     db.reset_running_clips(engine, job_id)
-    clip_count = make_clips(engine, storage, job_id, job, model_dir, mode)
+    clip_count = make_clips(engine, storage, job_id, job, model_dir, mode, models)
     db.finish_stage2_ready(engine, job_id)
     print(f"job {job_id}: stage2 → ready (클립부터 이었다, 클립 {clip_count})", flush=True)
-    run_next_batch(engine, storage, job_id, job, model_dir, mode)
+    run_next_batch(engine, storage, job_id, job, model_dir, mode, models)
 
 
 def resume_stage2(
@@ -320,15 +353,16 @@ def resume_stage2(
     weights_path: str,
     model_dir: str,
     mode: Mode,
+    models: Models | None = None,
 ) -> None:
     """ "2단계를 이어서 하는 순서"대로 저장한 곳부터 잇는다."""
     vehicle, damage = db.read_inputs(engine, job_id)
     prepare_job(storage, job_id, job, vehicle, damage, mode)
     if db.candidate_ids(engine, job_id):
-        resume_clips(engine, storage, job_id, job, model_dir, mode)
+        resume_clips(engine, storage, job_id, job, model_dir, mode, models)
         return
-    resume_analysis(storage, job_id, job, weights_path, mode)
-    write_results(engine, storage, job_id, job, model_dir, mode)
+    resume_analysis(storage, job_id, job, weights_path, mode, models)
+    write_results(engine, storage, job_id, job, model_dir, mode, models)
 
 
 def handle_stage2(
@@ -338,6 +372,7 @@ def handle_stage2(
     weights_path: str,
     model_dir: str,
     mode: Mode = LOCAL_MODE,
+    models: Models | None = None,
 ) -> bool:
     """stage2 메시지 하나를 처리한다. True면 메시지를 지우고, False면 남긴다."""
     job = db.read_job(engine, job_id)
@@ -354,7 +389,7 @@ def handle_stage2(
         # 이어서 하기를 켰으면 저장한 곳부터 잇는다 (라-7)
     elif mode.resume and job.status in ("ready", "batch_running"):
         # ready 뒤에 묶음 2를 준비하다 죽어 다시 받은 것이다. next_batch를 받았을 때와 같은 길로 잇는다 (D-439)
-        return handle_next_batch(engine, storage, job_id, model_dir, mode)
+        return handle_next_batch(engine, storage, job_id, model_dir, mode, models)
     elif job.status != "stage1_done" or job.input_completed_at is None:
         return True  # 맡는 상태가 아니거나 입력 전이다
     else:
@@ -368,11 +403,11 @@ def handle_stage2(
     print(f"job {job_id}: 2단계 시작", flush=True)
     try:
         if mode.resume:
-            resume_stage2(engine, storage, job_id, job, weights_path, model_dir, mode)
+            resume_stage2(engine, storage, job_id, job, weights_path, model_dir, mode, models)
         else:
             vehicle, damage = db.read_inputs(engine, job_id)
-            run_analysis(storage, job_id, job, vehicle, damage, weights_path)
-            write_results(engine, storage, job_id, job, model_dir)
+            run_analysis(storage, job_id, job, vehicle, damage, weights_path, models)
+            write_results(engine, storage, job_id, job, model_dir, models=models)
     except StoppedError as e:
         if mode.resume:
             raise  # AWS 모드에서는 고리가 오류 종류를 갈라 다시 돌리거나 failed로 바꾼다 (라-6)
@@ -382,18 +417,24 @@ def handle_stage2(
 
 
 def run_next_batch(
-    engine: Engine, storage: Path, job_id: int, job, model_dir: str, mode: Mode = LOCAL_MODE
+    engine: Engine,
+    storage: Path,
+    job_id: int,
+    job,
+    model_dir: str,
+    mode: Mode = LOCAL_MODE,
+    models: Models | None = None,
 ) -> None:
     """04장 4.4의 순서대로 다음 묶음을 준비한다: 남은 클립 → 번호 매기기 → 클립 → 전이 11."""
     # 미리 만들던 pending 클립부터
-    made = make_clips(engine, storage, job_id, job, model_dir, mode)
+    made = make_clips(engine, storage, job_id, job, model_dir, mode, models)
     with stopping_at("결과 쓰기"):
         out_dir = job_dir(storage, job_id)
         crop_bbox = clip_crop_bbox(
             str(raw_video_path(storage, job.s3_key)), str(out_dir / INPUT_NAME)
         )
     if db.number_ahead(engine, job_id, BATCH_SIZE, crop_bbox):
-        made += make_clips(engine, storage, job_id, job, model_dir, mode)
+        made += make_clips(engine, storage, job_id, job, model_dir, mode, models)
     moved = db.finish_batch(engine, job_id)
     print(
         f"job {job_id}: next_batch: 클립 {made}개" + (" → ready" if moved else ""),
@@ -402,7 +443,12 @@ def run_next_batch(
 
 
 def handle_next_batch(
-    engine: Engine, storage: Path, job_id: int, model_dir: str, mode: Mode = LOCAL_MODE
+    engine: Engine,
+    storage: Path,
+    job_id: int,
+    model_dir: str,
+    mode: Mode = LOCAL_MODE,
+    models: Models | None = None,
 ) -> bool:
     """next_batch 메시지 하나를 처리한다. True면 메시지를 지우고, False면 남긴다."""
     job = db.read_job(engine, job_id)
@@ -424,7 +470,7 @@ def handle_next_batch(
                     f"job {job_id}: running 클립 {running}개가 남아 있다 (다시 만들지 않는다)",
                     flush=True,
                 )
-        run_next_batch(engine, storage, job_id, job, model_dir, mode)
+        run_next_batch(engine, storage, job_id, job, model_dir, mode, models)
     except StoppedError as e:
         if mode.resume:
             raise  # stage2와 같다

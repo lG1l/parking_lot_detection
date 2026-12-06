@@ -29,7 +29,7 @@ import cv2
 import openai
 from sqlalchemy import Engine
 
-from pipeline.chain import CHAIN_ERRORS, DIR_STILL, run_still_job
+from pipeline.chain import CHAIN_ERRORS, DIR_STILL, Models, open_models, run_still_job
 from pipeline.vlm.call import KEY_ENV
 from pipeline.worker import db, folder_queue, idle, s3_store, sqs_queue, stage2
 from pipeline.worker.paths import (
@@ -129,6 +129,7 @@ def run_stage1(
     weights_path: str,
     model_dir: str,
     mode: Mode = LOCAL_MODE,
+    models: Models | None = None,
 ) -> None:
     """정지 장면을 만들고, 가린 화면을 masked/에 둔 뒤에 DB에 결과를 쓴다 (나-5).
 
@@ -138,7 +139,7 @@ def run_stage1(
     s3_store.prepare_raw(mode.store, storage, job.s3_key)
     video_path = str(raw_video_path(storage, job.s3_key))
     out_dir = job_dir(storage, job_id)
-    run_still_job(video_path, weights_path, model_dir, str(out_dir))
+    run_still_job(video_path, weights_path, model_dir, str(out_dir), models)
     video_info = read_video_info(video_path)
     detections = json.loads((out_dir / DIR_STILL / DETECTIONS_NAME).read_text())
 
@@ -161,6 +162,7 @@ def handle_stage1(
     weights_path: str,
     model_dir: str,
     mode: Mode = LOCAL_MODE,
+    models: Models | None = None,
 ) -> bool:
     """stage1 메시지 하나를 처리한다. True면 메시지를 지우고, False면 taken/에 남긴다."""
     job = db.read_job(engine, job_id)
@@ -175,7 +177,7 @@ def handle_stage1(
 
     print(f"job {job_id}: 1단계 시작", flush=True)
     try:
-        run_stage1(engine, storage, job_id, job, weights_path, model_dir, mode)
+        run_stage1(engine, storage, job_id, job, weights_path, model_dir, mode, models)
     except WORKER_ERRORS as e:
         if mode.resume:
             raise  # AWS 모드에서는 고리가 오류 종류를 갈라 다시 돌리거나 failed로 바꾼다 (라-6)
@@ -194,22 +196,29 @@ def handle_message(
     weights_path: str,
     model_dir: str,
     mode: Mode = LOCAL_MODE,
+    models: Models | None = None,
 ) -> bool:
     """메시지 하나를 종류에 맞는 처리로 보낸다. True면 메시지를 지우고, False면 남긴다."""
     if kind == "stage1":
-        return handle_stage1(engine, storage, job_id, weights_path, model_dir, mode)
+        return handle_stage1(engine, storage, job_id, weights_path, model_dir, mode, models)
     if kind == "stage2":
-        return stage2.handle_stage2(engine, storage, job_id, weights_path, model_dir, mode)
-    return stage2.handle_next_batch(engine, storage, job_id, model_dir, mode)
+        return stage2.handle_stage2(engine, storage, job_id, weights_path, model_dir, mode, models)
+    return stage2.handle_next_batch(engine, storage, job_id, model_dir, mode, models)
 
 
-def poll_once(engine: Engine, storage: Path, weights_path: str, model_dir: str) -> bool:
+def poll_once(
+    engine: Engine,
+    storage: Path,
+    weights_path: str,
+    model_dir: str,
+    models: Models | None = None,
+) -> bool:
     """로컬 모드: 가장 오래된 메시지 하나를 처리한다 (다-1). 메시지가 없으면 False다."""
     taken = folder_queue.take_oldest(queue_dir(storage))
     if taken is None:
         return False
     taken_path, job_id, kind = taken
-    if handle_message(engine, storage, job_id, kind, weights_path, model_dir):
+    if handle_message(engine, storage, job_id, kind, weights_path, model_dir, models=models):
         folder_queue.delete_message(taken_path)
     return True
 
@@ -262,13 +271,14 @@ def handle_aws_message(
     weights_path: str,
     model_dir: str,
     mode: Mode,
+    models: Models | None = None,
 ) -> bool:
     """AWS 모드에서 메시지 하나를 처리한다. True면 지우고, False면 남겨 다시 전달되게 한다."""
     print(f"job {job_id}: {kind} 받음 (받은 횟수 {receive_count})", flush=True)
     if fail_if_over_limit(engine, job_id, kind, receive_count):
         return True
     try:
-        return handle_message(engine, storage, job_id, kind, weights_path, model_dir, mode)
+        return handle_message(engine, storage, job_id, kind, weights_path, model_dir, mode, models)
     except (*WORKER_ERRORS, stage2.StoppedError) as e:
         # stage2.py는 멈춘 곳을 붙여 감싼 오류를 올린다. 종류는 원인으로 가른다
         cause = e.cause if isinstance(e, stage2.StoppedError) else e
@@ -292,6 +302,7 @@ def poll_aws_once(
     model_dir: str,
     mode: Mode,
     wait_seconds: int = sqs_queue.LONG_POLL_SECONDS,
+    models: Models | None = None,
 ) -> bool:
     """SQS에서 메시지 하나를 받아 처리하고, 처리가 참이면 지운다 (라-4). 메시지가 없으면 False다.
 
@@ -302,7 +313,7 @@ def poll_aws_once(
         return False
     receipt_handle, job_id, kind, receive_count = received
     if handle_aws_message(
-        engine, storage, job_id, kind, receive_count, weights_path, model_dir, mode
+        engine, storage, job_id, kind, receive_count, weights_path, model_dir, mode, models
     ):
         sqs_queue.delete_message(sqs_client, queue_url, receipt_handle)
     return True
@@ -342,18 +353,33 @@ def aws_loop_once(
 
 
 # ---- 진입점 ----
+def open_worker_models(weights_path: str, model_dir: str) -> Models | None:
+    """고리를 돌기 전에 모델을 한 번 연다 (D-445).
+
+    못 열면 이유를 찍고 None을 준다. 그러면 전처럼 작업이 모델을 스스로 열다가 알려진 오류로 멈춘다.
+    """
+    try:
+        models = open_models(weights_path, model_dir)
+    except CHAIN_ERRORS as e:
+        print(f"모델을 미리 열지 못했습니다. 작업마다 엽니다: {e}", flush=True)
+        return None
+    print("모델을 열었다 (YOLO 2, 얼굴·번호판 1)", flush=True)
+    return models
+
+
 def run_local(weights_path: str, model_dir: str) -> int:
     """로컬 모드: 폴더 큐를 계속 본다."""
     database_url = os.environ.get("DATABASE_URL")
     if not database_url:
         print("DATABASE_URL이 없습니다")
         return 1
+    models = open_worker_models(weights_path, model_dir)
     engine = db.make_engine(database_url)
     storage = storage_root()
     print(f"워커 시작 (큐: {queue_dir(storage)})", flush=True)
     try:
         while True:
-            if not poll_once(engine, storage, weights_path, model_dir):
+            if not poll_once(engine, storage, weights_path, model_dir, models):
                 time.sleep(POLL_SECONDS)
     except KeyboardInterrupt:
         return 0
@@ -371,6 +397,7 @@ def run_aws(weights_path: str, model_dir: str) -> int:
     except idle.IdleSettingError as e:
         print(f"설정이 잘못됐습니다: {e}")
         return 1
+    models = open_worker_models(weights_path, model_dir)
     region = os.environ["AWS_REGION"]
     bucket_prefix = os.environ["S3_BUCKET_PREFIX"]
     queue_url = os.environ["SQS_QUEUE_URL"]
@@ -387,7 +414,9 @@ def run_aws(weights_path: str, model_dir: str) -> int:
     print(f"자동 꺼짐: {f'{idle_minutes}분' if idle_minutes else '끔'}", flush=True)
 
     def poll() -> bool:
-        return poll_aws_once(engine, storage, sqs_client, queue_url, weights_path, model_dir, mode)
+        return poll_aws_once(
+            engine, storage, sqs_client, queue_url, weights_path, model_dir, mode, models=models
+        )
 
     # time.monotonic은 뒤로 가지 않는 시계다 (서버 시각이 맞춰져도 대기 시간이 틀어지지 않는다)
     idle_since = time.monotonic()

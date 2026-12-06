@@ -11,6 +11,7 @@
 import json
 import os
 import sys
+from dataclasses import dataclass
 
 import openai
 
@@ -21,10 +22,10 @@ from pipeline.candidates.s3_tracks.channel_a import ModelError
 from pipeline.candidates.s4_filter.filter_preview import PreviewError
 from pipeline.candidates.s5_clips.flow_candidates import run_flow_detection
 from pipeline.deidentify.clips import ClipError
-from pipeline.deidentify.detect import DetectError, run_detect
+from pipeline.deidentify.detect import DetectError, check_model_dir, load_detector, run_detect
 from pipeline.deidentify.mask import MaskError, run_mask
 from pipeline.deidentify.track import TrackError, run_track
-from pipeline.still import StillError, run_still
+from pipeline.still import StillError, open_yolo, run_still
 from pipeline.vlm.call import CallError
 from pipeline.vlm.flow_score import OnDetected, run_flow_analysis
 from pipeline.vlm.score import SCORES_NAME, OnAnswer, run_score
@@ -65,9 +66,44 @@ CHAIN_ERRORS = (
 )
 
 
-def run_still_job(video_path: str, weights_path: str, model_dir: str, out_dir: str) -> None:
-    """작업 1: 정지 장면. 입력 JSON 없이 돈다 (실제 서비스에서는 입력보다 먼저다)."""
-    run_still(video_path, weights_path, model_dir, os.path.join(out_dir, DIR_STILL))
+@dataclass(frozen=True)
+class Models:
+    """워커가 시작할 때 한 번 열어 작업마다 다시 쓰는 모델 (D-445).
+
+    YOLO는 처음 쓸 때의 설정(반정밀도 등)이 객체에 남아, 정지 장면과 채널 A가 하나씩 따로 쓴다.
+    """
+
+    still_yolo: object
+    track_yolo: object
+    detector: object
+
+
+def open_models(weights_path: str, model_dir: str) -> Models:
+    """모델 셋을 차례로 연다. 얼굴·번호판 모델은 여는 동안 환경 변수를 바꾸므로 동시에 열지 않는다."""
+    check_model_dir(model_dir)
+    detector, _ = load_detector(model_dir)
+    return Models(open_yolo(weights_path), open_yolo(weights_path), detector)
+
+
+def run_still_job(
+    video_path: str,
+    weights_path: str,
+    model_dir: str,
+    out_dir: str,
+    models: Models | None = None,
+) -> None:
+    """작업 1: 정지 장면. 입력 JSON 없이 돈다 (실제 서비스에서는 입력보다 먼저다).
+
+    models를 안 주면 작업 셋 모두 모델을 스스로 연다 (CLI).
+    """
+    run_still(
+        video_path,
+        weights_path,
+        model_dir,
+        os.path.join(out_dir, DIR_STILL),
+        yolo=models.still_yolo if models else None,
+        detector=models.detector if models else None,
+    )
 
 
 def run_detection_job(video_path: str, input_path: str, weights_path: str, out_dir: str) -> None:
@@ -108,6 +144,7 @@ def run_analysis_job(
     on_answer: OnAnswer | None = None,
     use_saved: bool = False,
     on_detected: OnDetected | None = None,
+    models: Models | None = None,
 ) -> None:
     """작업 2: 후보 탐지 도중에 후보가 확정되는 대로 VLM 점수를 매긴다 (D-436).
 
@@ -124,6 +161,7 @@ def run_analysis_job(
         on_answer,
         use_saved,
         on_detected,
+        yolo=models.track_yolo if models else None,
     )
 
 
@@ -142,7 +180,12 @@ def pick_top_candidates(score_rows: list[dict], top_n: int) -> list[int]:
 
 
 def run_masking_job(
-    video_path: str, input_path: str, model_dir: str, out_dir: str, numbers: list[int]
+    video_path: str,
+    input_path: str,
+    model_dir: str,
+    out_dir: str,
+    numbers: list[int],
+    models: Models | None = None,
 ) -> None:
     """작업 3: 고른 후보의 얼굴·번호판 탐지 → 추적 → 가린 클립."""
     candidates_path = os.path.join(out_dir, DIR_CANDIDATES, CANDIDATES_NAME)
@@ -160,6 +203,7 @@ def run_masking_job(
         deid_dir,
         numbers_text,
         write_preview=False,
+        detector=models.detector if models else None,
     )
     tracks_path = os.path.join(out_dir, DIR_TRACKS, TRACKS_NAME)
     run_track(video_path, model_dir, boxes_path, mask_boxes_path, tracks_path)

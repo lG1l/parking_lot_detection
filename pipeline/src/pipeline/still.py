@@ -123,16 +123,23 @@ def to_frame(vehicle: Vehicle, tile: Rect, width: int, height: int) -> Vehicle:
     return {**vehicle, "mask": mask, "bbox": [bx1 + x1, by1 + y1, bx2 + x1, by2 + y1]}
 
 
-def _open_model(weights_path: str):
-    """YOLO11m-seg를 열고 (모델, 차량 네 종류의 클래스 번호, 장치)를 준다."""
+def open_yolo(weights_path: str):
+    """YOLO11m-seg 가중치 파일을 연다."""
     # 파일이 없으면 Ultralytics가 이름을 보고 스스로 내려받으므로 먼저 막는다
     if not os.path.isfile(weights_path):
         raise StillError(f"YOLO 가중치 파일이 없습니다: {weights_path}")
     # 모델이 없는 곳(CI)에서도 이 파일의 다른 함수를 불러 쓸 수 있게 여기서 불러온다
-    import torch
     from ultralytics import YOLO
 
-    model = YOLO(weights_path)
+    return YOLO(weights_path)
+
+
+def _open_model(weights_path: str, model=None):
+    """(모델, 차량 네 종류의 클래스 번호, 장치)를 준다. model을 안 주면 가중치 파일을 연다."""
+    import torch
+
+    if model is None:
+        model = open_yolo(weights_path)
     class_ids = [number for number, name in model.names.items() if name in STILL_CLASS_NAMES]
     if torch.cuda.is_available():
         device = "cuda:0"
@@ -173,13 +180,13 @@ def _detect(model, class_ids: list[int], device: str, image: np.ndarray) -> list
     ]
 
 
-def detect_vehicles(weights_path: str, image: np.ndarray) -> list[Vehicle]:
+def detect_vehicles(weights_path: str, image: np.ndarray, model=None) -> list[Vehicle]:
     """프레임 전체 1회 + 겹친 타일로 차량 네 종류의 마스크·박스·신뢰도·종류를 얻는다 (D-386 가).
 
     전체 프레임은 타일보다 큰 차를, 타일은 멀리 있는 작은 차를 잡는다. 같은 차가 여러 번
     나오며, 합치는 것은 merge_duplicates가 한다. 모두 프레임 좌표로 돌려준다.
     """
-    model, class_ids, device = _open_model(weights_path)
+    model, class_ids, device = _open_model(weights_path, model)
     vehicles = _detect(model, class_ids, device, image)
     height, width = image.shape[:2]
     if width <= STILL_TILE_SIZE and height <= STILL_TILE_SIZE:
@@ -309,18 +316,24 @@ def detect_faces_plates(detector, image: np.ndarray) -> list[Det]:
     return merge_overlapping(boxes)
 
 
-def run_still(video_path: str, weights_path: str, model_dir: str, out_dir: str) -> None:
-    """첫 프레임 1장으로 detections.json·0.jpg·0_check.jpg를 쓴다."""
+def run_still(
+    video_path: str, weights_path: str, model_dir: str, out_dir: str, yolo=None, detector=None
+) -> None:
+    """첫 프레임 1장으로 detections.json·0.jpg·0_check.jpg를 쓴다.
+
+    yolo·detector를 주면 그 모델을 쓰고, 안 주면 스스로 연다 (D-445).
+    """
     image = read_first_frame(video_path)
     height, width = image.shape[:2]
     whole = (0, 0, width, height)  # 프레임 전체. 흐릴 때 박스를 자르는 범위다
 
     # 차량은 가리기 전 프레임에서 탐지한다. 흐린 뒤에 탐지하면 차 경계가 흐려진다 (D-65)
-    groups = sort_left_to_right(merge_duplicates(detect_vehicles(weights_path, image)))
+    groups = sort_left_to_right(merge_duplicates(detect_vehicles(weights_path, image, yolo)))
     detections = build_detections(groups)
 
-    check_model_dir(model_dir)
-    detector, _ = load_detector(model_dir)
+    if detector is None:
+        check_model_dir(model_dir)
+        detector, _ = load_detector(model_dir)
     boxes = detect_faces_plates(detector, image)
 
     masked = image.copy()  # 확인용 이미지는 가리기 전 화면이어야 해서 복사본을 흐린다

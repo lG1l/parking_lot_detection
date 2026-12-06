@@ -1096,6 +1096,7 @@ def make_track_preview(
     make_video: bool = True,
     watcher: LineWatcher | None = None,
     crop_keeper: CropKeeper | None = None,
+    yolo=None,
 ) -> None:
     width, height = video_size(video_path)
     data = load_input(input_path, width, height)
@@ -1103,7 +1104,7 @@ def make_track_preview(
     spot = build_car_spot(data, (width, height), roi.crop)
     scenes = load_scenes(scenes_path) if scenes_path else []
     # 모델을 못 열면 영상을 읽기 전에 끝낸다
-    channel = open_channel_a(Path(weights_path))
+    channel = open_channel_a(Path(weights_path), yolo)
     blob_tracker = open_blob_tracker()
 
     os.makedirs(out_dir, exist_ok=True)

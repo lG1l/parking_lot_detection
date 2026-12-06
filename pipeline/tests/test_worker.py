@@ -104,7 +104,7 @@ def test_poll_once_by_status(
             return None
         return SimpleNamespace(status=status, video_id=7, s3_key="videos/7/original.mp4")
 
-    def fake_still_job(video_path, weights_path, model_dir, out_dir):
+    def fake_still_job(video_path, weights_path, model_dir, out_dir, models=None):
         calls["still"] += 1
         if still_fails:
             raise StillError("가짜 오류")
@@ -134,6 +134,55 @@ def test_poll_once_by_status(
     assert not (queue / "1-42-stage1.json").exists()
     if result_writes:
         assert main.masked_path(tmp_path, main.masked_still_key(7)).read_bytes() == b"jpg"
+
+
+# ---- 모델을 한 번 열어 넘기기 (D-445) ----
+def test_handle_message_passes_same_models_to_every_kind(monkeypatch):
+    seen = {}
+    models = object()
+    monkeypatch.setattr(main, "handle_stage1", lambda *args: seen.update(stage1=args[-1]))
+    monkeypatch.setattr(main.stage2, "handle_stage2", lambda *args: seen.update(stage2=args[-1]))
+    monkeypatch.setattr(
+        main.stage2, "handle_next_batch", lambda *args: seen.update(next_batch=args[-1])
+    )
+    for kind in ("stage1", "stage2", "next_batch"):
+        main.handle_message(None, None, 42, kind, "w.pt", "models", models=models)
+    assert seen == {"stage1": models, "stage2": models, "next_batch": models}
+
+
+def test_open_worker_models_gives_none_when_models_do_not_open(monkeypatch):
+    # 못 열어도 워커는 죽지 않는다. 작업이 전처럼 스스로 열다가 알려진 오류로 멈춘다
+    def fail(weights_path, model_dir):
+        raise StillError("YOLO 가중치 파일이 없습니다: w.pt")
+
+    monkeypatch.setattr(main, "open_models", fail)
+    assert main.open_worker_models("w.pt", "models") is None
+
+
+def test_stage2_passes_models_to_analysis_and_masking(tmp_path, monkeypatch):
+    seen = {}
+    models = object()
+    job = SimpleNamespace(video_id=7, s3_key="videos/7/original.mp4")
+
+    def fake_analysis_job(video_path, input_path, weights_path, out_dir, models=None):
+        seen["analysis"] = models
+
+    def fake_masking_job(video_path, input_path, model_dir, out_dir, numbers, models=None):
+        seen["masking"] = models
+        source = stage2.clip_source_path(Path(out_dir), numbers[0])
+        source.parent.mkdir(parents=True)
+        source.write_bytes(b"mp4")
+
+    monkeypatch.setattr(stage2, "run_analysis_job", fake_analysis_job)
+    monkeypatch.setattr(stage2, "run_masking_job", fake_masking_job)
+    clip = SimpleNamespace(id=1, candidate_id=5)
+    monkeypatch.setattr(stage2.db, "take_pending_clips", lambda engine, job_id: [clip])
+    monkeypatch.setattr(stage2.db, "candidate_ids", lambda engine, job_id: [5])
+    monkeypatch.setattr(stage2.db, "finish_clip", lambda engine, clip_id, key: None)
+
+    stage2.run_analysis(tmp_path, 42, job, {}, {}, "w.pt", models)
+    assert stage2.make_clips(None, tmp_path, 42, job, "models", models=models) == 1
+    assert seen == {"analysis": models, "masking": models}
 
 
 # ---- stage2 (10-다, D-362) ----
@@ -233,7 +282,7 @@ def test_poll_once_stage2_by_status(
         calls["start"] += 1
         return True
 
-    def fake_analysis_job(video_path, input_path, weights_path, out_dir):
+    def fake_analysis_job(video_path, input_path, weights_path, out_dir, models=None):
         # 후보가 하나도 없는 분석 결과: 두 파일이 모두 비어 있다
         calls["analysis"] += 1
         for folder, name in (
@@ -406,7 +455,7 @@ def _resume_setup(monkeypatch, status, candidate_ids, analysis_error=None, fake_
     calls = []
 
     def fake_analysis(
-        video_path, input_path, weights_path, out_dir, on_answer, use_saved, on_detected
+        video_path, input_path, weights_path, out_dir, on_answer, use_saved, on_detected, models
     ):
         # 불리는 순간 작업 폴더에 답 파일이 있는지도 적는다 (탐지 전에 가져오는지 보려는 것이다)
         answers_path = Path(out_dir) / stage2.DIR_SCORES / stage2.ANSWERS_NAME
@@ -801,7 +850,7 @@ def test_poll_aws_once_keeps_message_on_upload_error(tmp_path, monkeypatch):
     s3_client.put_object(Bucket="p-raw", Key=RAW_KEY, Body=b"video")
     writes = []
 
-    def fake_still_job(video_path, weights_path, model_dir, out_dir):
+    def fake_still_job(video_path, weights_path, model_dir, out_dir, models=None):
         still_dir = Path(out_dir) / main.DIR_STILL
         still_dir.mkdir(parents=True)
         (still_dir / main.DETECTIONS_NAME).write_text("[]")

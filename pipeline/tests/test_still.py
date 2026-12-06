@@ -1,8 +1,11 @@
 """정지 장면(9단계)의 타일 자리·중복 합치기·조각 잇기·탐지 목록 만들기. 영상·모델 없이 본다."""
 
+from types import SimpleNamespace
+
 import numpy as np
 import pytest
 
+from pipeline import still
 from pipeline.still import (
     build_detections,
     hull_polygon,
@@ -107,3 +110,11 @@ def test_slightly_overlapping_masks_stay_two_vehicles():
         0.5, (4, 10), (0, 10), [0.0, 4.0, 10.0, 10.0]
     )  # 60칸. 겹침 10칸: IoU 0.1, 비율 0.2
     assert len(merge_duplicates([a, b])) == 2
+
+
+def test_open_model_uses_given_model_without_opening(monkeypatch):
+    # 워커가 연 모델을 받으면 가중치 파일을 열지 않는다 (D-445)
+    monkeypatch.setattr(still, "open_yolo", lambda path: pytest.fail("모델을 다시 열면 안 된다"))
+    given = SimpleNamespace(names={0: still.STILL_CLASS_NAMES[0], 1: "다른 것"})
+    model, class_ids, _ = still._open_model("none.pt", given)
+    assert model is given and class_ids == [0]

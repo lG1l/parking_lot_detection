@@ -68,10 +68,12 @@ def run_flow_analysis(
     use_saved: bool = False,
     on_detected: OnDetected | None = None,
     send: Send | None = None,
+    yolo=None,
 ) -> list[str]:
     """영상을 한 번 읽으며 후보를 확정하고, 확정되는 대로 VLM 점수를 받아 점수 파일까지 쓴다.
 
     send를 주지 않으면 환경변수의 키로 만든다. 후보마다 프레임을 꺼낸 경로를 번호순으로 돌려준다.
+    yolo를 주면 채널 A가 모델을 열지 않고 그것을 쓴다 (D-445).
     """
     if send is None:
         # 키는 탐지 전에 본다. 키가 없는데 영상을 끝까지 읽지 않기 위해서다 (D-436 결정 7)
@@ -114,6 +116,7 @@ def run_flow_analysis(
             make_video=False,
             watcher=flow,
             crop_keeper=keep,
+            yolo=yolo,
         )
         write_results(flow, tracks_dir, filter_dir, candidates_dir)
     except BaseException:

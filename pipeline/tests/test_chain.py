@@ -67,8 +67,9 @@ def fake_steps(monkeypatch):
 def _fake_analysis(monkeypatch, calls, rows=None, error=None):
     """run_flow_analysis만 점수 파일을 쓰거나(rows) 오류를 내는(error) 가짜로 다시 바꾼다."""
 
-    def fake(*args):
+    def fake(*args, yolo=None):
         scores_dir, on_answer, use_saved, on_detected = args[6:]
+        calls.kwargs["run_flow_analysis"] = {"yolo": yolo}
         # 한 번에 도는 명령은 훅이 없고 저장된 답을 쓰지 않는다 (D-363 라-12)
         assert on_answer is None and use_saved is False and on_detected is None
         calls.append(("run_flow_analysis", args[:7]))
@@ -121,4 +122,28 @@ def test_score_error_stops_chain(tmp_path, monkeypatch, fake_steps):
 def test_masking_job_turns_off_preview_video(tmp_path, fake_steps):
     # 작업 경로는 확인용 영상 cNN_boxes.mp4를 만들지 않는다 (D-438)
     chain.run_masking_job("v.mp4", "in.json", "models", str(tmp_path), [1, 2])
-    assert fake_steps.kwargs["run_detect"] == {"write_preview": False}
+    assert fake_steps.kwargs["run_detect"] == {"write_preview": False, "detector": None}
+
+
+def test_jobs_pass_given_models_to_steps(tmp_path, monkeypatch, fake_steps):
+    # 워커가 연 모델을 그대로 넘긴다. 정지 장면과 채널 A는 YOLO를 따로 쓴다 (D-445)
+    _fake_analysis(monkeypatch, fake_steps, rows=[])
+    models = chain.Models("still-yolo", "track-yolo", "detector")
+    chain.run_still_job("v.mp4", "yolo.pt", "models", str(tmp_path), models)
+    chain.run_analysis_job("v.mp4", "in.json", "yolo.pt", str(tmp_path), models=models)
+    chain.run_masking_job("v.mp4", "in.json", "models", str(tmp_path), [1], models)
+    assert fake_steps.kwargs["run_still"] == {"yolo": "still-yolo", "detector": "detector"}
+    assert fake_steps.kwargs["run_flow_analysis"] == {"yolo": "track-yolo"}
+    assert fake_steps.kwargs["run_detect"] == {"write_preview": False, "detector": "detector"}
+
+
+def test_open_models_opens_two_yolos_and_one_detector(monkeypatch):
+    opened = []
+    monkeypatch.setattr(chain, "check_model_dir", lambda model_dir: None)
+    monkeypatch.setattr(
+        chain, "load_detector", lambda model_dir: (opened.append("detector") or "d", "cpu")
+    )
+    monkeypatch.setattr(chain, "open_yolo", lambda path: opened.append("yolo") or object())
+    models = chain.open_models("yolo.pt", "models")
+    assert opened == ["detector", "yolo", "yolo"]
+    assert models.detector == "d" and models.still_yolo is not models.track_yolo

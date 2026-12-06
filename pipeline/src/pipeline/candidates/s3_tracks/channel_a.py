@@ -77,12 +77,16 @@ class ChannelA:
     tracker: ByteTrackTracker
 
 
-def open_channel_a(weights: Path) -> ChannelA:
-    """가중치 파일로 모델을 열고 추적기를 만든다."""
-    # 파일이 없으면 Ultralytics가 이름을 보고 스스로 내려받으므로 먼저 막는다
-    if not weights.is_file():
-        raise ModelError(f"모델 파일이 없습니다: {weights}")
-    model = YOLO(str(weights))
+def open_channel_a(weights: Path, model: YOLO | None = None) -> ChannelA:
+    """가중치 파일로 모델을 열고 추적기를 만든다.
+
+    model을 주면 모델은 열지 않고 추적기만 새로 만든다 (워커가 시작할 때 연 모델, D-445).
+    """
+    if model is None:
+        # 파일이 없으면 Ultralytics가 이름을 보고 스스로 내려받으므로 먼저 막는다
+        if not weights.is_file():
+            raise ModelError(f"모델 파일이 없습니다: {weights}")
+        model = YOLO(str(weights))
     class_ids = [number for number, name in model.names.items() if name in CLASS_NAMES]
     if len(class_ids) != len(CLASS_NAMES):
         raise ModelError(f"모델에 필요한 클래스가 다 있지 않습니다: {weights}")
