@@ -39,6 +39,12 @@ _SEEK_BACK_SEC = 2.0
 Rect = tuple[int, int, int, int]  # x1, y1, x2, y2 (원본 픽셀)
 Clip = tuple[float, float]  # 클립의 (시작, 끝) 시각 (초)
 
+# 클립 인코더. 로컬(맥·CI)은 CPU의 libx264 기본값이다.
+# AWS(GPU EC2)는 GPU의 NVENC로 한다. 고정 화질(cq) 값은 같은 클립에서 파일 크기가
+# libx264 기본값과 가장 비슷해지는 값이다 (896장 클립: libx264 2,058,932B, cq 30 1,966,668B)
+_X264_ARGS = ["-c:v", "libx264"]
+_NVENC_ARGS = ["-c:v", "h264_nvenc", "-preset", "p4", "-rc", "vbr", "-cq", "30", "-b:v", "0"]
+
 
 class ClipError(Exception):
     """ffmpeg가 없거나 인코딩에 실패했을 때, 또는 영상에서 건너뛴 자리가 어긋났을 때."""
@@ -224,6 +230,16 @@ def video_fps(video_path: str) -> float:
     return fps
 
 
+def video_encoder_args() -> list[str]:
+    """클립을 H.264로 인코딩하는 ffmpeg 인자. APP_MODE가 aws이면 NVENC, 그 밖이면 libx264다.
+
+    읽기(iter_clip_frames)처럼 부를 때마다 APP_MODE를 읽는다.
+    """
+    if os.environ.get("APP_MODE") == "aws":
+        return list(_NVENC_ARGS)
+    return list(_X264_ARGS)
+
+
 class H264Writer:
     """ffmpeg를 따로 띄워 프레임을 하나씩 넘겨 H.264 MP4 파일 하나를 쓴다 (D-345 가-5).
 
@@ -265,8 +281,7 @@ class H264Writer:
             # 끝의 ?는 "있으면"이다. 원본에 소리가 없으면 화면만 있는 클립이 된다
             "-map",
             "1:a?",
-            "-c:v",
-            "libx264",
+            *video_encoder_args(),
             "-pix_fmt",
             "yuv420p",
             "-c:a",

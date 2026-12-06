@@ -4,6 +4,7 @@ from pipeline.candidates.s1_base import nvdec
 from pipeline.deidentify import clips as clips_module
 from pipeline.deidentify.clips import (
     ClipError,
+    H264Writer,
     check_first_frame_after_seek,
     clip_numbers_at,
     even_rect,
@@ -11,6 +12,7 @@ from pipeline.deidentify.clips import (
     iter_range_frames,
     read_ranges,
     seek_target,
+    video_encoder_args,
 )
 
 # 프레임 시각이 1/30초 간격인 영상. 0~120초
@@ -199,3 +201,50 @@ def test_NVDEC_디코더의_오류는_ClipError로_올린다(monkeypatch):
     monkeypatch.setattr(nvdec, "_to_bgr", lambda frame: frame)
     with pytest.raises(ClipError, match="NVDEC"):
         list(clips_module._iter_clip_frames_nvdec("v.mp4", [(38.7, 50.6)]))
+
+
+def _writer_command(monkeypatch: pytest.MonkeyPatch) -> list[str]:
+    """H264Writer가 띄우려는 ffmpeg 명령을 실제로 띄우지 않고 받아 온다."""
+    commands = []
+
+    class FakePopen:
+        def __init__(self, command, **kwargs):
+            commands.append(command)
+
+    monkeypatch.setattr(clips_module.shutil, "which", lambda name: "/usr/bin/ffmpeg")
+    monkeypatch.setattr(clips_module.subprocess, "Popen", FakePopen)
+    H264Writer("out.mp4", (714, 402), 29.885, "v.mp4", (10.0, 20.0))
+    return commands[0]
+
+
+def _encoder_args(command: list[str]) -> list[str]:
+    """명령에서 -c:v부터 -pix_fmt 앞까지 (영상 인코더 인자)."""
+    start = command.index("-c:v")
+    return command[start : command.index("-pix_fmt", start)]
+
+
+def test_APP_MODE가_없으면_libx264_기본값으로_인코딩한다(monkeypatch):
+    monkeypatch.delenv("APP_MODE", raising=False)
+    command = _writer_command(monkeypatch)
+    assert _encoder_args(command) == ["-c:v", "libx264"]
+
+
+def test_APP_MODE가_local이면_libx264_기본값으로_인코딩한다(monkeypatch):
+    monkeypatch.setenv("APP_MODE", "local")
+    assert video_encoder_args() == ["-c:v", "libx264"]
+
+
+def test_APP_MODE가_aws이면_NVENC_고정_화질로_인코딩한다(monkeypatch):
+    monkeypatch.setenv("APP_MODE", "aws")
+    command = _writer_command(monkeypatch)
+    assert _encoder_args(command) == [
+        "-c:v", "h264_nvenc", "-preset", "p4", "-rc", "vbr", "-cq", "30", "-b:v", "0",
+    ]  # fmt: skip
+
+
+def test_인코더가_달라도_픽셀_형식_소리_faststart는_그대로다(monkeypatch):
+    for mode in ("local", "aws"):
+        monkeypatch.setenv("APP_MODE", mode)
+        command = _writer_command(monkeypatch)
+        tail = command[command.index("-pix_fmt", command.index("-c:v")) :]
+        assert tail == ["-pix_fmt", "yuv420p", "-c:a", "aac", "-movflags", "+faststart", "out.mp4"]
