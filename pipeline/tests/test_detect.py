@@ -1,6 +1,21 @@
-"""deidentify/detect.py의 박스 바꾸기·한 줄 만들기 테스트 (D-346). 영상·모델 없이 돈다."""
+"""deidentify/detect.py의 박스 바꾸기·한 줄 만들기·묶어 넣기 테스트 (D-346, D-443). 영상·모델 없이 돈다."""
 
-from pipeline.deidentify.detect import iter_detect_flags, make_line, to_dets
+import threading
+from types import SimpleNamespace
+
+import numpy as np
+import pytest
+
+from pipeline.deidentify.detect import (
+    BatchStats,
+    DetectError,
+    detect_prepared,
+    iter_detect_flags,
+    iter_detected,
+    make_line,
+    prepare_frame,
+    to_dets,
+)
 
 # 보임_1변 입력의 분석 크롭 (원본 픽셀)
 CROP = (470, 232, 1765, 960)
@@ -75,7 +90,10 @@ def test_large_box_needs_higher_score():
         _raw(1, 0.26, [600, 300, 640, 359]),  # 번호판 높이 59
     ]
     assert sorted((det["cls"], det["conf"]) for det in to_dets(raw, CROP)) == [
-        ("face", 0.36), ("face", 0.4), ("plate", 0.26), ("plate", 0.3),
+        ("face", 0.36),
+        ("face", 0.4),
+        ("plate", 0.26),
+        ("plate", 0.3),
     ]
 
 
@@ -89,3 +107,133 @@ def test_boxes_are_not_merged_when_merged_box_would_stop_being_masked():
     raw = [_raw(0, 0.45, [10, 10, 40, 50]), _raw(0, 0.35, [15, 40, 45, 80])]
     dets = to_dets(raw, CROP)
     assert [(det["bbox"][3] - det["bbox"][1], det["conf"]) for det in dets] == [(70, 0.45)]
+
+
+# ── 묶어 넣기, 읽는 스레드, 스레드로 줄이기 (D-443) ──
+
+# 작은 가짜 화면(80×60)의 분석 크롭. 폭 40, 높이 30이라 여백을 붙이면 40×40이 된다
+SMALL_CROP = (10, 10, 50, 40)
+# 스레드가 이 시간 안에 끝나지 않으면 멈춰 선 것으로 본다 (초)
+FINISH_WITHIN_SEC = 5
+
+
+def _screen(tag: int) -> np.ndarray:
+    """크롭의 왼쪽 위 픽셀에 표(tag)를 적은 가짜 화면."""
+    image = np.zeros((60, 80, 3), np.uint8)
+    image[10, 10] = tag
+    return image
+
+
+def _dets_of(tag: int) -> list[dict]:
+    """가짜 탐지기가 표 tag인 화면에 내는 박스를 to_dets가 바꾼 모습."""
+    return [{"cls": "face", "bbox": [10 + tag, 10, 15 + tag, 15], "conf": 0.9}]
+
+
+class _FakeDetector:
+    """저자 Detector 대신 쓴다. 줄인 텐서 대신 화면의 표를 넘기고, 표마다 다른 박스를 낸다."""
+
+    def __init__(self, capacity: int | None = None, error: Exception | None = None):
+        self.capacity = (
+            capacity  # 한 번에 받는 장수. 넘으면 메모리 부족 예외를 낸다. None이면 다 받는다
+        )
+        self.error = error  # 있으면 호출마다 이 예외를 낸다
+        self.call_sizes: list[int] = []  # 모델 호출마다 받은 장수
+        self.image_sizes: list[tuple[int, int]] = []  # 모델 호출이 받은 크기
+        self.preprocessed = 0
+
+    def preprocess(self, image):
+        self.preprocessed += 1  # 줄이기 스레드 여럿이 부르지만 테스트 2(스레드 없음)에서만 센다
+        return image.getpixel((0, 0))[0]
+
+    def predict_preprocessed(self, prepared, image_sizes, score_threshold):
+        self.call_sizes.append(len(prepared))
+        self.image_sizes += image_sizes
+        if self.error is not None:
+            raise self.error
+        if self.capacity is not None and len(prepared) > self.capacity:
+            raise RuntimeError("MPS backend out of memory")
+        return [[_raw(0, 0.9, [tag, 0, tag + 5, 5])] for tag in prepared]
+
+
+def _stage_threads() -> list[threading.Thread]:
+    return [thread for thread in threading.enumerate() if thread.name.startswith("stage-")]
+
+
+def _run_detected(tags_and_flags, detector) -> tuple[list, list[BaseException]]:
+    """iter_detected를 끝까지 돌려 (내준 것, 올라온 예외)를 돌려준다. 멈춰 서면 테스트가 실패한다."""
+    flagged = ((SimpleNamespace(image=_screen(tag)), flag) for tag, flag in tags_and_flags)
+    results: list = []
+    raised: list[BaseException] = []
+
+    def run() -> None:
+        try:
+            results.extend(iter_detected(flagged, SMALL_CROP, detector, BatchStats()))
+        except Exception as error:  # noqa: BLE001 - 올라온 예외를 테스트가 본다
+            raised.append(error)
+
+    runner = threading.Thread(target=run, daemon=True)
+    runner.start()
+    runner.join(timeout=FINISH_WITHIN_SEC)
+    assert not runner.is_alive()
+    return results, raised
+
+
+def test_frames_go_into_model_together_with_padded_square_size():
+    detector = _FakeDetector()
+    prepared = [prepare_frame(detector, _screen(tag), SMALL_CROP) for tag in (1, 2, 3, 4)]
+
+    dets = detect_prepared(detector, prepared, SMALL_CROP, BatchStats())
+
+    assert detector.call_sizes == [4]
+    assert dets == [_dets_of(tag) for tag in (1, 2, 3, 4)]
+    # 넘기는 크기는 분석 크롭(40×30)이 아니라 여백을 붙인 정사각형이다
+    assert detector.image_sizes == [(40, 40)] * 4
+
+
+def test_batch_is_halved_and_fed_again_when_out_of_memory():
+    detector = _FakeDetector(capacity=2)
+    prepared = [prepare_frame(detector, _screen(tag), SMALL_CROP) for tag in (1, 2, 3, 4)]
+    stats = BatchStats()
+
+    dets = detect_prepared(detector, prepared, SMALL_CROP, stats)
+
+    assert detector.call_sizes == [4, 2, 2]
+    assert dets == [_dets_of(tag) for tag in (1, 2, 3, 4)]
+    assert stats.shrinks == 1
+    assert stats.calls == {2: 2}  # 실패한 4장 호출은 세지 않는다
+    assert detector.preprocessed == 4  # 다시 줄이지 않는다
+
+
+def test_error_when_even_one_frame_does_not_fit():
+    detector = _FakeDetector(capacity=0)
+    prepared = [prepare_frame(detector, _screen(1), SMALL_CROP)]
+
+    with pytest.raises(DetectError):
+        detect_prepared(detector, prepared, SMALL_CROP, BatchStats())
+
+
+def test_model_error_comes_up_as_is_and_leaves_no_thread():
+    detector = _FakeDetector(error=ValueError("모델 오류"))
+
+    # 대기열(32장)보다 많이 넣어, 읽는 스레드가 꽉 찬 대기열에서 기다리는 상황을 만든다
+    results, raised = _run_detected([(tag, True) for tag in range(50)], detector)
+
+    assert results == []
+    assert [str(error) for error in raised] == ["모델 오류"]
+    assert isinstance(raised[0], ValueError)
+    assert detector.call_sizes == [4]  # 메모리 부족이 아니면 다시 넣지 않는다
+    assert _stage_threads() == []
+
+
+def test_order_is_kept_through_reader_thread_and_pool():
+    detector = _FakeDetector()
+    # 14장 가운데 1·4·7·10·13번째만 탐지한다 (30fps 영상의 10fps)
+    flags = [(tag, tag % 3 == 1) for tag in range(1, 15)]
+
+    results, raised = _run_detected(flags, detector)
+
+    assert raised == []
+    assert detector.call_sizes == [4, 1]
+    assert [int(frame.image[10, 10, 0]) for frame, _ in results] == list(range(1, 15))
+    assert [dets for _, dets in results] == [_dets_of(tag) if flag else None for tag, flag in flags]
+    assert _stage_threads() == []
