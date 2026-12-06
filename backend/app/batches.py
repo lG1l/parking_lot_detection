@@ -232,7 +232,7 @@ def next_batch(video_id: int, body: NextBody, user: Annotated[dict, Depends(curr
                 ),
                 {"s": new_status, "n1": n + 1, "j": job.id},
             )
-        if unnumbered:
+        if unnumbered or new_status == "batch_running":
             send = True
             jobs.send_job(job.id, "next_batch")  # 실패하면 예외로 롤백한다 (500)
     if send:

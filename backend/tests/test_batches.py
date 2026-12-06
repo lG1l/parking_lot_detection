@@ -194,6 +194,19 @@ def test_next_to_prepared_batch_stays_ready(client, me):
     assert [p.name.endswith("-next_batch.json") for p in queue_files()] == [True]
 
 
+def test_next_while_last_batch_is_building_sends_next_batch(client, me):
+    vid, _ = make_ready(me, "many")
+    # 번호 없는 후보를 없애고, 묶음 2의 클립이 아직 만들어지는 중인 상태로 만든다
+    sql("DELETE FROM candidates WHERE list_kind = 'main' AND batch_no IS NULL")
+    sql(
+        "UPDATE candidate_clips SET status = 'pending' WHERE candidate_id IN "
+        "(SELECT id FROM candidates WHERE list_kind = 'main' AND batch_no = 2)"
+    )
+    r = nxt(client, vid, "main", 1)
+    assert r.status_code == 200 and r.json()["status"] == "batch_running"
+    assert [p.name.endswith("-next_batch.json") for p in queue_files()] == [True]
+
+
 def test_full_walkthrough_ends_exhausted(client, me):
     vid, job = make_ready(me, "many")
     nxt(client, vid, "main", 1)
