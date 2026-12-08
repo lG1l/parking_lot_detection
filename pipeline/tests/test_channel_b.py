@@ -18,6 +18,9 @@ from pipeline.candidates.s2_motion.channel_b import (
     merge_motion_ranges,
 )
 
+# 기록기를 연 채로 돌려 계측 코드가 줄 쓰기까지 지나가게 한다 (D-449)
+pytestmark = pytest.mark.usefixtures("timing_lines")
+
 # 줄인 프레임 640×360. 노이즈 기준은 640×360×0.0001 ≈ 23픽셀
 SHAPE = (360, 640)
 EMPTY_ROI = np.zeros(SHAPE, np.uint8)
@@ -141,7 +144,7 @@ def test_두_모델이_모두_전경인_픽셀만_전경이다():
     assert combined.tolist() == [[FOREGROUND, SHADOW, 0, SHADOW]]
 
 
-def test_동시에_돌린_마스크가_차례로_돌린_것과_같다():
+def test_동시에_돌린_마스크가_차례로_돌린_것과_같다(timing_lines):
     # 잡음 낀 배경 위를 밝은 네모가 지나가는 가짜 프레임 30장
     rng = np.random.default_rng(0)
     frames = []
@@ -159,3 +162,6 @@ def test_동시에_돌린_마스크가_차례로_돌린_것과_같다():
         expected[np.any([mask == 0 for mask in masks], axis=0)] = 0
         expected[np.all([mask == FOREGROUND for mask in masks], axis=0)] = FOREGROUND
         assert np.array_equal(together.apply(frame), expected)
+    # 프레임마다 모델 하나에 구간 한 줄이다. 모델 번호가 붙는다
+    models = [line["model"] for line in timing_lines() if line["name"] == "mog2.model"]
+    assert sorted(models) == [0] * len(frames) + [1] * len(frames)

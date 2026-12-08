@@ -240,7 +240,9 @@ def _find_frame_blobs(
 
     차 영역 키를 잴 전경·그림자 그림도 함께 돌려준다. 덩어리를 만든 전경과 같은 그림이다 (D-319 결정 3).
     """
-    raw = mog2.apply(small)
+    # 모델들을 합친 호출 한 번이다. 모델 하나씩의 시간은 CombinedMog2가 따로 적는다 (D-449)
+    with record.span("mog2.call"):
+        raw = mog2.apply(small)
     binary = clean_foreground(raw)
     return find_blobs(binary, roi.mask), FramePixels(binary > 0, raw == SHADOW)
 
@@ -374,10 +376,11 @@ def _write_lines(tracks_file: TextIO, lines: list[dict], watcher: LineWatcher | 
 
     받는 쪽에는 파일에 쓴 글을 그대로 준다. 메모리에서 판정한 값과 파일을 읽어 판정한 값이 같아진다.
     """
-    texts = [json.dumps(line, ensure_ascii=False) for line in lines]
-    tracks_file.writelines(text + "\n" for text in texts)
-    if watcher is not None:
-        watcher.on_lines(texts)
+    with record.span("main.write"):
+        texts = [json.dumps(line, ensure_ascii=False) for line in lines]
+        tracks_file.writelines(text + "\n" for text in texts)
+        if watcher is not None:
+            watcher.on_lines(texts)
 
 
 def _my_car(vehicle_masks: np.ndarray, spot: CarSpot | None) -> np.ndarray | None:
@@ -676,7 +679,10 @@ def _yolo_stage(
         for start in range(0, len(images), YOLO_BATCH_MAX):
             batch = images[start : start + YOLO_BATCH_MAX]
             batch_owners = owners[start : start + YOLO_BATCH_MAX]
-            for owner, detection in zip(batch_owners, detect_many(batch), strict=True):
+            # 모델 호출 한 번이다. 결과를 탐지·마스크로 바꾸는 시간까지 든다 (D-449)
+            with record.span("yolo.call", n=len(batch)):
+                detected = detect_many(batch)
+            for owner, detection in zip(batch_owners, detected, strict=True):
                 group[owner].detections.append(detection)
             stats.calls += 1
             stats.max_batch = max(stats.max_batch, len(batch))
@@ -741,7 +747,8 @@ def detect(
             ran = zip(work.to_run, work.detections, strict=True)
             for index, ((time_sec, _), (detections, vehicle_masks)) in enumerate(ran):
                 # 추적기에는 1장씩 시간순으로, 시각과 함께 넣는다 (D-313)
-                lines, tracks = update_tracks(channel, detections, time_sec, roi.crop)
+                with record.span("main.track"):
+                    lines, tracks = update_tracks(channel, detections, time_sec, roi.crop)
                 # 기준 영역은 구간의 첫 프레임에서 한 번만 만든다 (D-259). 이어 붙은 구간은 다시 만들지 않는다
                 my_car = _my_car(vehicle_masks, spot)
                 result.car_frames += 1
@@ -784,9 +791,10 @@ def detect(
             result.yolo_frames[-1] += len(work.to_run)
         blobs, changed, pixels = work.blobs, work.changed, work.pixels
         # 채널 B는 지금 프레임에만 한다. 거슬러 돌린 프레임에는 채널 A만 돈다 (규칙 1)
-        statuses, boxes, targets = judge_blobs(
-            blobs, small.shape, work.time_sec, tracks, history, occluded
-        )
+        with record.span("main.blob"):
+            statuses, boxes, targets = judge_blobs(
+                blobs, small.shape, work.time_sec, tracks, history, occluded
+            )
         # MOG2 전경을 믿을 수 없는 프레임: 안정 전이거나 덩어리 상한 이상인 덩어리가 있다 (D-265, D-268)
         by_bbox = not stable or has_oversized_blob(blobs, list(range(len(blobs))), small.shape)
         _add_moved_px(
@@ -805,7 +813,8 @@ def detect(
         if keep_drawings:
             result.blob_frames.append(_blob_frame(blobs, statuses, boxes, roi.crop))
         # 넣을 사각형이 없어도 매 프레임 불러야 사라진 트랙이 1초 뒤 끝난다 (D-315 결정 5)
-        tracked = track_boxes(blob_tracker, boxes)
+        with record.span("main.blob"):
+            tracked = track_boxes(blob_tracker, boxes)
         blob_lines = blob_track_lines(tracked, work.time_sec, roi.crop)
         blob_bboxes = blob_track_boxes(tracked)
         _add_moved_px(
@@ -822,9 +831,12 @@ def detect(
         result.times.append(work.time_sec)
         result.duration_sec = work.time_sec
         if watcher is not None:
-            watcher.on_frame(work.time_sec, [t for t, _ in work.to_run], work.new_range)
+            # 흐름 판정과 후보 확정이다. VLM 상한 기다림도 이 안에 든다 (D-449)
+            with record.span("main.flow"):
+                watcher.on_frame(work.time_sec, [t for t, _ in work.to_run], work.new_range)
     if watcher is not None:
-        watcher.finish(result.duration_sec)
+        with record.span("main.flow"):
+            watcher.finish(result.duration_sec)
     return result
 
 

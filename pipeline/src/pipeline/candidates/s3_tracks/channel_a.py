@@ -15,6 +15,7 @@ from ultralytics import YOLO
 
 from pipeline.candidates.s1_base.crop import Crop, to_original
 from pipeline.candidates.s1_base.video import SAMPLING_FPS
+from pipeline.timing import record
 
 # 01장 1.6 "채널 A YOLO 신뢰도 하한" (시작값, D-311). 추적기가 낮은 신뢰도 탐지로도
 # 이미 있는 트랙을 이을 수 있게 새 트랙 시작 기준보다 낮게 둔다
@@ -118,23 +119,41 @@ def detect_batch(
     # 크기가 섞이면 Ultralytics가 묶음 안에서 패딩을 다르게 잡아 한 장씩 넣을 때와 결과가 달라진다
     if len({image.shape for image in images}) > 1:
         raise ValueError("한 묶음의 프레임은 크기가 모두 같아야 합니다")
-    results = channel.model(
-        images,
-        conf=YOLO_CONF,
-        imgsz=YOLO_INPUT_SIZE,
-        classes=channel.class_ids,
-        device=channel.device,
-        verbose=False,
-        # 반정밀도(FP16)로 계산한다. cpu에서는 ultralytics가 스스로 끈다
-        half=True,
-        # 기본 설정이면 마스크가 모델 입력 크기(패딩 포함 640×384)로 나온다.
-        # 켜면 넣은 이미지 크기(640×360)로 나와 줄인 프레임과 픽셀 자리가 맞는다
-        retina_masks=True,
-    )
+    # 모델만 돈 구간이다. 부르는 쪽의 `yolo.call`에서 이 구간을 빼면 결과를 바꾸는 시간이 남는다 (D-449)
+    with record.span("yolo.model", n=len(images)) as keys:
+        results = channel.model(
+            images,
+            conf=YOLO_CONF,
+            imgsz=YOLO_INPUT_SIZE,
+            classes=channel.class_ids,
+            device=channel.device,
+            verbose=False,
+            # 반정밀도(FP16)로 계산한다. cpu에서는 ultralytics가 스스로 끈다
+            half=True,
+            # 기본 설정이면 마스크가 모델 입력 크기(패딩 포함 640×384)로 나온다.
+            # 켜면 넣은 이미지 크기(640×360)로 나와 줄인 프레임과 픽셀 자리가 맞는다
+            retina_masks=True,
+        )
+        keys.update(_speed_keys(results))
     return [
         _detections_and_masks(channel, result, image.shape[:2])
         for result, image in zip(results, images, strict=True)
     ]
+
+
+def _speed_keys(results) -> dict:
+    """ultralytics가 잰 전처리·추론·후처리 시간(장당 밀리초)을 기록 키로 꺼낸다 (D-449).
+
+    읽기만 하므로 탐지 결과는 그대로다. 값이 없으면 빈 키를 돌려줘 분석을 멈추지 않는다.
+    """
+    speed = getattr(results[0], "speed", None) if results else None
+    if not isinstance(speed, dict):
+        return {}
+    return {
+        "pre_ms": speed.get("preprocess"),
+        "inf_ms": speed.get("inference"),
+        "post_ms": speed.get("postprocess"),
+    }
 
 
 def _detections_and_masks(

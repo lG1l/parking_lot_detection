@@ -1,6 +1,8 @@
 import queue
 import threading
 
+import pytest
+
 from pipeline.candidates.s3_tracks.track_preview import (
     _DONE,
     FrameWork,
@@ -8,6 +10,9 @@ from pipeline.candidates.s3_tracks.track_preview import (
     _Reader,
     _yolo_stage,
 )
+
+# 기록기를 연 채로 돌려 계측 코드가 줄 쓰기까지 지나가게 한다 (D-449)
+pytestmark = pytest.mark.usefixtures("timing_lines")
 
 
 def _work(frame_ids: list[int]) -> FrameWork:
@@ -46,11 +51,14 @@ def _expected(work: FrameWork) -> list[str]:
     return [f"결과-{frame_id}" for _, frame_id in work.to_run]
 
 
-def test_상한보다_많은_기록_하나는_상한_크기로_잘라_부른다():
+def test_상한보다_많은_기록_하나는_상한_크기로_잘라_부른다(timing_lines):
     # 거슬러 돌릴 40장 + 지금 프레임 1장
     works = [_work(list(range(41)))]
     out, batch_sizes, stats = _run(works)
     assert batch_sizes == [16, 16, 9]
+    # 모델 호출마다 구간 한 줄이고 n은 묶은 장수다
+    calls = [line["n"] for line in timing_lines() if line["name"] == "yolo.call"]
+    assert calls == batch_sizes
     assert out[0].detections == _expected(works[0])
     assert (stats.calls, stats.max_batch, stats.merged_calls) == (3, 16, 0)
 

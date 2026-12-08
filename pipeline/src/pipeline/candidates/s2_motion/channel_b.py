@@ -10,6 +10,9 @@ from dataclasses import dataclass
 import cv2
 import numpy as np
 
+# 이 파일에는 `record`라는 반복 변수가 있어 구간 함수만 가져온다
+from pipeline.timing.record import span
+
 # 01장 1.6 "채널 B 시작값" (D-195). 임계값과 학습 시간은 시연 영상으로 조정한 값이다 (D-309)
 FOREGROUND_THRESHOLD = 100  # MOG2 varThreshold. 얼마나 달라져야 전경으로 볼지
 # 배경 학습 시간. 짧게·길게 배우는 모델을 하나씩 만들어 함께 쓴다 (CombinedMog2).
@@ -93,7 +96,9 @@ class CombinedMog2:
     def apply(self, image: np.ndarray) -> np.ndarray:
         """MOG2 하나의 apply와 같은 모양(0 / 127 그림자 / 255 전경)의 마스크를 돌려준다."""
         # map은 끝난 순서가 아니라 모델 순서대로 마스크를 준다
-        masks = list(self._pool.map(lambda model: model.apply(image), self._models))
+        masks = list(
+            self._pool.map(lambda pair: self._apply_one(*pair, image), enumerate(self._models))
+        )
         all_foreground = np.all([mask == FOREGROUND for mask in masks], axis=0)
         # 전경은 아니지만 모든 모델에서 전경이나 그림자인 픽셀은 그림자로 둔다
         all_nonzero = np.all([mask > 0 for mask in masks], axis=0)
@@ -101,6 +106,14 @@ class CombinedMog2:
         combined[all_nonzero] = SHADOW
         combined[all_foreground] = FOREGROUND
         return combined
+
+    @staticmethod
+    def _apply_one(
+        number: int, model: cv2.BackgroundSubtractorMOG2, image: np.ndarray
+    ) -> np.ndarray:
+        """모델 하나를 돌린다. 풀 스레드에서 돌고, 모델마다 걸린 시간을 따로 적는다 (D-449)."""
+        with span("mog2.model", model=number):
+            return model.apply(image)
 
 
 def create_mog2(sampling_fps: float) -> CombinedMog2:
