@@ -117,7 +117,7 @@ def test_no_candidates_ends_normally_without_masking(tmp_path, monkeypatch, fake
 
 
 def test_score_error_stops_chain(tmp_path, monkeypatch, fake_steps):
-    _fake_analysis(monkeypatch, fake_steps, error=CallError("LLM_API_KEY가 없다"))
+    _fake_analysis(monkeypatch, fake_steps, error=CallError("OPENAI_API_KEY가 없다"))
     assert _run(tmp_path) == 1
     assert [name for name, _ in fake_steps] == STEP_NAMES[:2]
 

@@ -13,8 +13,8 @@ import numpy as np
 from pipeline.candidates.s1_base.inputs import AnalysisInput
 from pipeline.vlm.frames import JPEG_QUALITY, CandidateFrames, Rect, to_crop_bbox, to_crop_point
 
-# 점수 호출의 모델. 시연 두 입력의 후보 전체로 bedrock-gpt-6-luna와 견줘 확정했다 (D-408)
-MODEL = "bedrock-gpt-6.1-sol"
+# 점수 호출의 모델. 시연 두 입력의 후보 전체로 gpt-6-luna와 견줘 확정했다 (D-408). OpenAI API의 이름이다
+MODEL = "gpt-6.1-sol"
 
 # VLM 점수 척도 (01장 1.6)
 SCORE_MIN = 0

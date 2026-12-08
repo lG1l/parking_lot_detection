@@ -1,6 +1,6 @@
 """후보 모두를 불러 점수·근거·순위를 점수 파일(scores.jsonl)에 쓴다 (D-344). 명령의 진입점이다.
 
-실행 (pipeline/ 폴더에서. --env-file이 .env의 LLM_API_KEY를 환경변수로 넣어 준다):
+실행 (pipeline/ 폴더에서. --env-file이 .env의 OPENAI_API_KEY를 환경변수로 넣어 준다):
     uv run --env-file .env python -m pipeline.vlm.score <영상> <입력 JSON> <candidates.jsonl> <출력 폴더>
 
 형식이 틀린 응답은 오류 글을 붙여 다시 부르고, 끝내 실패한 후보는 파싱 실패 목록으로 보낸다 (D-93).
@@ -9,8 +9,7 @@
 API 오류가 나면 재시도 없이 멈추고 점수 파일을 쓰지 않는다 (D-344 다-4).
 답이 나온 후보는 끝나는 대로 답 파일(answers.jsonl)에 한 줄씩 덧붙인다. "저장된 답 쓰기"를 켜면
 다시 돌 때 답이 있는 후보를 부르지 않는다 (D-363 라-12).
-보내는 프레임은 비식별화하지 않은 원본 크롭이다 (불변 조건 3). 학교 대체 LLM API로 보내고,
-사진 한도로 거절된 요청만 팀장의 OpenAI API로 다시 보낸다 (D-385).
+보내는 프레임은 비식별화하지 않은 원본 크롭이다 (불변 조건 3). 팀장의 OpenAI API로 보낸다.
 """
 
 import json

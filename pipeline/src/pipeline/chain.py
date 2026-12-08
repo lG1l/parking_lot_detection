@@ -1,6 +1,6 @@
 """영상 하나와 입력 JSON 하나로 1~9단계의 명령을 차례로 돈다 (10-가, D-359). 명령의 진입점이다.
 
-실행 (pipeline/ 폴더에서. --env-file이 .env의 LLM_API_KEY를 환경변수로 넣어 준다):
+실행 (pipeline/ 폴더에서. --env-file이 .env의 OPENAI_API_KEY를 환경변수로 넣어 준다):
     uv run --env-file .env python -m pipeline.chain <영상> <입력 JSON> <YOLO 가중치> <비식별화 모델 폴더> <출력 폴더>
 
 작업 셋을 차례로 돈다: 정지 장면 → 후보 탐지 + VLM → 상위 후보 가리기.

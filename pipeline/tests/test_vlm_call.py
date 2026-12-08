@@ -1,17 +1,13 @@
 import json
 
-import httpx
 import numpy as np
-import openai
 import pytest
 
 from pipeline.candidates.s1_base.inputs import AnalysisInput
 from pipeline.vlm.call import (
-    FALLBACK_MODEL,
     FormatError,
     from_responses,
     parse_score,
-    send_with_fallback,
     to_responses_request,
 )
 from pipeline.vlm.frames import CandidateFrames, VlmFrame
@@ -117,50 +113,6 @@ def test_정상_응답에서_점수와_근거를_읽는다():
 def test_형식이_틀린_응답은_형식_오류다(response):
     with pytest.raises(FormatError):
         parse_score(response)
-
-
-def _rejected(message: str) -> openai.BadRequestError:
-    response = httpx.Response(400, request=httpx.Request("POST", "https://example.invalid"))
-    return openai.BadRequestError(message, response=response, body=None)
-
-
-def _raising(error: Exception):
-    def send(request: dict) -> dict:
-        raise error
-
-    return send
-
-
-MEDIA_LIMIT = "Error code: 400 - media inputs exceed the remaining encoded media budget"
-
-
-def test_사진_한도로_거절되면_모델_이름만_바꿔_다시_보낸다():
-    sent = []
-
-    def fallback(request: dict) -> dict:
-        sent.append(request)
-        return {"ok": True}
-
-    request = {"model": "bedrock-gpt-6-luna", "messages": ["m"]}
-    assert send_with_fallback(request, _raising(_rejected(MEDIA_LIMIT)), fallback) == {"ok": True}
-    assert sent == [{"model": FALLBACK_MODEL, "messages": ["m"]}]
-    assert request["model"] == "bedrock-gpt-6-luna"  # 원래 요청은 바꾸지 않는다
-
-
-def test_다른_거절이나_다시_보낼_곳이_없으면_오류를_그대로_올린다():
-    def fallback(request: dict) -> dict:
-        raise AssertionError("다시 보내면 안 된다")
-
-    with pytest.raises(openai.BadRequestError):
-        send_with_fallback({}, _raising(_rejected("Error code: 400 - invalid tool")), fallback)
-    with pytest.raises(openai.BadRequestError):
-        send_with_fallback({}, _raising(_rejected(MEDIA_LIMIT)), None)
-
-
-def test_거절이_없으면_다시_보내지_않는다():
-    assert send_with_fallback({}, lambda request: {"ok": 1}, _raising(AssertionError())) == {
-        "ok": 1
-    }
 
 
 def test_채팅_형식_요청을_Responses_형식으로_바꾼다():

@@ -9,7 +9,7 @@ AWS 클라이언트는 이 파일의 main()에서만 만든다. 자격 증명은
 AWS 모드는 할 일 없이 대기 시간이 지나면 SQS·DB를 한 번 더 보고 OS를 종료한다 (마-3, idle.py).
 
 실행 (pipeline/ 폴더에서. APP_MODE·DATABASE_URL은 backend/.env와 같은 값이다. Ctrl+C로 끝낸다.
-stage2는 VLM을 부르므로 --env-file로 .env의 LLM_API_KEY를 넣어 준다):
+stage2는 VLM을 부르므로 --env-file로 .env의 OPENAI_API_KEY를 넣어 준다):
     uv run --env-file .env python -m pipeline.worker.main <YOLO 가중치> <비식별화 모델 폴더>
 
 쓰는 자리와 순서는 backend의 가짜 워커(backend/local/fake_worker.py)와 같다.
