@@ -13,8 +13,8 @@ import numpy as np
 from pipeline.candidates.s1_base.inputs import AnalysisInput
 from pipeline.vlm.frames import JPEG_QUALITY, CandidateFrames, Rect, to_crop_bbox, to_crop_point
 
-# 점수 호출의 모델. 시연 두 입력의 후보 전체로 gpt-6-luna와 견줘 확정했다 (D-408). OpenAI API의 이름이다
-MODEL = "gpt-6.1-sol"
+# 점수 호출의 모델. OpenAI API의 이름이다. 2026-12-09 팀장 지시로 gpt-6.1-sol(D-408)에서 바꿨다. 명세에는 아직 없다
+MODEL = "gpt-6.2-astra"
 
 # VLM 점수 척도 (01장 1.6)
 SCORE_MIN = 0
@@ -24,7 +24,8 @@ SCORE_MAX = 100
 TEMPERATURE = 0
 
 # 추론 세기. 정하지 않으면 보내는 곳의 기본값으로 돌아 점수가 곳마다 달라진다 (2026-12-02 팀장, 결정 번호는 아직 없다)
-REASONING_EFFORT = "high"
+# 2026-12-09 팀장 지시로 high에서 medium으로 바꿨다
+REASONING_EFFORT = "medium"
 
 # 점수 제출 도구의 이름
 TOOL_NAME = "submit_score"
