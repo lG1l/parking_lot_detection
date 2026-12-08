@@ -41,6 +41,7 @@ from pipeline.chain import (
     run_score_job,
 )
 from pipeline.deidentify.clips import even_rect
+from pipeline.timing import record
 from pipeline.vlm.call import KEY_ENV
 from pipeline.vlm.score import ANSWERS_NAME, SCORES_NAME
 from pipeline.worker import db, s3_store
@@ -153,7 +154,7 @@ def run_analysis(
 ) -> None:
     """입력 JSON을 쓰고 후보 탐지 + VLM 점수를 돈다. 작업 폴더에 후보 목록·점수 파일이 생긴다."""
     out_dir = job_dir(storage, job_id)
-    with stopping_at("분석"):
+    with record.span("stage2.analysis"), stopping_at("분석"):
         input_path = write_input_json(out_dir, vehicle, damage)
         run_analysis_job(
             str(raw_video_path(storage, job.s3_key)),
@@ -185,7 +186,7 @@ def make_clips(
     out_dir = job_dir(storage, job_id)
     ids = db.candidate_ids(engine, job_id)
     numbers = {clip.id: candidate_number(ids, clip.candidate_id) for clip in clips}
-    with stopping_at("클립"):
+    with record.span("stage2.clips", n=len(clips)), stopping_at("클립"):
         run_masking_job(
             str(raw_video_path(storage, job.s3_key)),
             str(out_dir / INPUT_NAME),
@@ -199,7 +200,8 @@ def make_clips(
             target = masked_path(storage, key)
             target.parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(clip_source_path(out_dir, numbers[clip.id]), target)
-            s3_store.upload_masked(mode.store, storage, key)
+            with record.span("deid.upload", clip=numbers[clip.id]):
+                s3_store.upload_masked(mode.store, storage, key)
             db.finish_clip(engine, clip.id, key)
     return len(clips)
 
@@ -218,11 +220,12 @@ def write_results(
     ready로 바꾼 뒤에는 멈추지 않고 다음 묶음(묶음 2)을 준비한다 (D-439).
     """
     out_dir = job_dir(storage, job_id)
-    with stopping_at("결과 쓰기"):
+    with record.span("stage2.db"), stopping_at("결과 쓰기"):
         rows = merge_rows(
             read_jsonl(out_dir / DIR_CANDIDATES / CANDIDATES_NAME),
             read_jsonl(out_dir / DIR_SCORES / SCORES_NAME),
         )
+        record.info("candidates", len(rows))
         if not rows:
             # 후보 0건은 클립을 만들 것이 없어 ready를 거치지 않는다 (전이 14, 다-6)
             db.finish_stage2_exhausted(engine, job_id)
@@ -234,6 +237,7 @@ def write_results(
         db.insert_candidates(engine, job_id, rows, crop_bbox, READY_BATCHES, BATCH_SIZE)
     clip_count = make_clips(engine, storage, job_id, job, model_dir, mode, models)
     db.finish_stage2_ready(engine, job_id)
+    record.mark("stage2.ready")
     failed = sum(row["list_kind"] == "parse_failed" for row in rows)
     print(
         f"job {job_id}: stage2 → ready (후보 {len(rows)}: main {len(rows) - failed}, "
@@ -247,7 +251,7 @@ def write_results(
 # ---- 이어서 하기 (D-363 라-7·라-9·라-12·라-13) ----
 def prepare_job(storage: Path, job_id: int, job, vehicle: dict, damage: dict, mode: Mode) -> None:
     """순서 1: 원본을 준비하고 input.json을 DB의 값으로 다시 쓴다. 작업 폴더가 비어 있어도 된다."""
-    with stopping_at("준비"):
+    with record.span("stage2.prepare"), stopping_at("준비"):
         s3_store.prepare_raw(mode.store, storage, job.s3_key)
         write_input_json(job_dir(storage, job_id), vehicle, damage)
 
@@ -304,7 +308,7 @@ def resume_analysis(
         )
         s3_store.upload_resume_file(mode.store, candidates_path, candidates_key)
 
-    with stopping_at("분석"):
+    with record.span("stage2.analysis"), stopping_at("분석"):
         # 답 파일은 탐지보다 먼저 가져온다. 탐지 도중에 확정된 후보가 저장된 답을 쓴다 (D-436 결정 6)
         if not s3_store.fetch_resume_file(mode.store, answers_key, answers_path):
             # 버킷에 있는 것이 기준이다. 올리지 못한 채 작업 폴더에만 남은 답은 쓰지 않는다
@@ -341,6 +345,7 @@ def resume_clips(
     db.reset_running_clips(engine, job_id)
     clip_count = make_clips(engine, storage, job_id, job, model_dir, mode, models)
     db.finish_stage2_ready(engine, job_id)
+    record.mark("stage2.ready")
     print(f"job {job_id}: stage2 → ready (클립부터 이었다, 클립 {clip_count})", flush=True)
     run_next_batch(engine, storage, job_id, job, model_dir, mode, models)
 
@@ -402,12 +407,13 @@ def handle_stage2(
 
     print(f"job {job_id}: 2단계 시작", flush=True)
     try:
-        if mode.resume:
-            resume_stage2(engine, storage, job_id, job, weights_path, model_dir, mode, models)
-        else:
-            vehicle, damage = db.read_inputs(engine, job_id)
-            run_analysis(storage, job_id, job, vehicle, damage, weights_path, models)
-            write_results(engine, storage, job_id, job, model_dir, models=models)
+        with record.span("stage2"):
+            if mode.resume:
+                resume_stage2(engine, storage, job_id, job, weights_path, model_dir, mode, models)
+            else:
+                vehicle, damage = db.read_inputs(engine, job_id)
+                run_analysis(storage, job_id, job, vehicle, damage, weights_path, models)
+                write_results(engine, storage, job_id, job, model_dir, models=models)
     except StoppedError as e:
         if mode.resume:
             raise  # AWS 모드에서는 고리가 오류 종류를 갈라 다시 돌리거나 failed로 바꾼다 (라-6)

@@ -41,6 +41,19 @@ def job_dir(storage: Path, job_id: int) -> Path:
     return storage / "scratch" / "pipeline" / "worker" / "jobs" / str(job_id)
 
 
+def timing_dir(storage: Path) -> Path:
+    """로컬 모드에서 처리 시간 기록을 두는 폴더 (D-449 다)."""
+    return storage / "scratch" / "pipeline" / "timing"
+
+
+def aws_timing_dir() -> Path:
+    """AWS 모드에서 처리 시간 기록을 두는 폴더. 워커를 돌리는 사용자의 홈 아래다 (D-449 다).
+
+    저장소 폴더 밖이라 배포가 저장소를 새로 받아도 지워지지 않는다.
+    """
+    return Path.home() / "timing"
+
+
 def masked_clip_key(video_id: int, clip_id: int) -> str:
     """가린 후보 클립의 키 (candidate_clips.masked_s3_key). clip_id는 클립 행의 id다."""
     return f"videos/{video_id}/clips/{clip_id}.mp4"

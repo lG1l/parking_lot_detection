@@ -12,6 +12,8 @@ LONG_POLL_SECONDS = 20
 
 # 받은 횟수를 담은 속성 이름. 받을 때 달라고 해야 함께 온다
 RECEIVE_COUNT_ATTRIBUTE = "ApproximateReceiveCount"
+# SQS가 메시지를 받아 둔 시각을 담은 속성 이름. 값은 유닉스 밀리초다 (처리 시간 기록에 쓴다, D-449)
+SENT_ATTRIBUTE = "SentTimestamp"
 
 
 def delete_message(client, queue_url: str, receipt_handle: str) -> None:
@@ -21,8 +23,10 @@ def delete_message(client, queue_url: str, receipt_handle: str) -> None:
 
 def receive_one(
     client, queue_url: str, wait_seconds: int = LONG_POLL_SECONDS
-) -> tuple[str, int, str, int] | None:
-    """메시지 하나를 받아 (영수증 값, 작업 번호, 종류, 받은 횟수)를 준다. 없으면 None이다.
+) -> tuple[str, int, str, int, float | None] | None:
+    """메시지 하나를 받아 (영수증 값, 작업 번호, 종류, 받은 횟수, 보낸 시각)을 준다. 없으면 None이다.
+
+    보낸 시각은 유닉스 초다. 속성이 오지 않았으면 None이다 (기록에만 쓰므로 없어도 처리는 한다).
 
     한 번에 하나만 받는다. 여러 개를 받으면 나머지가 처리를 기다리다 가시성 제한 시간을 넘겨
     다시 전달된다 (라-4). 본문을 못 읽는 메시지는 한 줄 찍고 지운 뒤 None을 준다.
@@ -31,7 +35,7 @@ def receive_one(
         QueueUrl=queue_url,
         MaxNumberOfMessages=1,
         WaitTimeSeconds=wait_seconds,
-        MessageSystemAttributeNames=[RECEIVE_COUNT_ATTRIBUTE],
+        MessageSystemAttributeNames=[RECEIVE_COUNT_ATTRIBUTE, SENT_ATTRIBUTE],
     )
     messages = response.get("Messages", [])
     if not messages:
@@ -45,4 +49,6 @@ def receive_one(
         delete_message(client, queue_url, receipt_handle)
         return None
     receive_count = int(message["Attributes"][RECEIVE_COUNT_ATTRIBUTE])
-    return receipt_handle, *parsed, receive_count
+    sent_ms = message["Attributes"].get(SENT_ATTRIBUTE)
+    sent_sec = int(sent_ms) / 1000 if sent_ms else None
+    return receipt_handle, *parsed, receive_count, sent_sec

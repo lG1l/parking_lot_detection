@@ -1,6 +1,7 @@
 """pipeline 워커(10-나·10-다, D-361·D-362)의 폴더 큐와 상태별 분기. 영상·모델·DB 없이 돈다."""
 
 import json
+import time
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -12,6 +13,7 @@ from moto import mock_aws
 
 from pipeline.deidentify.clips import ClipError
 from pipeline.still import StillError
+from pipeline.timing import record
 from pipeline.vlm.call import KEY_ENV
 from pipeline.vlm.frames import load_clips
 from pipeline.vlm.score import read_answers
@@ -32,6 +34,30 @@ REGION = "ap-northeast-2"
 )
 def test_parse_message(content, expected):
     assert folder_queue.parse_message(content) == expected
+
+
+def _timing(storage):
+    """처리 시간 기록을 켠 값. 기록 폴더는 로컬 모드의 자리다."""
+    return main.Timing(paths.timing_dir(storage), "abc1234")
+
+
+def _timing_record(storage, job_id=42):
+    """워커가 남긴 기록 파일의 (전체 글자, 줄 이름 목록). 경로·키가 기록에 없는 것도 확인한다."""
+    # 기록기가 오류로 스스로 꺼지지 않았다
+    assert record.last_error() is None
+    text = (paths.timing_dir(storage) / f"job{job_id}.jsonl").read_text()
+    assert str(storage) not in text
+    assert "videos/" not in text
+    lines = [json.loads(line) for line in text.splitlines()]
+    return lines, [line.get("name") for line in lines]
+
+
+def test_read_timing_by_env(tmp_path, monkeypatch):
+    # 설정이 "1"일 때만 켠다. 없으면 꺼짐이다
+    monkeypatch.delenv(main.TIMING_ENV, raising=False)
+    assert main.read_timing(tmp_path) is None
+    monkeypatch.setenv(main.TIMING_ENV, "1")
+    assert main.read_timing(tmp_path).folder == tmp_path
 
 
 def _put(queue_dir, name, job_id, kind):
@@ -159,7 +185,7 @@ def test_open_worker_models_gives_none_when_models_do_not_open(monkeypatch):
     assert main.open_worker_models("w.pt", "models") is None
 
 
-def test_stage2_passes_models_to_analysis_and_masking(tmp_path, monkeypatch):
+def test_stage2_passes_models_to_analysis_and_masking(tmp_path, monkeypatch, timing_lines):
     seen = {}
     models = object()
     job = SimpleNamespace(video_id=7, s3_key="videos/7/original.mp4")
@@ -183,6 +209,10 @@ def test_stage2_passes_models_to_analysis_and_masking(tmp_path, monkeypatch):
     stage2.run_analysis(tmp_path, 42, job, {}, {}, "w.pt", models)
     assert stage2.make_clips(None, tmp_path, 42, job, "models", models=models) == 1
     assert seen == {"analysis": models, "masking": models}
+    # 처리 시간 기록: 분석, 클립 만들기(n = 클립 수), 클립별 올리기(clip = 후보 번호)
+    spans = {line["name"]: line for line in timing_lines()}
+    assert set(spans) == {"stage2.analysis", "stage2.clips", "deid.upload"}
+    assert (spans["stage2.clips"]["n"], spans["deid.upload"]["clip"]) == (1, 1)
 
 
 # ---- stage2 (10-다, D-362) ----
@@ -313,6 +343,8 @@ def test_poll_once_stage2_by_status(
     assert main.poll_once(None, tmp_path, "w.pt", "models") is True
 
     assert calls == {"analysis": analysis_calls, "start": analysis_calls, "ended": ended}
+    # 처리 시간 기록을 켜지 않았으면 폴더도 생기지 않는다 (D-449 가)
+    assert not paths.timing_dir(tmp_path).exists()
     assert (queue / "taken" / "1-42-stage2.json").exists() is not deleted
     assert not (queue / "1-42-stage2.json").exists()
 
@@ -347,11 +379,13 @@ def test_sqs_receive_and_delete():
     ]
     client.send_message(QueueUrl=queue_url, MessageBody='{"job_id": 42, "kind": "stage1"}')
 
-    _, job_id, kind, receive_count = sqs_queue.receive_one(client, queue_url, 0)
+    _, job_id, kind, receive_count, sent_sec = sqs_queue.receive_one(client, queue_url, 0)
     assert (job_id, kind, receive_count) == (42, "stage1", 1)
+    # 보낸 시각은 유닉스 초다 (밀리초 그대로면 1000배 크다)
+    assert abs(sent_sec - time.time()) < 60
 
     # 지우지 않고 다시 받으면 받은 횟수가 는다
-    receipt_handle, _, _, receive_count = sqs_queue.receive_one(client, queue_url, 0)
+    receipt_handle, _, _, receive_count, _ = sqs_queue.receive_one(client, queue_url, 0)
     assert receive_count == 2
 
     sqs_queue.delete_message(client, queue_url, receipt_handle)
@@ -519,9 +553,15 @@ def test_resume_stage2_from_empty_bucket(tmp_path, monkeypatch):
     calls = _resume_setup(monkeypatch, "stage1_done", [])
     mode = s3_store.Mode(store, resume=True)
 
-    assert stage2.handle_stage2(None, tmp_path, 42, "w.pt", "models", mode) is True
+    def handle():
+        return stage2.handle_stage2(None, tmp_path, 42, "w.pt", "models", mode)
+
+    # 실제 AWS 실행이 지나는 길이다. 처리 시간 기록을 연 채로 돈다
+    assert main.timed_message(_timing(tmp_path), 42, "stage2", None, handle) is True
 
     assert calls == ["analysis(use_saved=True, answers=False)", "write_results"]
+    _, names = _timing_record(tmp_path)
+    assert {"msg", "stage2", "stage2.prepare", "stage2.analysis"} <= set(names)
     assert paths.raw_video_path(tmp_path, RAW_KEY).read_bytes() == b"video"
     _assert_detected_uploaded(store)
 
@@ -620,9 +660,16 @@ def test_resume_stage2_with_candidate_rows(tmp_path, monkeypatch, status):
     calls = _resume_setup(monkeypatch, status, [41, 42])
     mode = s3_store.Mode(store, resume=True)
 
-    assert stage2.handle_stage2(None, tmp_path, 42, "w.pt", "models", mode) is True
+    def handle():
+        return stage2.handle_stage2(None, tmp_path, 42, "w.pt", "models", mode)
+
+    # 고리가 하듯 처리 시간 기록을 연 채로 돈다
+    assert main.timed_message(_timing(tmp_path), 42, "stage2", None, handle) is True
 
     assert calls == ["reset", "clips", "ready", *NEXT_BATCH_CALLS]
+    _, names = _timing_record(tmp_path)
+    assert {"msg", "stage2", "stage2.prepare", "stage2.ready"} <= set(names)
+    assert "msg.sent" not in names
     tracks_path = paths.job_dir(tmp_path, 42) / stage2.DIR_TRACKS / stage2.TRACKS_NAME
     assert tracks_path.read_text() == "tracks\n"
 
@@ -665,7 +712,7 @@ def _fail_second_clips(monkeypatch, calls):
     monkeypatch.setattr(stage2, "make_clips", fake_make_clips)
 
 
-def test_write_results_readies_batch1_then_prepares_batch2(tmp_path, monkeypatch):
+def test_write_results_readies_batch1_then_prepares_batch2(tmp_path, monkeypatch, timing_lines):
     # 묶음 1에만 번호를 매겨 클립을 만들고 ready로 바꾼 뒤, 이어서 다음 묶음을 준비한다 (D-439)
     calls = _resume_setup(monkeypatch, "stage2_running", [], fake_write=False)
     _write_result_files(tmp_path)
@@ -674,6 +721,9 @@ def test_write_results_readies_batch1_then_prepares_batch2(tmp_path, monkeypatch
     stage2.write_results(None, tmp_path, 42, job, "models")
 
     assert calls == ["insert_candidates(batches=1)", "clips", "ready", *NEXT_BATCH_CALLS]
+    lines = timing_lines()
+    assert [line["name"] for line in lines] == ["candidates", "stage2.db", "stage2.ready"]
+    assert lines[0]["value"] == 1
 
 
 def test_stage2_local_keeps_message_when_batch2_fails(tmp_path, monkeypatch):
@@ -699,10 +749,16 @@ def test_stage2_aws_raises_when_batch2_fails(tmp_path, monkeypatch):
     _fail_second_clips(monkeypatch, calls)
     mode = s3_store.Mode(store, resume=True)
 
+    def handle():
+        return stage2.handle_stage2(None, tmp_path, 42, "w.pt", "models", mode)
+
     with pytest.raises(stage2.StoppedError, match="클립"):
-        stage2.handle_stage2(None, tmp_path, 42, "w.pt", "models", mode)
+        main.timed_message(_timing(tmp_path), 42, "stage2", None, handle)
 
     assert calls == ["reset", "clips", "ready"]
+    # 예외로 끝나도 기록 파일은 남고, 그때까지의 구간이 들어 있다 (D-449 라)
+    _, names = _timing_record(tmp_path)
+    assert {"msg", "stage2", "stage2.ready"} <= set(names)
 
 
 @mock_aws
@@ -772,8 +828,10 @@ def _sqs_queue_with(body, received_before=0):
     return client, queue_url
 
 
-def _poll_aws(client, queue_url, tmp_path, mode):
-    return main.poll_aws_once(None, tmp_path, client, queue_url, "w.pt", "models", mode, 0)
+def _poll_aws(client, queue_url, tmp_path, mode, timing=None):
+    return main.poll_aws_once(
+        None, tmp_path, client, queue_url, "w.pt", "models", mode, 0, timing=timing
+    )
 
 
 @mock_aws
@@ -868,9 +926,17 @@ def test_poll_aws_once_keeps_message_on_upload_error(tmp_path, monkeypatch):
     monkeypatch.setattr(main, "read_video_info", lambda video_path: {})
     mode = s3_store.Mode(s3_store.S3Store(s3_client, "p"), resume=True)
 
-    assert _poll_aws(client, queue_url, tmp_path, mode) is True
+    assert _poll_aws(client, queue_url, tmp_path, mode, _timing(tmp_path)) is True
 
     assert writes == []
+    # 처리 시간 기록: 올리다 멈췄어도 그때까지의 줄이 남는다 (D-449 라)
+    lines, names = _timing_record(tmp_path)
+    assert lines[0]["kind"] == "stage1"
+    assert lines[0]["commit"] == "abc1234"
+    assert {"msg.received", "msg.sent", "msg", "stage1", "stage1.fetch", "stage1.still"} <= set(
+        names
+    )
+    assert "stage1.db" not in names
     # 원본은 내려받았고, 메시지는 남아 받은 횟수 2로 다시 온다
     assert paths.raw_video_path(tmp_path, RAW_KEY).read_bytes() == b"video"
     assert sqs_queue.receive_one(client, queue_url, 0)[3] == 2
