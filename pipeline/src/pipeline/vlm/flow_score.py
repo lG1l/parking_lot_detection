@@ -18,6 +18,7 @@ from pipeline.candidates.s1_base.roi import build_roi
 from pipeline.candidates.s3_tracks.track_preview import make_track_preview
 from pipeline.candidates.s5_clips.candidate_list import CANDIDATES_FILE
 from pipeline.candidates.s5_clips.flow_candidates import new_flow_judge, write_results
+from pipeline.timing import record
 from pipeline.vlm.call import KEY_ENV, CallError, Send, has_photo, make_send
 from pipeline.vlm.frame_keep import (
     PATH_HELD,
@@ -52,7 +53,8 @@ def finish_scores(
     """
     if on_detected is not None:
         on_detected()
-    results = run.collect()
+    with record.span("vlm.collect"):
+        results = run.collect()
     write_ranked(clips, results, scores_dir)
 
 
@@ -102,6 +104,7 @@ def run_flow_analysis(
             pending.end_sec,
             pending.frame_count,
             lambda: build_request(pending.make(), data, crop.rect),
+            pending.path,
         )
 
     keep = FrameKeep(decoder_count=waiting_chunk_count(chunk_crop_bytes(crop)))

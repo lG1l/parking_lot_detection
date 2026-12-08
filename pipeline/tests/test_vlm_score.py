@@ -18,6 +18,9 @@ from pipeline.vlm.score import (
 )
 
 CROP_RECT = (470, 232, 1765, 960)
+# 처리 시간 기록기를 연 채로 돌린다 (D-449)
+pytestmark = pytest.mark.usefixtures("timing_lines")
+
 BLACK = np.zeros((8, 8, 3), dtype=np.uint8)
 
 
@@ -131,7 +134,7 @@ def _numbered_request(candidate: CandidateFrames) -> dict:
     return {"number": candidate.number}
 
 
-def test_끝나는_순서가_달라도_결과는_번호순이다(tmp_path):
+def test_끝나는_순서가_달라도_결과는_번호순이다(tmp_path, timing_lines):
     others_written = threading.Event()
     written = []
 
@@ -152,6 +155,10 @@ def test_끝나는_순서가_달라도_결과는_번호순이다(tmp_path):
     answers = _answers(tmp_path)
     assert answers[-1]["vlm_score"] == 10  # 후보 1이 맨 나중에 적혔다
     assert _clips(answers) == CLIPS
+    # 처리 시간 기록: 후보마다 구간 이름 하나에 한 줄이고 후보 번호가 붙는다 (D-449)
+    lines = timing_lines()
+    for name in ("vlm.slot_wait", "vlm.request", "vlm.call", "vlm.write"):
+        assert sorted(line["cand"] for line in lines if line["name"] == name) == [1, 2, 3]
 
 
 def test_한_후보가_오류여도_나머지_답은_남고_모을_때_오류가_올라온다(tmp_path):

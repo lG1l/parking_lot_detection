@@ -13,6 +13,9 @@ from pipeline.vlm.frame_keep import (
     waiting_chunk_count,
 )
 
+# 처리 시간 기록기를 연 채로 돌린다 (D-449)
+pytestmark = pytest.mark.usefixtures("timing_lines")
+
 GB = 1024**3
 
 

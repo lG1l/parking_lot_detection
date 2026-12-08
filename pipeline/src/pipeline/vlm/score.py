@@ -27,6 +27,7 @@ from pipeline.candidates.s1_base.crop import CropError
 from pipeline.candidates.s1_base.inputs import InputError, load_input
 from pipeline.candidates.s1_base.preview import video_size
 from pipeline.candidates.s1_base.roi import RoiError, build_roi
+from pipeline.timing import record
 from pipeline.vlm.call import (
     KEY_ENV,
     CallError,
@@ -166,8 +167,11 @@ class ScoreRun:
         end_sec: float,
         frame_count: int,
         make_request: Callable[[], dict],
+        path: str | None = None,
     ) -> None:
         """후보 하나를 맡긴다. make_request는 VLM 스레드에서 불린다.
+
+        path는 프레임을 꺼낸 경로다. 처리 시간 기록의 요청 만들기 줄에만 쓴다 (D-449).
 
         끝나지 않은 후보가 상한이면 하나가 끝날 때까지 기다린다.
         이 묶음은 make_request를 쥐지 않는다. 호출이 끝나면 요청과 그 안의 프레임이 놓인다.
@@ -176,20 +180,34 @@ class ScoreRun:
             self._items.append((number, CandidateScore(*self._saved[(start_sec, end_sec)], 0, 0)))
             return
         label = f"{self._name(number)} · {start_sec:g}~{end_sec:g}초 · 판정 프레임 {frame_count}장"
-        self._slots.acquire()
-        future = self._pool.submit(self._call, start_sec, end_sec, label, make_request)
+        with record.span("vlm.slot_wait", cand=number):
+            self._slots.acquire()
+        future = self._pool.submit(
+            self._call, number, start_sec, end_sec, label, make_request, path
+        )
         self._items.append((number, future))
 
     def _call(
-        self, start_sec: float, end_sec: float, label: str, make_request: Callable[[], dict]
+        self,
+        number: int,
+        start_sec: float,
+        end_sec: float,
+        label: str,
+        make_request: Callable[[], dict],
+        path: str | None,
     ) -> CandidateScore:
         """VLM 스레드에서 돈다: 요청 만들기 → 호출 → 답 한 줄 적기."""
         try:
-            result = score_candidate(make_request(), self._send, label)
-            with self._write_lock:
-                path = append_answer(self._out_dir, start_sec, end_sec, result)
+            request_keys = {"cand": number} if path is None else {"cand": number, "path": path}
+            with record.span("vlm.request", **request_keys):
+                request = make_request()
+            with record.span("vlm.call", cand=number):
+                result = score_candidate(request, self._send, label)
+            # 다른 후보의 답 적기를 기다린 시간도 여기에 든다
+            with record.span("vlm.write", cand=number), self._write_lock:
+                answers_path = append_answer(self._out_dir, start_sec, end_sec, result)
                 if self._on_answer is not None:
-                    self._on_answer(path)
+                    self._on_answer(answers_path)
             return result
         finally:
             self._slots.release()
