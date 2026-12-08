@@ -43,6 +43,7 @@ from pipeline.deidentify.clips import (
     iter_clip_frames,
     video_fps,
 )
+from pipeline.timing import record
 from pipeline.vlm.frames import load_clips
 
 # 얼굴·번호판을 탐지하는 fps. 원본의 모든 프레임(30fps)을 모델에 넣으면 처리 시간이 길다.
@@ -303,8 +304,9 @@ def prepare_frame(detector, image: np.ndarray, crop: Rect) -> Prepared:
     같이 돌려주는 크기는 여백을 붙인 정사각형의 (폭, 높이)다. 모델이 박스를 이 크기의 좌표로 되돌린다.
     분석 크롭의 크기나 모델 입력 크기를 주면 박스가 통째로 어긋난다.
     """
-    square = make_model_input(image, crop)
-    return detector.preprocess(square), square.size
+    with record.span("deid.prepare"):
+        square = make_model_input(image, crop)
+        return detector.preprocess(square), square.size
 
 
 def _is_out_of_memory(error: RuntimeError) -> bool:
@@ -411,9 +413,11 @@ def iter_batched(
     def flush() -> list[tuple]:
         started = time.perf_counter()
         # 받은 순서대로 꺼낸다. 아직 안 끝난 줄이기는 여기서 기다린다 (스레드의 오류도 여기서 올라온다)
-        prepared = [future.result() for _, future in held if future is not None]
+        with record.span("deid.prepare_wait"):
+            prepared = [future.result() for _, future in held if future is not None]
         waited = time.perf_counter()
-        results = iter(detect_many(prepared))
+        with record.span("deid.model", n=len(prepared)):
+            results = iter(detect_many(prepared))
         stats.prepare_wait_sec += waited - started
         stats.model_sec += time.perf_counter() - waited
         done = [(frame, None if future is None else next(results)) for frame, future in held]
@@ -423,7 +427,8 @@ def iter_batched(
     source = iter(items)
     while True:
         started = time.perf_counter()
-        item = next(source, None)
+        with record.span("deid.frame_wait"):
+            item = next(source, None)
         stats.frame_wait_sec += time.perf_counter() - started
         if item is None:
             break

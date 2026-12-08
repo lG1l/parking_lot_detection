@@ -1,9 +1,12 @@
 """8-다 가리기 (D-347). 영상·모델 없이 돈다."""
 
+from types import SimpleNamespace
+
 import numpy as np
 import pytest
 
 from pipeline.deidentify import mask
+from pipeline.deidentify.clips import ClipFrame
 from pipeline.deidentify.mask import (
     blur_box,
     blur_sigma,
@@ -13,6 +16,9 @@ from pipeline.deidentify.mask import (
     mask_frame,
     to_display_box,
 )
+
+# 처리 시간 기록기를 연 채로 돌린다 (D-449)
+pytestmark = pytest.mark.usefixtures("timing_lines")
 
 # 보여줄 크롭 (1차_보임_1변, 짝수로 맞춘 값). 크기 924×520
 DISPLAY = (655, 336, 1579, 856)
@@ -103,3 +109,50 @@ def test_whole_person_box_is_blurred_at_two_thirds_of_face_strength(monkeypatch)
     mask_frame(image, dets, (0, 0, 200, 200))
 
     assert sigmas == [pytest.approx(30), pytest.approx(20)]
+
+
+def test_run_mask_records_one_line_per_frame_read_blurred_and_written(
+    tmp_path, monkeypatch, timing_lines
+):
+    """영상·ffmpeg 없이 run_mask를 돌려 처리 시간 기록의 줄 수를 본다 (D-449)."""
+    # 후보 1은 10~11초, 후보 2는 11~12초. 11초 프레임은 두 후보에 다 들어간다
+    frames = [
+        ClipFrame(10.0, np.zeros((40, 60, 3), np.uint8), [1]),
+        ClipFrame(11.0, np.zeros((40, 60, 3), np.uint8), [1, 2]),
+        ClipFrame(12.0, np.zeros((40, 60, 3), np.uint8), [2]),
+    ]
+    written: list[str] = []
+
+    class FakeWriter:
+        def __init__(self, out_path, *args):
+            self.out_path = out_path
+
+        def write(self, image):
+            written.append(self.out_path)
+
+        def close(self):
+            pass
+
+    display = SimpleNamespace(rect=(0, 0, 60, 40))
+    monkeypatch.setattr(mask, "video_size", lambda path: (60, 40))
+    monkeypatch.setattr(mask, "video_fps", lambda path: 30.0)
+    monkeypatch.setattr(mask, "load_input", lambda *args: None)
+    monkeypatch.setattr(mask, "build_roi", lambda *args: SimpleNamespace(display=display))
+    monkeypatch.setattr(mask, "load_clips", lambda path: [(10.0, 11.0), (11.0, 12.0)])
+    monkeypatch.setattr(mask, "load_boxes", lambda path: {f.time_sec: [] for f in frames})
+    monkeypatch.setattr(mask, "iter_clip_frames", lambda *args: iter(frames))
+    monkeypatch.setattr(mask, "H264Writer", FakeWriter)
+
+    mask.run_mask("v.mp4", "in.json", "candidates.jsonl", "boxes.jsonl", str(tmp_path), None)
+
+    lines = timing_lines()
+
+    def clips_of(name: str) -> list:
+        return [line.get("clip") for line in lines if line["name"] == name]
+
+    assert len(written) == 4
+    assert clips_of("mask.write") == [1, 1, 2, 2]  # 쓴 프레임 수만큼, 후보 번호가 붙는다
+    assert clips_of("mask.close") == [1, 2]
+    # 읽기와 흐리기는 프레임마다 한 줄이다. 한 프레임이 여러 후보에 들어가서 후보 번호는 붙이지 않는다
+    assert clips_of("mask.read") == [None] * 3
+    assert clips_of("mask.blur") == [None] * 3

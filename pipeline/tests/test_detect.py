@@ -17,6 +17,9 @@ from pipeline.deidentify.detect import (
     to_dets,
 )
 
+# 처리 시간 기록기를 연 채로 돌린다 (D-449)
+pytestmark = pytest.mark.usefixtures("timing_lines")
+
 # 보임_1변 입력의 분석 크롭 (원본 픽셀)
 CROP = (470, 232, 1765, 960)
 
@@ -225,7 +228,7 @@ def test_model_error_comes_up_as_is_and_leaves_no_thread():
     assert _stage_threads() == []
 
 
-def test_order_is_kept_through_reader_thread_and_pool():
+def test_order_is_kept_through_reader_thread_and_pool(timing_lines):
     detector = _FakeDetector()
     # 14장 가운데 1·4·7·10·13번째만 탐지한다 (30fps 영상의 10fps)
     flags = [(tag, tag % 3 == 1) for tag in range(1, 15)]
@@ -237,3 +240,10 @@ def test_order_is_kept_through_reader_thread_and_pool():
     assert [int(frame.image[10, 10, 0]) for frame, _ in results] == list(range(1, 15))
     assert [dets for _, dets in results] == [_dets_of(tag) if flag else None for tag, flag in flags]
     assert _stage_threads() == []
+    # 처리 시간 기록: 모델 호출 줄의 장수 합과 줄이기 줄 수가 탐지한 프레임 수와 같다 (D-449)
+    lines = timing_lines()
+    assert [line["n"] for line in lines if line["name"] == "deid.model"] == [4, 1]
+    assert sum(line["name"] == "deid.prepare" for line in lines) == 5
+    assert sum(line["name"] == "deid.prepare_wait" for line in lines) == 2
+    # 프레임 기다리기는 프레임 14장과 끝을 알리는 한 번이다
+    assert sum(line["name"] == "deid.frame_wait" for line in lines) == 15

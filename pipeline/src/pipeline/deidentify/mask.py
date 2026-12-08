@@ -34,6 +34,7 @@ from pipeline.deidentify.clips import (
     video_fps,
 )
 from pipeline.deidentify.detect import Det, DetectError, is_low, parse_numbers
+from pipeline.timing import record
 from pipeline.vlm.frames import load_clips
 
 # 모자이크 블러 세기 (01장 1.6, D-347 다-2). 시그마 = 박스 짧은 변 × 이 값.
@@ -170,25 +171,29 @@ def run_mask(
     writers: dict[int, H264Writer] = {}  # 지금 쓰고 있는 클립 (후보 번호 → ffmpeg)
     # 후보 번호 → [프레임 수, 흐린 얼굴 박스 수, 흐린 번호판 박스 수, 흐린 사람 전체 박스 수, 버린 박스 수]
     stats = {n: [0, 0, 0, 0, 0] for n in numbers}
-    for frame in iter_clip_frames(video_path, clips):
+    for frame in record.each("mask.read", iter_clip_frames(video_path, clips)):
         # iter_clip_frames는 넘겨준 목록 안의 순서(1부터)를 준다. 원래 후보 번호로 되돌린다
         frame_numbers = [numbers[i - 1] for i in frame.clip_numbers]
         cropped = frame.image[y1:y2, x1:x2]
-        counts = mask_frame(cropped, boxes_at(table, frame.time_sec), display)
+        with record.span("mask.blur"):
+            counts = mask_frame(cropped, boxes_at(table, frame.time_sec), display)
 
         for number in [n for n in writers if n not in frame_numbers]:
-            writers.pop(number).close()  # 이 프레임이 안 들어가는 후보는 끝났다
+            with record.span("mask.close", clip=number):
+                writers.pop(number).close()  # 이 프레임이 안 들어가는 후보는 끝났다
         for number in frame_numbers:
             if number not in writers:
                 out_path = os.path.join(out_dir, f"c{number:02d}.mp4")
                 writers[number] = H264Writer(out_path, size, fps, video_path, all_clips[number - 1])
-            writers[number].write(cropped)
+            with record.span("mask.write", clip=number):
+                writers[number].write(cropped)
             stat = stats[number]
             stat[0] += 1
             for i, count in enumerate(counts, start=1):
                 stat[i] += count
-    for writer in writers.values():
-        writer.close()
+    for number, writer in writers.items():
+        with record.span("mask.close", clip=number):
+            writer.close()
 
     for number in numbers:
         start, end = all_clips[number - 1]

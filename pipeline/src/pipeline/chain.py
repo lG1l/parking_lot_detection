@@ -26,6 +26,7 @@ from pipeline.deidentify.detect import DetectError, check_model_dir, load_detect
 from pipeline.deidentify.mask import MaskError, run_mask
 from pipeline.deidentify.track import TrackError, run_track
 from pipeline.still import StillError, open_yolo, run_still
+from pipeline.timing import record
 from pipeline.vlm.call import CallError
 from pipeline.vlm.flow_score import OnDetected, run_flow_analysis
 from pipeline.vlm.score import SCORES_NAME, OnAnswer, run_score
@@ -195,26 +196,29 @@ def run_masking_job(
     # 기존 명령은 후보 번호를 "1,2,3" 꼴의 글로 받는다
     numbers_text = ",".join(str(n) for n in numbers)
     # 확인용 영상은 사람이 눈으로 볼 때만 쓴다. 작업 경로에서는 만들지 않는다 (D-438)
-    run_detect(
-        video_path,
-        input_path,
-        candidates_path,
-        model_dir,
-        deid_dir,
-        numbers_text,
-        write_preview=False,
-        detector=models.detector if models else None,
-    )
+    with record.span("deid.detect"):
+        run_detect(
+            video_path,
+            input_path,
+            candidates_path,
+            model_dir,
+            deid_dir,
+            numbers_text,
+            write_preview=False,
+            detector=models.detector if models else None,
+        )
     tracks_path = os.path.join(out_dir, DIR_TRACKS, TRACKS_NAME)
-    run_track(video_path, model_dir, boxes_path, mask_boxes_path, tracks_path)
-    run_mask(
-        video_path,
-        input_path,
-        candidates_path,
-        mask_boxes_path,
-        os.path.join(out_dir, DIR_CLIPS),
-        numbers_text,
-    )
+    with record.span("deid.track"):
+        run_track(video_path, model_dir, boxes_path, mask_boxes_path, tracks_path)
+    with record.span("deid.mask"):
+        run_mask(
+            video_path,
+            input_path,
+            candidates_path,
+            mask_boxes_path,
+            os.path.join(out_dir, DIR_CLIPS),
+            numbers_text,
+        )
 
 
 def run_chain(

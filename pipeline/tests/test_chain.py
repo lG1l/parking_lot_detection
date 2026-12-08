@@ -8,6 +8,9 @@ import pytest
 from pipeline import chain
 from pipeline.vlm.call import CallError
 
+# 처리 시간 기록기를 연 채로 돌린다 (D-449)
+pytestmark = pytest.mark.usefixtures("timing_lines")
+
 # chain이 부르는 순서대로의 실행 함수 다섯 개. 후보 탐지와 VLM 점수는 작업 경로 하나가 됐다 (D-436)
 STEP_NAMES = [
     "run_still",
@@ -119,10 +122,13 @@ def test_score_error_stops_chain(tmp_path, monkeypatch, fake_steps):
     assert [name for name, _ in fake_steps] == STEP_NAMES[:2]
 
 
-def test_masking_job_turns_off_preview_video(tmp_path, fake_steps):
+def test_masking_job_turns_off_preview_video(tmp_path, fake_steps, timing_lines):
     # 작업 경로는 확인용 영상 cNN_boxes.mp4를 만들지 않는다 (D-438)
     chain.run_masking_job("v.mp4", "in.json", "models", str(tmp_path), [1, 2])
     assert fake_steps.kwargs["run_detect"] == {"write_preview": False, "detector": None}
+    # 처리 시간 기록: 비식별화 세 구간이 차례로 한 줄씩이다 (D-449)
+    names = [line["name"] for line in timing_lines()]
+    assert names == ["deid.detect", "deid.track", "deid.mask"]
 
 
 def test_jobs_pass_given_models_to_steps(tmp_path, monkeypatch, fake_steps):
