@@ -8,6 +8,7 @@ from pipeline.candidates.s4_filter.floor_map import (
     build_floor_map,
     distance_to_edge,
     in_strip,
+    segment_distance,
     segment_in_strip,
     to_floor,
     to_screen,
@@ -62,3 +63,17 @@ def test_차_띠는_아래_변의_한쪽_끝만_걸쳐도_안이다():
 
     assert segment_in_strip(floor_map, inside_end, outside_end, SIDE_EDGE, CAR_OUT_M, CAR_END_M)
     assert not segment_in_strip(floor_map, far_end, outside_end, SIDE_EDGE, CAR_OUT_M, CAR_END_M)
+
+
+def test_선분에서_옆_변까지의_거리와_띠_판정은_손으로_계산한_값과_같다():
+    floor_map = build_floor_map(CORNERS, 0)
+    # 옆 변은 바닥에서 (1.8, 0) → (1.8, 4.7)이고 바깥은 x가 커지는 쪽이다
+    # 변에 나란히 1m 떨어진 선분: 어느 점에서 재도 1m이고 승용차 띠(바깥 5m) 안이다
+    beside = ((2.8, 1.0), (2.8, 3.0))
+    assert segment_distance(floor_map, *beside, SIDE_EDGE) == pytest.approx(1.0)
+    assert segment_in_strip(floor_map, *beside, SIDE_EDGE, CAR_OUT_M, CAR_END_M)
+    # 변 끝에서 변을 따라 3m 더 나가고 바깥으로 4m 떨어진 점에서 끝나 더 멀어지는 선분: 끝점까지 5m (3-4-5)
+    # 변 끝을 2m 넘게 벗어났으므로 띠 밖이다
+    past = ((5.8, 7.7), (8.8, 10.7))
+    assert segment_distance(floor_map, *past, SIDE_EDGE) == pytest.approx(5.0)
+    assert not segment_in_strip(floor_map, *past, SIDE_EDGE, CAR_OUT_M, CAR_END_M)

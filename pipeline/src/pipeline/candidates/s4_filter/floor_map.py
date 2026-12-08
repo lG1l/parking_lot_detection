@@ -158,16 +158,42 @@ def segment_points(a: FloorPoint, b: FloorPoint) -> list[FloorPoint]:
     ]
 
 
+def _segment_coords(
+    floor_map: FloorMap, a: FloorPoint, b: FloorPoint, edge: int
+) -> tuple[np.ndarray, np.ndarray]:
+    """선분 a–b를 나눈 점들을 변 edge 기준으로 읽는다: (변을 따라 간 거리들, 바깥으로 나간 거리들).
+
+    segment_points의 점마다 edge_coords를 부른 것과 같은 식이다. 점을 하나씩 돌면 차 한 줄에
+    수백 번을 계산하므로, 점들을 배열 하나로 두고 같은 식을 한 번에 적용한다 (D-453).
+    """
+    start, along, out, _ = floor_map.edges[edge]
+    t = np.linspace(0.0, 1.0, SEGMENT_SAMPLES)
+    x = a[0] + (b[0] - a[0]) * t - start[0]
+    y = a[1] + (b[1] - a[1]) * t - start[1]
+    return x * along[0] + y * along[1], x * out[0] + y * out[1]
+
+
 def segment_in_strip(
     floor_map: FloorMap, a: FloorPoint, b: FloorPoint, edge: int, out_m: float, end_m: float
 ) -> bool:
-    """바닥의 선분 a–b가 일부라도 변 edge의 띠 안에 있는지. 차의 bbox 아래 변에 쓴다 (D-330)."""
-    return any(in_strip(floor_map, p, edge, out_m, end_m) for p in segment_points(a, b))
+    """바닥의 선분 a–b가 일부라도 변 edge의 띠 안에 있는지. 차의 bbox 아래 변에 쓴다 (D-330).
+
+    점마다의 판정은 in_strip과 같다.
+    """
+    along, out = _segment_coords(floor_map, a, b, edge)
+    far = edge_length(floor_map, edge) + end_m
+    return bool(np.any((-end_m <= along) & (along <= far) & (out >= 0) & (out <= out_m)))
 
 
 def segment_distance(floor_map: FloorMap, a: FloorPoint, b: FloorPoint, edge: int) -> float:
-    """바닥의 선분 a–b에서 변 edge까지의 가장 짧은 거리 (m). 차의 bbox 아래 변에 쓴다 (D-325)."""
-    return min(distance_to_edge(floor_map, p, edge) for p in segment_points(a, b))
+    """바닥의 선분 a–b에서 변 edge까지의 가장 짧은 거리 (m). 차의 bbox 아래 변에 쓴다 (D-325).
+
+    점마다의 거리는 distance_to_edge와 같다.
+    """
+    along, out = _segment_coords(floor_map, a, b, edge)
+    # 선분의 끝을 벗어나면 가까운 끝점까지의 거리다
+    over = np.maximum(np.maximum(-along, along - edge_length(floor_map, edge)), 0.0)
+    return float(np.min(np.hypot(over, out)))
 
 
 def _trust_point(floor_map: FloorMap, edge: int) -> Point | None:
