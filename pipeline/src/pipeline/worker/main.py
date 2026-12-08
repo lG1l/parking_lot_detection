@@ -199,6 +199,27 @@ def timed_message(
         record.close_record()
 
 
+def start_sampler(folder: Path) -> subprocess.Popen | None:
+    """자원 표본기를 별도 프로세스로 켠다 (D-449 마). 못 켜면 None을 주고 워커는 그대로 돈다."""
+    command = [sys.executable, "-m", "pipeline.timing.sampler", str(os.getpid()), str(folder)]
+    try:
+        return subprocess.Popen(command)
+    except OSError as e:
+        print(f"자원 표본기를 켜지 못했습니다. 구간 기록만 남깁니다: {e}", flush=True)
+        return None
+
+
+def stop_sampler(sampler: subprocess.Popen | None) -> None:
+    """표본기를 끈다. 표본기는 SIGTERM을 받으면 nvidia-smi를 끄고 나간다."""
+    if sampler is None:
+        return
+    sampler.terminate()
+    try:
+        sampler.wait(timeout=5)
+    except subprocess.TimeoutExpired:
+        sampler.kill()
+
+
 # ---- 1단계 ----
 def read_video_info(video_path: str) -> dict:
     """영상의 길이(초)·fps·폭·높이를 OpenCV로 읽는다. 길이 = 프레임 수 ÷ fps (나-6)."""
@@ -541,6 +562,8 @@ def run_aws(weights_path: str, model_dir: str) -> int:
 
     # time.monotonic은 뒤로 가지 않는 시계다 (서버 시각이 맞춰져도 대기 시간이 틀어지지 않는다)
     idle_since = time.monotonic()
+    # 표본기는 기록을 켰을 때만 돈다. /proc와 nvidia-smi가 있는 AWS 모드에서만 켠다 (D-449 마)
+    sampler = start_sampler(timing.folder) if timing is not None else None
     try:
         while True:
             # 메시지가 없으면 긴 폴링이 기다려 주므로 쉬지 않고 바로 다시 받는다 (라-4)
@@ -557,6 +580,8 @@ def run_aws(weights_path: str, model_dir: str) -> int:
                 return 0
     except KeyboardInterrupt:
         return 0
+    finally:
+        stop_sampler(sampler)
 
 
 def main(args: list[str]) -> int:

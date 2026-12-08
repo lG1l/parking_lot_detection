@@ -60,6 +60,29 @@ def test_read_timing_by_env(tmp_path, monkeypatch):
     assert main.read_timing(tmp_path).folder == tmp_path
 
 
+def test_start_sampler_failure_keeps_worker_running(tmp_path, monkeypatch):
+    """표본기를 못 켜도 예외가 올라오지 않는다 (D-449 마). 끄기도 None이면 아무 일도 안 한다."""
+
+    def fail(command):
+        raise OSError("없는 실행 파일")
+
+    monkeypatch.setattr(main.subprocess, "Popen", fail)
+    assert main.start_sampler(tmp_path) is None
+    main.stop_sampler(None)
+
+
+def test_start_sampler_passes_worker_pid_and_folder(tmp_path, monkeypatch):
+    commands = []
+    monkeypatch.setattr(main.subprocess, "Popen", lambda command: commands.append(command))
+    main.start_sampler(tmp_path)
+    assert commands[0][1:] == [
+        "-m",
+        "pipeline.timing.sampler",
+        str(main.os.getpid()),
+        str(tmp_path),
+    ]
+
+
 def _put(queue_dir, name, job_id, kind):
     (queue_dir / name).write_text(f'{{"job_id": {job_id}, "kind": "{kind}"}}')
 
