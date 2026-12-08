@@ -110,23 +110,21 @@ FAILURE_DIED = "worker_died"
 
 # 다시 해도 같은 오류 (라-6). 원본이 없거나 영상을 못 읽는 것, API의 인증 실패(401)·요청 거절(400)이다
 INPUT_ERRORS = (RawObjectMissing, VideoInfoError)
-SAME_AGAIN_VLM_ERRORS = (openai.AuthenticationError, openai.BadRequestError)
 
 
 def failure_kind_for(error: Exception, receive_count: int) -> str | None:
     """알려진 오류와 받은 횟수로 failed의 종류를 정한다. None이면 다시 돌린다 (라-6, AWS 모드).
 
-    다시 해도 같은 오류는 받은 횟수와 상관없이 바로 failed다.
+    입력 오류와 VLM API 오류는 받은 횟수와 상관없이 바로 failed다. VLM API 오류는 호출 자리에서
+    이미 다시 보낸 뒤에 올라온 것이라, 분석 전체를 다시 돌리지 않는다 (D-454).
     그 밖은 마지막 차례(받은 횟수가 상한)에 났을 때만 failed다.
     """
     if isinstance(error, INPUT_ERRORS):
         return FAILURE_INPUT
-    if isinstance(error, SAME_AGAIN_VLM_ERRORS):
+    if isinstance(error, openai.APIError):
         return FAILURE_VLM
     if receive_count < RESUME_LIMIT:
         return None
-    if isinstance(error, openai.APIError):
-        return FAILURE_VLM
     return FAILURE_DIED
 
 

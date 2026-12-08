@@ -827,14 +827,15 @@ def _status_error(error_class, status_code):
         (main.VideoInfoError("못 읽음"), 1, "input_error"),
         (_status_error(openai.AuthenticationError, 401), 1, "vlm_outage"),
         (_status_error(openai.BadRequestError, 400), 1, "vlm_outage"),
-        (openai.APITimeoutError(request=_REQUEST), 1, None),
+        (openai.APITimeoutError(request=_REQUEST), 1, "vlm_outage"),
+        (_status_error(openai.RateLimitError, 429), 1, "vlm_outage"),
         (openai.APITimeoutError(request=_REQUEST), main.RESUME_LIMIT, "vlm_outage"),
         (ClipError("인코딩 실패"), 1, None),
         (ClipError("인코딩 실패"), main.RESUME_LIMIT, "worker_died"),
     ],
 )
 def test_failure_kind_for(error, receive_count, expected):
-    # None은 "다시 돌린다"다. 다시 해도 같은 오류는 첫 차례에 바로 failed다
+    # None은 "다시 돌린다"다. 입력 오류와 VLM API 오류는 첫 차례에 바로 failed다 (D-454)
     assert main.failure_kind_for(error, receive_count) == expected
 
 
