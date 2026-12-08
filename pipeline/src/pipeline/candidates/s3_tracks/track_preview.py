@@ -124,6 +124,7 @@ from pipeline.candidates.s3_tracks.yolo_switch import (
     YoloRange,
     YoloSwitch,
 )
+from pipeline.timing import record
 
 # 링 버퍼에 담는 줄인 프레임 수. 지금 프레임을 빼고 "거슬러 올라가는 시간"만큼이다 (D-247)
 RING_FRAMES = YOLO_BEFORE_SEC * SAMPLING_FPS
@@ -483,14 +484,16 @@ class _Stopped(Exception):
 
 def _put(out: queue.Queue, item: Any, stop: threading.Event) -> None:
     """대기열에 넣는다. 차 있으면 기다리되, 멈추라는 신호가 오면 기다리기를 그만둔다."""
-    while True:
-        if stop.is_set():
-            raise _Stopped
-        try:
-            out.put(item, timeout=_QUEUE_POLL_SEC)
-            return
-        except queue.Full:
-            continue
+    # 뒤 단계가 느려 막힌 시간이다 (D-449)
+    with record.span("q.put"):
+        while True:
+            if stop.is_set():
+                raise _Stopped
+            try:
+                out.put(item, timeout=_QUEUE_POLL_SEC)
+                return
+            except queue.Full:
+                continue
 
 
 class _Reader:
@@ -505,16 +508,18 @@ class _Reader:
         return self
 
     def __next__(self) -> Any:
-        while not self._done:
-            if self._stop.is_set():
-                raise _Stopped
-            try:
-                item = self._source.get(timeout=_QUEUE_POLL_SEC)
-            except queue.Empty:
-                continue
-            if item is not _DONE:
-                return item
-            self._done = True
+        # 앞 단계를 기다린 시간이다. 폴링마다가 아니라 꺼내기 한 번이 한 줄이다 (D-449)
+        with record.span("q.wait"):
+            while not self._done:
+                if self._stop.is_set():
+                    raise _Stopped
+                try:
+                    item = self._source.get(timeout=_QUEUE_POLL_SEC)
+                except queue.Empty:
+                    continue
+                if item is not _DONE:
+                    return item
+                self._done = True
         raise StopIteration
 
     def take_ready(self) -> Any | None:
@@ -547,7 +552,8 @@ def run_stages(
 
     def work(items: Iterable[Any], out: queue.Queue) -> None:
         try:
-            for item in items:
+            # 항목 하나를 만드는 시간(일함 + 그 안의 앞 기다림)을 적는다 (D-449)
+            for item in record.each("st.step", items):
                 _put(out, item, stop)
             _put(out, _DONE, stop)
         except _Stopped:

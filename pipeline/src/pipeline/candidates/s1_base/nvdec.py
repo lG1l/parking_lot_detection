@@ -11,6 +11,7 @@ from typing import Any
 
 from pipeline.candidates.s1_base.chunks import _SEEK_BACK_SEC, Chunk, select_in_chunk
 from pipeline.candidates.s1_base.video import _TIME_EPS, SAMPLING_FPS
+from pipeline.timing import record
 
 
 def decode_chunk_nvdec(
@@ -38,14 +39,16 @@ def pick_frames(
 
     def times() -> Iterator[float]:
         nonlocal current
-        for current in frames:
+        # GPU 프레임 하나를 받는 시간이다. 청크의 첫 번째에는 열기·찾아가기가 들어 있다 (D-449)
+        for current in record.each("dec.decode", frames):
             yield current[0]
 
     # select_in_chunk가 위치를 내준 순간 current는 그 위치의 프레임이다 (decode_chunk와 같은 읽기 순서)
     for _ in select_in_chunk(times(), chunk, fps):
         assert current is not None
         time_sec, frame = current
-        image = to_bgr(frame)
+        with record.span("dec.copy"):
+            image = to_bgr(frame)
         yield time_sec, image if transform is None else transform(image)
 
 

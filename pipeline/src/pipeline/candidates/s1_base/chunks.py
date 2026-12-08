@@ -14,6 +14,7 @@ from typing import Any
 import cv2
 
 from pipeline.candidates.s1_base.video import _TIME_EPS, SAMPLING_FPS, AnalysisFrame
+from pipeline.timing import record
 
 # 01장 1.6 "디코딩 청크 길이" (초, 시작값). 샘플링 간격의 배수여야 경계가 분석 프레임 목표와 맞는다
 CHUNK_SEC = 30
@@ -170,7 +171,8 @@ def iter_in_chunk_order(
     def work() -> None:
         nonlocal next_index
         while True:
-            slots.acquire()
+            with record.span("dec.slot_wait"):
+                slots.acquire()
             with lock:
                 if stop.is_set() or next_index >= len(chunks):
                     return
@@ -178,10 +180,12 @@ def iter_in_chunk_order(
                 next_index += 1
             try:
                 items = []
-                for item in decode(chunk):
-                    if stop.is_set():
-                        return
-                    items.append(item)
+                with record.span("dec.chunk", chunk=chunk.index) as keys:
+                    for item in decode(chunk):
+                        if stop.is_set():
+                            return
+                        items.append(item)
+                    keys["n"] = len(items)
             except BaseException as error:  # noqa: BLE001 - 받는 쪽 스레드에서 그대로 다시 올린다
                 with lock:
                     errors.append(error)
@@ -200,8 +204,10 @@ def iter_in_chunk_order(
     try:
         for index in range(len(chunks)):
             with lock:
-                while index not in done and not errors:
-                    lock.wait()
+                # 이 기다림을 따로 적지 않으면 받는 스레드가 내내 일한 것으로 보인다 (D-449)
+                with record.span("dec.order_wait", chunk=index):
+                    while index not in done and not errors:
+                        lock.wait()
                 if errors:
                     raise errors[0]
                 items = done.pop(index)
