@@ -1,7 +1,9 @@
 import json
 import threading
 
+import httpx
 import numpy as np
+import openai
 import pytest
 
 from pipeline.candidates.s1_base.inputs import AnalysisInput
@@ -11,7 +13,9 @@ from pipeline.vlm.score import (
     ANSWERS_NAME,
     LIST_MAIN,
     LIST_PARSE_FAILED,
+    MAX_API_ERROR_CALLS,
     MAX_FORMAT_CALLS,
+    RATE_LIMIT_WAIT_SEC,
     rank_scores,
     score_candidate,
     score_candidates,
@@ -56,7 +60,30 @@ class FakeSend:
 
     def __call__(self, request: dict) -> dict:
         self.requests.append(request)
-        return self.responses[min(len(self.requests), len(self.responses)) - 1]
+        response = self.responses[min(len(self.requests), len(self.responses)) - 1]
+        # 응답 자리에 오류를 넣으면 그 차례에 올린다 (API 오류 흉내)
+        if isinstance(response, Exception):
+            raise response
+        return response
+
+
+_HTTP_REQUEST = httpx.Request("POST", "https://api.openai.com/v1/responses")
+
+
+def _api_error(error_class, status_code: int) -> openai.APIStatusError:
+    """상태 코드가 있는 가짜 API 오류 (429·5xx·401)."""
+    response = httpx.Response(status_code, request=_HTTP_REQUEST)
+    return error_class("가짜 오류", response=response, body=None)
+
+
+class FakeSleep:
+    """실제로 쉬지 않고 쉬라고 받은 초만 기억한다."""
+
+    def __init__(self):
+        self.waits: list[float] = []
+
+    def __call__(self, seconds: float) -> None:
+        self.waits.append(seconds)
 
 
 def _last_text(request: dict) -> str:
@@ -132,6 +159,47 @@ def _clips(answers: list[dict]) -> list[tuple[float, float]]:
 def _numbered_request(candidate: CandidateFrames) -> dict:
     """가짜 호출이 어느 후보의 요청인지 알아보게 후보 번호만 담는다."""
     return {"number": candidate.number}
+
+
+def test_한도_초과_뒤에_답이_오면_쉬고_다시_보내_점수를_받는다():
+    good = _response(json.dumps({"reason": "닿는다", "score": 80}))
+    send = FakeSend([_api_error(openai.RateLimitError, 429), good])
+    sleep = FakeSleep()
+    result = score_candidate(_request(), send, sleep=sleep)
+    assert (result.score, result.calls, result.format_errors) == (80, 1, 0)
+    assert len(send.requests) == 2
+    assert sleep.waits == [RATE_LIMIT_WAIT_SEC]
+
+
+def test_서버_오류가_이어지면_최대_호출_수에서_오류가_올라오고_쉬지_않는다():
+    send = FakeSend([_api_error(openai.InternalServerError, 500)])
+    sleep = FakeSleep()
+    with pytest.raises(openai.InternalServerError):
+        score_candidate(_request(), send, sleep=sleep)
+    assert len(send.requests) == MAX_API_ERROR_CALLS
+    assert sleep.waits == []
+
+
+def test_인증_실패는_다시_보내지_않고_바로_올라온다():
+    send = FakeSend([_api_error(openai.AuthenticationError, 401)])
+    sleep = FakeSleep()
+    with pytest.raises(openai.AuthenticationError):
+        score_candidate(_request(), send, sleep=sleep)
+    assert len(send.requests) == 1
+    assert sleep.waits == []
+
+
+def test_형식_오류와_API_오류는_따로_센다():
+    bad = _response(None)
+    good = _response(json.dumps({"reason": "닿는다", "score": 80}))
+    limited = _api_error(openai.RateLimitError, 429)
+    # 형식 오류 2번 뒤, 세 번째 호출이 한도 초과 2번을 넘기고 답을 받는다
+    send = FakeSend([bad, bad, limited, limited, good])
+    sleep = FakeSleep()
+    result = score_candidate(_request(), send, sleep=sleep)
+    assert (result.score, result.calls, result.format_errors) == (80, 3, 2)
+    assert len(send.requests) == 5
+    assert sleep.waits == [RATE_LIMIT_WAIT_SEC] * 2
 
 
 def test_끝나는_순서가_달라도_결과는_번호순이다(tmp_path, timing_lines):

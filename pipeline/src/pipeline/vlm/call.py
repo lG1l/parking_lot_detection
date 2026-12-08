@@ -25,6 +25,9 @@ from pipeline.vlm.request import MODEL, SCORE_MAX, SCORE_MIN, build_request
 # 키를 읽는 환경변수 이름. 값은 팀장이 pipeline/.env에 직접 넣는다 (D-277)
 KEY_ENV = "OPENAI_API_KEY"
 
+# VLM 호출 타임아웃 (01장 1.6, D-454). 초. 넘으면 끊고 타임아웃 오류로 올린다
+CALL_TIMEOUT_SEC = 120
+
 # 요청(딕셔너리)을 보내 응답(딕셔너리)을 받는 함수. 테스트에서는 가짜를 넣는다
 Send = Callable[[dict], dict]
 
@@ -87,8 +90,8 @@ def from_responses(response: dict) -> dict:
 
 def make_send(key: str) -> Send:
     """OpenAI Responses API로 보내고 응답을 채팅 형식으로 바꿔 돌려주는 함수를 만든다."""
-    # max_retries=0: SDK가 몰래 다시 보내지 않게 한다 (D-343 나-9, D-344 다-4)
-    client = openai.OpenAI(api_key=key, max_retries=0)
+    # max_retries=0: SDK가 몰래 다시 보내지 않게 한다. 다시 보내기는 vlm/score.py가 세어서 한다 (D-454)
+    client = openai.OpenAI(api_key=key, max_retries=0, timeout=CALL_TIMEOUT_SEC)
     return lambda request: from_responses(
         client.responses.create(**to_responses_request(request)).model_dump()
     )

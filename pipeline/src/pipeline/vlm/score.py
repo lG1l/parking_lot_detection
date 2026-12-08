@@ -6,7 +6,8 @@
 형식이 틀린 응답은 오류 글을 붙여 다시 부르고, 끝내 실패한 후보는 파싱 실패 목록으로 보낸다 (D-93).
 후보마다 호출 하나이고 여러 후보를 동시에 보낸다 (D-410).
 후보를 하나씩 맡기고 끝에 모으는 묶음(ScoreRun)은 탐지 도중에 보내는 작업 경로도 쓴다 (D-436).
-API 오류가 나면 재시도 없이 멈추고 점수 파일을 쓰지 않는다 (D-344 다-4).
+API 오류(한도 초과·서버 오류·연결 끊김·타임아웃)는 그 호출을 그 자리에서 다시 보낸다 (D-454).
+그래도 실패하면 멈추고 점수 파일을 쓰지 않는다 (D-344 다-4).
 답이 나온 후보는 끝나는 대로 답 파일(answers.jsonl)에 한 줄씩 덧붙인다. "저장된 답 쓰기"를 켜면
 다시 돌 때 답이 있는 후보를 부르지 않는다 (D-363 라-12).
 보내는 프레임은 비식별화하지 않은 원본 크롭이다 (불변 조건 3). 팀장의 OpenAI API로 보낸다.
@@ -16,6 +17,7 @@ import json
 import os
 import sys
 import threading
+import time
 from collections.abc import Callable, Iterable
 from concurrent.futures import Future, ThreadPoolExecutor
 from dataclasses import dataclass
@@ -42,6 +44,19 @@ from pipeline.vlm.request import MODEL, build_request, with_format_error
 # VLM 점수 형식 실패 시 최대 호출 수 (01장 1.6). 최초 호출을 포함한다
 MAX_FORMAT_CALLS = 3
 
+# VLM API 오류 시 최대 호출 수 (01장 1.6, D-454). 최초 호출을 포함하고, 보내는 호출 하나마다 센다
+MAX_API_ERROR_CALLS = 3
+
+# VLM 429 대기 시간 (01장 1.6, D-454). 초. 한도 초과(429)를 받았을 때만 다음 호출 전에 쉰다
+RATE_LIMIT_WAIT_SEC = 180
+
+# 다시 보내면 될 수 있는 API 오류 (D-454). 한도 초과(429), 서버 오류(5xx), 연결 끊김·타임아웃이다.
+# 인증 실패(401)·요청 거절(400) 같은 그 밖의 4xx는 다시 보내도 같으므로 넣지 않는다
+RESEND_ERRORS = (openai.RateLimitError, openai.InternalServerError, openai.APIConnectionError)
+
+# 쉬는 함수. 초를 받는다. 테스트가 실제로 쉬지 않게 바꿔 넣는다
+Sleep = Callable[[float], None]
+
 # 동시에 보내는 후보 수 (D-410). 학교 API의 한도는 확인하지 않았다
 MAX_CONCURRENT_CALLS = 12
 
@@ -63,18 +78,40 @@ OnAnswer = Callable[[str], None]
 class CandidateScore:
     score: int | None  # 끝내 실패하면 None. 0점을 주지 않는다 (D-93)
     reason: str | None
-    calls: int  # 보낸 호출 수
+    calls: int  # 답을 받은 호출 수
     format_errors: int  # 그 가운데 형식 오류였던 수
     input_tokens: int = 0
     output_tokens: int = 0
 
 
-def score_candidate(request: dict, send: Send, label: str = "") -> CandidateScore:
-    """후보 1개를 최대 호출 수까지 부른다. 호출마다 한 줄을 출력한다."""
+def send_with_resend(request: dict, send: Send, sleep: Sleep, label: str = "") -> dict:
+    """호출 하나를 보낸다. 다시 보내면 될 수 있는 API 오류면 그 자리에서 다시 보낸다 (D-454).
+
+    "VLM API 오류 시 최대 호출 수"번째에도 오류면 그 오류를 그대로 올린다.
+    """
+    for attempt in range(1, MAX_API_ERROR_CALLS + 1):
+        try:
+            return send(request)
+        except RESEND_ERRORS as e:
+            if attempt == MAX_API_ERROR_CALLS:
+                raise
+            print(f"{label} · API 오류 {type(e).__name__} · {attempt + 1}번째로 다시 보낸다")
+            # 한도 초과는 바로 다시 보내면 또 막히므로 쉰다. 다른 오류는 쉬지 않는다
+            if isinstance(e, openai.RateLimitError):
+                sleep(RATE_LIMIT_WAIT_SEC)
+
+
+def score_candidate(
+    request: dict, send: Send, label: str = "", sleep: Sleep = time.sleep
+) -> CandidateScore:
+    """후보 1개를 최대 호출 수까지 부른다. 호출마다 한 줄을 출력한다.
+
+    calls는 답을 받은 호출만 센다. API 오류로 다시 보낸 것은 넣지 않는다 (D-454).
+    """
     result = CandidateScore(None, None, 0, 0)
     current = request
     for call_number in range(1, MAX_FORMAT_CALLS + 1):
-        response = send(current)
+        response = send_with_resend(current, send, sleep, label)
         result.calls = call_number
         usage = response.get("usage") or {}
         result.input_tokens += usage.get("prompt_tokens") or 0
@@ -411,6 +448,6 @@ if __name__ == "__main__":
         print(f"오류: {e}")
         sys.exit(1)
     except openai.APIError as e:
-        # 인증 실패·요청 거절·한도·서버 장애·타임아웃이 모두 여기로 온다. 다시 보내지 않는다
+        # 인증 실패·요청 거절과, 다시 보내도 실패한 한도·서버 장애·타임아웃이 여기로 온다 (D-454)
         print(f"오류: API 호출 실패 — {type(e).__name__}: {e}")
         sys.exit(1)
