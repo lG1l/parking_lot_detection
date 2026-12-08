@@ -52,31 +52,31 @@ def _expected(work: FrameWork) -> list[str]:
 
 
 def test_상한보다_많은_기록_하나는_상한_크기로_잘라_부른다(timing_lines):
-    # 거슬러 돌릴 40장 + 지금 프레임 1장
-    works = [_work(list(range(41)))]
+    # 거슬러 돌릴 72장 + 지금 프레임 1장
+    works = [_work(list(range(73)))]
     out, batch_sizes, stats = _run(works)
-    assert batch_sizes == [16, 16, 9]
+    assert batch_sizes == [32, 32, 9]
     # 모델 호출마다 구간 한 줄이고 n은 묶은 장수다
     calls = [line["n"] for line in timing_lines() if line["name"] == "yolo.call"]
     assert calls == batch_sizes
     assert out[0].detections == _expected(works[0])
-    assert (stats.calls, stats.max_batch, stats.merged_calls) == (3, 16, 0)
+    assert (stats.calls, stats.max_batch, stats.merged_calls) == (3, 32, 0)
 
 
-def test_쌓여_있는_1장짜리_기록_30개는_16장_한_번_뒤_나머지를_부른다():
-    works = [_work([n]) for n in range(30)]
+def test_쌓여_있는_1장짜리_기록_46개는_32장_한_번_뒤_나머지를_부른다():
+    works = [_work([n]) for n in range(46)]
     out, batch_sizes, stats = _run(works)
-    assert batch_sizes == [16, 14]
+    assert batch_sizes == [32, 14]
     assert out == works
     assert all(work.detections == _expected(work) for work in out)
-    assert (stats.calls, stats.max_batch, stats.merged_calls) == (2, 16, 2)
+    assert (stats.calls, stats.max_batch, stats.merged_calls) == (2, 32, 2)
 
 
 def test_자른_조각이_기록_경계를_걸쳐도_프레임마다_제_결과가_붙는다():
-    # 1장짜리 15개 뒤에 100장짜리 하나. 첫 호출이 두 기록의 프레임을 같이 담는다
-    works = [_work([n]) for n in range(15)] + [_work(list(range(100, 200)))]
+    # 1장짜리 31개 뒤에 100장짜리 하나. 첫 호출이 두 기록의 프레임을 같이 담는다
+    works = [_work([n]) for n in range(31)] + [_work(list(range(100, 200)))]
     out, batch_sizes, _ = _run(works)
-    assert batch_sizes == [16] * 7 + [3]
+    assert batch_sizes == [32] * 4 + [3]
     assert out == works
     assert all(work.detections == _expected(work) for work in out)
 

@@ -26,8 +26,8 @@ YOLO_INPUT_SIZE = 640
 TRACK_START_CONF = 0.5
 # 이만큼 연속으로 잡혀야 트랙 번호가 확정된다 (D-255). 라이브러리 기본값은 2다
 TRACK_CONFIRM_FRAMES = 3
-# 01장 1.6 "YOLO 묶음 상한" (시작값, D-429). 모델을 한 번 부를 때 넣는 프레임 수의 위쪽 끝이다
-YOLO_BATCH_MAX = 16
+# 01장 1.6 "YOLO 묶음 상한" (D-429, D-452). 모델을 한 번 부를 때 넣는 프레임 수의 위쪽 끝이다
+YOLO_BATCH_MAX = 32
 
 # 받는 클래스: 사람, 차량, COCO 동물 전체 (D-196). 번호는 모델의 이름 표에서 찾는다
 CLASS_NAMES = (
