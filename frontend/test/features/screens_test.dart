@@ -1131,7 +1131,7 @@ void main() {
 
     await tester.tap(findText('분석 다시 시도'));
     await settle(tester);
-    expect(findText('영상을 분석하고 있습니다.\n24시간 영상 기준 약 20분 걸립니다.'), findsOneWidget);
+    expect(findText('영상을 분석하고 있습니다.\n분석이 끝나면 [채팅]으로 알려 드립니다.'), findsOneWidget);
     await unmount(tester);
   });
 
