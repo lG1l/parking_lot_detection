@@ -32,6 +32,7 @@ TRUST_MIN_M = 0.53  # 다시 잰 값이 이보다 작으면 믿지 않는다 (0.
 SEGMENT_SAMPLES = 100
 
 FloorPoint = tuple[float, float]  # 바닥 위치 (m)
+EdgeAxes = tuple[np.ndarray, np.ndarray, np.ndarray, float]
 
 
 @dataclass(frozen=True)
@@ -40,6 +41,9 @@ class FloorMap:
     inverse: np.ndarray  # 바닥 위치 → 화면 점
     corners: np.ndarray  # 바닥 좌표의 네 꼭짓점 (4, 2). 변 i = [i] → [(i + 1) % 4]
     behind: bool  # 화면 점을 바꿀 때 세 번째 값이 음수인 쪽이 바닥 지도 안인지
+    # 변마다의 (시작 모서리, 변을 따라가는 방향, 바깥 방향, 길이).
+    # 줄마다 다시 구하면 긴 영상에서 수백만 번이 되므로 지도를 만들 때 한 번만 계산해 둔다 (D-453)
+    edges: tuple[EdgeAxes, ...]
 
 
 def _apply(matrix: np.ndarray, point: Point) -> tuple[float, float, float]:
@@ -63,7 +67,9 @@ def build_floor_map(corners: list[Point], front_edge: int) -> FloorMap | None:
     signs = {_apply(matrix, c)[2] > 0 for c in corners}
     if len(signs) != 1:
         return None
-    return FloorMap(matrix, np.linalg.inv(matrix), floor.astype(np.float64), not signs.pop())
+    floor = floor.astype(np.float64)
+    edges = tuple(_edge_axes(floor, edge) for edge in range(len(floor)))
+    return FloorMap(matrix, np.linalg.inv(matrix), floor, not signs.pop(), edges)
 
 
 def to_floor(floor_map: FloorMap, point: Point) -> FloorPoint | None:
@@ -87,16 +93,16 @@ def to_screen(floor_map: FloorMap, point: FloorPoint) -> Point | None:
     return (x / w, y / w)
 
 
-def _edge_axes(floor_map: FloorMap, edge: int) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
-    """변 edge의 (시작 모서리, 변을 따라가는 방향, 바깥 방향). 두 방향은 길이 1이다."""
-    start = floor_map.corners[edge]
-    end = floor_map.corners[(edge + 1) % 4]
+def _edge_axes(corners: np.ndarray, edge: int) -> EdgeAxes:
+    """변 edge의 (시작 모서리, 변을 따라가는 방향, 바깥 방향, 길이 m). 두 방향은 길이 1이다."""
+    start = corners[edge]
+    end = corners[(edge + 1) % 4]
     along = (end - start) / np.linalg.norm(end - start)
     # 변에 수직인 두 방향 가운데 직사각형 가운데에서 멀어지는 쪽이 바깥이다
     out = np.array([along[1], -along[0]])
-    if np.dot(out, floor_map.corners.mean(axis=0) - start) > 0:
+    if np.dot(out, corners.mean(axis=0) - start) > 0:
         out = -out
-    return start, along, out
+    return start, along, out, float(np.linalg.norm(end - start))
 
 
 def edge_coords(floor_map: FloorMap, point: FloorPoint, edge: int) -> tuple[float, float]:
@@ -104,14 +110,14 @@ def edge_coords(floor_map: FloorMap, point: FloorPoint, edge: int) -> tuple[floa
 
     바깥 거리가 음수면 변의 안쪽(내 차 바닥과 그 너머)이다.
     """
-    start, along, out = _edge_axes(floor_map, edge)
+    start, along, out, _ = floor_map.edges[edge]
     offset = np.array(point) - start
     return float(np.dot(offset, along)), float(np.dot(offset, out))
 
 
 def edge_point(floor_map: FloorMap, edge: int, along_m: float, out_m: float) -> FloorPoint:
     """edge_coords의 반대: 변 edge 기준 (변을 따라 간 거리, 바깥으로 나간 거리)를 바닥 위치로 바꾼다."""
-    start, along, out = _edge_axes(floor_map, edge)
+    start, along, out, _ = floor_map.edges[edge]
     point = start + along * along_m + out * out_m
     return float(point[0]), float(point[1])
 
@@ -124,7 +130,7 @@ def nearest_on_edge(floor_map: FloorMap, point: FloorPoint, edge: int) -> FloorP
 
 def edge_length(floor_map: FloorMap, edge: int) -> float:
     """변 edge의 길이 (m)."""
-    return float(np.linalg.norm(floor_map.corners[(edge + 1) % 4] - floor_map.corners[edge]))
+    return floor_map.edges[edge][3]
 
 
 def distance_to_edge(floor_map: FloorMap, point: FloorPoint, edge: int) -> float:
