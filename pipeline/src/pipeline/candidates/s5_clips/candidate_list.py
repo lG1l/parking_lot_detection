@@ -23,6 +23,7 @@ from pipeline.candidates.s4_filter.track_filter import (
     RANGES_FILE,
     TRACKS_FILE,
     VIDEO_FILE,
+    Frame,
     Scene,
     _load_regions,
     _region_at,
@@ -86,15 +87,16 @@ def _in_ranges(t: float, ranges: list[Range]) -> bool:
 
 
 def stay_flags(
-    lines: list[dict], cls: str | None, by_time: dict[float, list[dict]], scene: Scene
+    lines: list[dict], frames: list[Frame], by_time: dict[float, list[dict]], scene: Scene
 ) -> list[StayFlags]:
     """트랙의 줄마다 (바닥점이 가려졌는지, 손이 닿는 구역 안인지, bbox가 ROI와 겹치는지)를 구한다 (D-388).
 
-    계산은 트랙 빼기(5-나)가 쓰는 것을 그대로 쓴다. 판정이 서로 어긋나지 않게 하려는 것이다.
+    frames는 트랙 빼기(5-나)의 track_frames가 같은 줄로 만든 것이다. 판정이 서로 어긋나지 않게
+    그 값을 그대로 쓰고, 같은 줄을 다시 재지 않게 이미 만든 것을 받는다 (D-453).
     """
     crop = scene.roi.crop
     flags = []
-    for line, frame in zip(lines, track_frames(lines, cls, by_time, scene)):
+    for line, frame in zip(lines, frames, strict=True):
         others = [
             reduced_box(other["bbox"], crop)
             for other in by_time[line["t"]]
@@ -110,12 +112,22 @@ def stay_flags(
     return flags
 
 
-def track_range_times(
-    lines: list[dict], crop_area: int, by_time: dict[float, list[dict]], scene: Scene
-) -> list[float]:
-    """트랙 하나에서 후보 구간에 드는 프레임의 시각 목록."""
+def _frames(lines: list[dict], by_time: dict[float, list[dict]], scene: Scene) -> list[Frame]:
+    """트랙 하나의 프레임 값. 흐름 길은 트랙 빼기에서 만든 것을 넘기고, 파일 길만 여기서 만든다."""
     cls = track_class([line.get("cls") for line in lines])
-    flags = stay_flags(lines, cls, by_time, scene)
+    return track_frames(lines, cls, by_time, scene)
+
+
+def track_range_times(
+    lines: list[dict],
+    frames: list[Frame],
+    crop_area: int,
+    by_time: dict[float, list[dict]],
+    scene: Scene,
+) -> list[float]:
+    """트랙 하나에서 후보 구간에 드는 프레임의 시각 목록. frames는 그 트랙의 track_frames 결과다."""
+    cls = track_class([line.get("cls") for line in lines])
+    flags = stay_flags(lines, frames, by_time, scene)
     return range_times(lines, crop_area, cls == STAY_CLASS, flags)
 
 
@@ -231,7 +243,9 @@ def run_candidate_list(
     width, height = roi.crop.reduced_size
     crop_area = width * height  # moved_px는 줄인 분석 프레임의 픽셀 수다
     ranges_by_track = {
-        i: track_ranges(track_range_times(lines, crop_area, by_time, scene))
+        i: track_ranges(
+            track_range_times(lines, _frames(lines, by_time, scene), crop_area, by_time, scene)
+        )
         for i, lines in tracks.items()
     }
     ranges_by_track = {i: ranges for i, ranges in ranges_by_track.items() if ranges}

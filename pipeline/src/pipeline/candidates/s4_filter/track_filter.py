@@ -242,28 +242,23 @@ def _measure_car(bbox: list[float], scene: Scene) -> tuple[float | None, bool]:
     return dist, in_car_strip
 
 
-def measure(bbox: list[float], cls: str | None, scene: Scene) -> tuple[float | None, bool]:
-    """트랙의 클래스에 맞는 기준으로 (파손 변까지 거리 m, 구역 안인지)를 잰다. 잴 수 없으면 (None, False)."""
-    if scene.floor_map is None:
-        return None, False
-    if cls in PERSON_LIKE:
-        return _measure_person(bbox, scene)
-    if cls in CAR_LIKE:
-        return _measure_car(bbox, scene)
-    return None, False
+def measure(bbox: list[float], cls: str | None, scene: Scene) -> tuple[float | None, bool, bool]:
+    """줄 하나를 한 번 재서 (파손 변까지 거리 m, 구역 안인지, 건너편 구역 안인지)를 낸다 (D-453).
 
-
-def in_crossed_zone(bbox: list[float], cls: str | None, scene: Scene) -> bool:
-    """차 앞 트랙 빼기의 "건너편으로 넘어갔다"에 쓰는 구역 안인지 (D-330).
-
-    사람·동물·승용차·오토바이·자전거는 바닥점 필터와 같은 구역이다.
+    거리와 구역은 트랙의 클래스에 맞는 기준으로 잰다. 잴 수 없으면 (None, False)다.
+    건너편 구역은 차 앞 트랙 빼기의 "건너편으로 넘어갔다"에 쓴다 (D-330).
+    사람·동물·승용차·오토바이·자전거는 바닥점 필터와 같은 구역이고,
     트럭·버스·새·클래스 없는 물체는 여기서만 승용차의 띠를 빌려 쓴다.
     """
     if scene.floor_map is None:
-        return False
+        return None, False, False
     if cls in PERSON_LIKE:
-        return _measure_person(bbox, scene)[1]
-    return _measure_car(bbox, scene)[1]
+        dist, in_zone = _measure_person(bbox, scene)
+        return dist, in_zone, in_zone
+    dist, in_zone = _measure_car(bbox, scene)
+    if cls in CAR_LIKE:
+        return dist, in_zone, in_zone
+    return None, False, in_zone
 
 
 def _region_at(scene: Scene, t: float) -> np.ndarray | None:
@@ -286,13 +281,12 @@ def track_frames(
             for other in by_time[line["t"]]
             if other["track_id"] != line["track_id"]
         ]
-        dist, in_zone = measure(line["bbox"], cls, scene)
+        dist, in_zone, crossed = measure(line["bbox"], cls, scene)
         box = reduced_box(line["bbox"], crop)
         region = _region_at(scene, line["t"])
         shown = floor_point_visible(box, others, region, crop.reduced_size)
         on_region = touches_region(box, region, min(crop.reduced_size) * TOUCH_RATIO)
         # 바닥 지도 바깥이라 거리를 못 잰 프레임은 바닥점이 안 보인 것으로 친다 (06장 "바닥 지도 바깥")
-        crossed = in_crossed_zone(line["bbox"], cls, scene)
         frames.append(
             Frame(line["t"], shown and dist is not None, dist, in_zone, on_region, crossed)
         )

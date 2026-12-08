@@ -138,7 +138,9 @@ class FlowJudge:
         )
         if rules:
             return []
-        ranges = track_ranges(track_range_times(lines, self.crop_area, self.by_time, self.scene))
+        ranges = track_ranges(
+            track_range_times(lines, frames, self.crop_area, self.by_time, self.scene)
+        )
         if ranges:
             self.ranges_by_track[track_id] = ranges
         return ranges
