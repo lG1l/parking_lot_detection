@@ -630,7 +630,8 @@ def test_resume_stage2_vlm_error_keeps_detection_in_bucket(tmp_path, monkeypatch
     assert calls == ["analysis(use_saved=True, answers=False)"]
     _assert_detected_uploaded(store)
 
-    # 다시 받으면 버킷의 후보 목록으로 탐지를 건너뛰고 점수만 부른다
+    # 다시 받으면 버킷의 후보 목록으로 탐지를 건너뛰고 점수만 부른다.
+    # VLM API 오류는 이제 바로 failed라 재전달되지 않는다 (D-454). 이 길은 워커가 도중에 죽었을 때 탄다
     calls.clear()
     job = SimpleNamespace(
         status="stage2_running", video_id=7, s3_key=RAW_KEY, input_completed_at="2026-01-01"
