@@ -226,7 +226,7 @@ CI 성공 여부를 자동으로 조회해 배포를 막는 기능이나 CI 성�
 - ~~백엔드 EC2 PostgreSQL 설치 스크립트 ([11장 D-17](11-decisions.md#d-17-db는-백엔드-ec2에-postgresql을-직접-설치한다)의 절차를 스크립트로)~~ → D-223 (SSH로 접속해 `backend/deploy/install.sh`를 한 번 실행)
 - ~~GPU 자동 꺼짐 설정과 시연 날 끄는 방법~~ → D-131 (`.env`의 대기 시간 값, 0이면 끔. 시연 날 SSH로 접속해 바꾸고 워커 재시작, 끝나면 15로 되돌림. [02장 2.8](02-architecture.md#시연-날-설정)). 변수 이름은 `GPU_IDLE_SHUTDOWN_MINUTES` (D-365)
 - ~~GPU EC2 접속(SSH) 방식~~ → D-128, D-133 (22번을 전체에 계속 열어 두고 키 인증만 허용. `.env` 작성·시연 날 설정·로그 확인에 쓴다). 키 페어·보안 그룹 규칙은 👤 팀원 2
-- GPU EC2 설치 스크립트 → D-365 (`pipeline/deploy/install.sh`, 서비스 `pipeline-worker.service`. 첫 설치는 팀장이 SSH로 한다. 부팅마다 갱신은 아직 없다). 처음 적힌 내용: 인스턴스를 만든 뒤 SSH로 접속해 한 번 실행한다(D-125: uv·Python 설치 → clone → `uv sync`·가중치 → 자동 실행 등록. `.env`는 설치 뒤 SSH로 접속해 작성한다, D-128·D-133). 내용은 팀장, 인스턴스 생성과 실행은 👤 팀원 2. DLAMI 위에 Python 패키지 설치. Terraform에서 AMI ID를 변수로 고정하는 방법, 루트 볼륨 크기 확인 (D-21)
+- GPU EC2 설치 스크립트 → D-365 (`pipeline/deploy/install.sh`, 서비스 `pipeline-worker.service`. 첫 설치는 팀장이 SSH로 한다). 처음 적힌 내용: 인스턴스를 만든 뒤 SSH로 접속해 한 번 실행한다(D-125: uv·Python 설치 → clone → `uv sync`·가중치 → 자동 실행 등록. `.env`는 설치 뒤 SSH로 접속해 작성한다, D-128·D-133). 내용은 팀장, 인스턴스 생성과 실행은 👤 팀원 2. DLAMI 위에 Python 패키지 설치. Terraform에서 AMI ID를 변수로 고정하는 방법, 루트 볼륨 크기 확인 (D-21)
 - Flutter 버전 (Python 3.12·uv는 D-119, 백엔드 EC2 OS·PostgreSQL 버전은 D-144, `backend/` 포맷터·린터 Ruff는 D-148, `pipeline/` 포맷터·린터 Ruff는 D-271, Terraform·AWS provider 버전은 D-149, GitHub Actions 액션 버전은 D-150)
 - `pipeline/` 검사를 CI 워크플로에 더하기: 팀장이 `pipeline/`을 만들 때 `uv run ruff check .`, `uv run ruff format --check .`와 테스트 명령을 팀원 2에게 전달한다. 워크플로 작업 추가·구성은 👤 팀원 2 결정 필요 (D-129, D-271)
 - ~~브랜치·커밋 규칙~~ → D-120 (`main` 바로 push, force push 금지, 계약 변경 공지, 결정 번호 규칙)
@@ -252,7 +252,7 @@ CI 성공 여부를 자동으로 조회해 배포를 막는 기능이나 CI 성�
 | 담당자 도구는 해당 담당자가 결정 | 01장 👤 규칙·U-36에 반영. 마이그레이션·ORM·프론트 내부 도구 등을 팀장에게 반복 질문하지 않음 |
 | main 직접 push·force push 금지·계약 변경 공지 | D-120 반영. PR 강제나 태그 고정으로 임의 변경하지 않음 |
 | named volume·local_storage 생성 파일 | D-121 및 .gitignore 반영 |
-| fixtures Git 공유·용량 제한 | D-122 반영. 폴더에는 .gitkeep만 있으며 실제 테스트 자료는 아직 없음. Git LFS의 오래된 무료 한도 근거만 정정 |
+| fixtures Git 공유·용량 제한 | D-122 반영. Git LFS의 오래된 무료 한도 근거만 정정 |
 | .env/.env.example·백엔드 Secrets | D-123 반영. GPU DB 비밀값 전달이 누락됨 |
 | 부팅 시 main 갱신, 백엔드 Actions·GPU 재부팅 | D-124·D-125 반영. 두 서버의 버전·DB 계약 호환 조건과 실패 처리 보완 필요 |
 | GPU 첫 설치 user data | D-125 반영. 최초 준비와 이후 서비스 실행을 구분한 방향은 맞음. user data가 모든 설정 전달·로그 문제를 해결하는 것은 아님 |
@@ -311,4 +311,4 @@ GPU `.env`는 최초에 직접 접속해 작성한다. Parameter Store는 사용
 - 3번의 첫 설치는 팀장이 한다 (D-365 마-9). 설치 스크립트는 서비스를 부팅 때 켜지게 등록만 하고 워커를 시작하지 않는다.
 - 4번의 `.env`에 넣을 이름은 `pipeline/.env.example`에 있다. 자동 꺼짐은 `GPU_IDLE_SHUTDOWN_MINUTES`(분, 평소 15, 0이면 끔)다.
 - 서비스는 `pipeline/.env`가 없으면 시작하지 않는다. 워커가 실패로 끝나면 서비스가 다시 켠다. 자동 꺼짐으로 끝난 것(종료 코드 0)은 다시 켜지 않는다.
-- 부팅마다 최신 `main`을 받는 갱신(D-124·D-125)은 GPU에서는 아직 없다. 코드를 다시 받으려면 설치 스크립트를 다시 돌린다.
+- GPU에서 코드를 다시 받으려면 설치 스크립트를 다시 돌린다.
