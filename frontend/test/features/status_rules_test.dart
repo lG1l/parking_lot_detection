@@ -39,6 +39,13 @@ void main() {
       expect(selectScreen(detail('stage1_done', inputDone: true), admin: false), StatusScreen.waiting);
     });
 
+    test('정지 장면 검수는 관리자만 연다. 피해자는 기다린다 (D-459)', () {
+      expect(selectScreen(detail('still_review'), admin: true), StatusScreen.review);
+      expect(selectScreen(detail('still_review'), admin: false), StatusScreen.waiting);
+      expect(selectScreen(detail('still_masking'), admin: true), StatusScreen.waiting);
+      expect(shouldPoll(detail('still_masking')), isTrue);
+    });
+
     test('상태별 화면 (관리자 계정)', () {
       expect(selectScreen(detail('queued'), admin: true), StatusScreen.waiting);
       expect(selectScreen(detail('upload_failed'), admin: true), StatusScreen.waiting);
@@ -60,6 +67,7 @@ void main() {
   test('진행도 4단계 (D-204)', () {
     expect(progressStep(detail('uploading')), 0);
     expect(progressStep(detail('stills_running')), 0);
+    expect(progressStep(detail('still_review')), 0);
     expect(progressStep(detail('stage1_done')), 1);
     expect(progressStep(detail('stage1_done', inputDone: true)), 2);
     expect(progressStep(detail('stage2_running')), 2);

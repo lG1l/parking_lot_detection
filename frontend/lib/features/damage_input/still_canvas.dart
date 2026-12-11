@@ -22,6 +22,8 @@ class StillOverlay {
     this.frontEdge,
     this.edges = const [],
     this.edgesClickable = false,
+    this.reviewBoxes = const [],
+    this.reviewDragBox,
   });
 
   final List<Detection> detections;
@@ -38,11 +40,16 @@ class StillOverlay {
   final int? frontEdge;
   final List<int> edges;
   final bool edgesClickable;
+
+  /// 관리자 검수에서 더 가리려고 표시한 곳(번호를 붙인다)과 지금 그리고 있는 박스 (D-460).
+  final List<Box> reviewBoxes;
+  final Box? reviewDragBox;
 }
 
 /// 원본 크기 [natural]의 이미지를 주어진 폭 안에 비율을 지켜 보여주고, 입력을 원본 좌표로 넘긴다.
 /// 표시 영역을 이미지 크기에 딱 맞추므로 여백이 없고, 화면 좌표 ÷ 배율 = 원본 좌표다 (05장 5.6·5.7).
 ///
+/// 버튼은 사진 구석을 가리지 않게 사진 바깥 위쪽 줄([stillToolsHeight])에 둔다.
 /// 오른쪽 위 돋보기 [+]·[−]로 사진을 확대한다 (D-293). 표시 영역의 크기는 그대로이고, 그 안에서 사진만
 /// 커져 잘려 보인다. 확대한 상태에서는 드래그로 사진을 옮긴다. 파손 부위를 드래그하는 단계([onDragStart]가
 /// 있을 때)는 왼쪽 위 [사진]·[파손 부위] 버튼으로 드래그할 대상을 고른다. 처음은 [파손 부위](사각형 그리기)다.
@@ -64,6 +71,7 @@ class StillCanvas extends StatefulWidget {
     this.onPointDragEnd,
     this.onImageError,
     this.maxHeight = 560,
+    this.drawLabel = '파손 부위',
   });
 
   final String imageUrl;
@@ -82,9 +90,18 @@ class StillCanvas extends StatefulWidget {
   final VoidCallback? onImageError;
   final double maxHeight;
 
+  /// 왼쪽 위 버튼에서 사각형 그리기를 부르는 이름.
+  final String drawLabel;
+
   @override
   State<StillCanvas> createState() => _StillCanvasState();
 }
+
+/// 사진 위 도구 줄에서 사진 윗변까지의 높이(버튼 줄 + 간격). 옆 패널을 이만큼 내리면 사진과 윗변이 맞는다.
+/// 버튼이 적은 단계에서도 같은 높이라 단계를 옮겨도 사진이 움직이지 않는다.
+const stillToolsHeight = _toolsRowHeight + _toolsGap;
+const _toolsRowHeight = 48.0;
+const _toolsGap = 12.0;
 
 /// 확대 단계. [+]·[−]를 누를 때마다 한 단계씩 움직인다 (D-293).
 const stillZoomLevels = [1.0, 1.5, 2.0, 3.0, 4.0];
@@ -213,121 +230,142 @@ class _StillCanvasState extends State<StillCanvas> {
             ? (_panning ? SystemMouseCursors.grabbing : SystemMouseCursors.grab)
             : SystemMouseCursors.click;
         final anyPan = points || dragging || canPan;
-        return Center(
-          child: SizedBox.fromSize(
-            size: size,
-            child: Stack(
-              children: [
-                Positioned.fill(
-                  child: MouseRegion(
-                    cursor: cursor,
-                    onHover: (e) {
-                      final c = _content(e.localPosition);
-                      widget.onHover?.call(c.dx / scale, c.dy / scale);
-                      if (points) {
-                        final p = _pointAt(c, scale);
-                        if (p != _hoverPoint) setState(() => _hoverPoint = p);
-                      }
+        final dragTarget = _DragTargetButtons(
+          movePhoto: _movePhoto,
+          drawLabel: widget.drawLabel,
+          onChanged: (move) => setState(() => _movePhoto = move),
+        );
+        final zoomButtons = _ZoomButtons(
+          zoom: zoom,
+          onZoomIn: _zoomIndex < stillZoomLevels.length - 1 ? () => _setZoom(_zoomIndex + 1) : null,
+          onZoomOut: _zoomIndex > 0 ? () => _setZoom(_zoomIndex - 1) : null,
+        );
+        final photo = SizedBox.fromSize(
+          size: size,
+          child: Stack(
+            children: [
+              Positioned.fill(
+                child: MouseRegion(
+                  cursor: cursor,
+                  onHover: (e) {
+                    final c = _content(e.localPosition);
+                    widget.onHover?.call(c.dx / scale, c.dy / scale);
+                    if (points) {
+                      final p = _pointAt(c, scale);
+                      if (p != _hoverPoint) setState(() => _hoverPoint = p);
+                    }
+                  },
+                  child: GestureDetector(
+                    key: const Key('still-photo'), // 테스트가 사진 자리를 찾는다
+                    behavior: HitTestBehavior.opaque,
+                    // 누른 곳부터 드래그로 친다. 사진이 손가락을 그대로 따라오고, 파손 사각형도 누른 점에서 시작한다
+                    dragStartBehavior: DragStartBehavior.down,
+                    // 트랙패드 두 손가락 스크롤은 받지 않고 페이지 스크롤로 넘긴다
+                    supportedDevices: const {
+                      PointerDeviceKind.mouse,
+                      PointerDeviceKind.touch,
+                      PointerDeviceKind.stylus,
+                      PointerDeviceKind.invertedStylus,
                     },
-                    child: GestureDetector(
-                      behavior: HitTestBehavior.opaque,
-                      // 누른 곳부터 드래그로 친다. 사진이 손가락을 그대로 따라오고, 파손 사각형도 누른 점에서 시작한다
-                      dragStartBehavior: DragStartBehavior.down,
-                      // 트랙패드 두 손가락 스크롤은 받지 않고 페이지 스크롤로 넘긴다
-                      supportedDevices: const {
-                        PointerDeviceKind.mouse,
-                        PointerDeviceKind.touch,
-                        PointerDeviceKind.stylus,
-                        PointerDeviceKind.invertedStylus,
-                      },
-                      onTapUp: (e) => _tap(_content(e.localPosition), scale),
-                      // 찍은 점 위에서 시작하면 그 점을 옮기고, 아니면 사각형 그리기나 사진 옮기기
-                      onPanStart: !anyPan
-                          ? null
-                          : (e) {
-                              final c = _content(e.localPosition);
-                              final p = points ? _pointAt(c, scale) : null;
-                              if (p != null) {
-                                setState(() => _dragPoint = p);
-                              } else if (dragging) {
-                                widget.onDragStart!(_pt(c, scale));
-                              } else if (canPan) {
-                                setState(() => _panning = true);
-                              }
-                            },
-                      onPanUpdate: !anyPan
-                          ? null
-                          : (e) {
-                              final p = _dragPoint;
-                              if (p != null) {
-                                widget.onPointDrag!(p, _pt(_content(e.localPosition), scale));
-                              } else if (dragging) {
-                                widget.onDragUpdate?.call(_pt(_content(e.localPosition), scale));
-                              } else if (_panning) {
-                                setState(() => _pan = _clampPan(_pan - e.delta, size, zoom));
-                              }
-                            },
-                      onPanEnd: !anyPan
-                          ? null
-                          : (_) {
-                              if (_dragPoint != null) {
-                                setState(() => _dragPoint = null);
-                                widget.onPointDragEnd?.call();
-                              } else if (dragging) {
-                                widget.onDragEnd?.call();
-                              } else if (_panning) {
-                                setState(() => _panning = false);
-                              }
-                            },
-                      child: ClipRect(
-                        child: Stack(
-                          clipBehavior: Clip.hardEdge,
-                          children: [
-                            Positioned(
-                              left: -_pan.dx,
-                              top: -_pan.dy,
-                              width: size.width * zoom,
-                              height: size.height * zoom,
-                              child: Stack(
-                                fit: StackFit.expand,
-                                children: [
-                                  Image.network(
-                                    widget.imageUrl,
-                                    fit: BoxFit.fill,
-                                    webHtmlElementStrategy: WebHtmlElementStrategy.prefer,
-                                    errorBuilder: (context, error, stack) {
-                                      WidgetsBinding.instance.addPostFrameCallback((_) => widget.onImageError?.call());
-                                      return const ColoredBox(color: Colors.black12);
-                                    },
-                                  ),
-                                  IgnorePointer(child: CustomPaint(painter: _OverlayPainter(widget.overlay, scale))),
-                                ],
-                              ),
+                    onTapUp: (e) => _tap(_content(e.localPosition), scale),
+                    // 찍은 점 위에서 시작하면 그 점을 옮기고, 아니면 사각형 그리기나 사진 옮기기
+                    onPanStart: !anyPan
+                        ? null
+                        : (e) {
+                            final c = _content(e.localPosition);
+                            final p = points ? _pointAt(c, scale) : null;
+                            if (p != null) {
+                              setState(() => _dragPoint = p);
+                            } else if (dragging) {
+                              widget.onDragStart!(_pt(c, scale));
+                            } else if (canPan) {
+                              setState(() => _panning = true);
+                            }
+                          },
+                    onPanUpdate: !anyPan
+                        ? null
+                        : (e) {
+                            final p = _dragPoint;
+                            if (p != null) {
+                              widget.onPointDrag!(p, _pt(_content(e.localPosition), scale));
+                            } else if (dragging) {
+                              widget.onDragUpdate?.call(_pt(_content(e.localPosition), scale));
+                            } else if (_panning) {
+                              setState(() => _pan = _clampPan(_pan - e.delta, size, zoom));
+                            }
+                          },
+                    onPanEnd: !anyPan
+                        ? null
+                        : (_) {
+                            if (_dragPoint != null) {
+                              setState(() => _dragPoint = null);
+                              widget.onPointDragEnd?.call();
+                            } else if (dragging) {
+                              widget.onDragEnd?.call();
+                            } else if (_panning) {
+                              setState(() => _panning = false);
+                            }
+                          },
+                    child: ClipRect(
+                      child: Stack(
+                        clipBehavior: Clip.hardEdge,
+                        children: [
+                          Positioned(
+                            left: -_pan.dx,
+                            top: -_pan.dy,
+                            width: size.width * zoom,
+                            height: size.height * zoom,
+                            child: Stack(
+                              fit: StackFit.expand,
+                              children: [
+                                Image.network(
+                                  widget.imageUrl,
+                                  fit: BoxFit.fill,
+                                  webHtmlElementStrategy: WebHtmlElementStrategy.prefer,
+                                  errorBuilder: (context, error, stack) {
+                                    WidgetsBinding.instance.addPostFrameCallback((_) => widget.onImageError?.call());
+                                    return const ColoredBox(color: Colors.black12);
+                                  },
+                                ),
+                                IgnorePointer(child: CustomPaint(painter: _OverlayPainter(widget.overlay, scale))),
+                              ],
                             ),
-                          ],
-                        ),
+                          ),
+                        ],
                       ),
                     ),
                   ),
                 ),
-                if (drawStep)
-                  Positioned(
-                    top: 8,
-                    left: 8,
-                    child: _DragTargetButtons(
-                      movePhoto: _movePhoto,
-                      onChanged: (move) => setState(() => _movePhoto = move),
-                    ),
-                  ),
-                Positioned(
-                  top: 8,
-                  right: 8,
-                  child: _ZoomButtons(
-                    zoom: zoom,
-                    onZoomIn: _zoomIndex < stillZoomLevels.length - 1 ? () => _setZoom(_zoomIndex + 1) : null,
-                    onZoomOut: _zoomIndex > 0 ? () => _setZoom(_zoomIndex - 1) : null,
+              ),
+            ],
+          ),
+        );
+        // 사진 폭에 맞춘 도구 줄: 왼쪽 "드래그" 글자와 대상 버튼, 오른쪽 확대 버튼
+        return Center(
+          child: SizedBox(
+            width: size.width,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                SizedBox(
+                  height: _toolsRowHeight,
+                  child: Row(
+                    children: [
+                      if (drawStep) ...[
+                        const WordText(
+                          '드래그',
+                          style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: subColor),
+                        ),
+                        const SizedBox(width: 10),
+                        dragTarget,
+                      ],
+                      const Spacer(),
+                      zoomButtons,
+                    ],
                   ),
                 ),
+                const SizedBox(height: _toolsGap),
+                ClipRRect(borderRadius: BorderRadius.circular(stillRadius), child: photo),
               ],
             ),
           ),
@@ -337,12 +375,13 @@ class _StillCanvasState extends State<StillCanvas> {
   }
 }
 
-/// 파손 부위 단계에서 사진 왼쪽 위에 두는 [사진]·[파손 부위]. 고른 쪽을 드래그한다.
+/// 파손 부위 단계에서 사진 바깥 왼쪽 위에 두는 [사진]·[파손 부위]([StillCanvas.drawLabel]). 고른 쪽을 드래그한다.
 /// 돋보기 버튼과 같은 반투명 흰 바탕이다.
 class _DragTargetButtons extends StatelessWidget {
-  const _DragTargetButtons({required this.movePhoto, required this.onChanged});
+  const _DragTargetButtons({required this.movePhoto, required this.drawLabel, required this.onChanged});
 
   final bool movePhoto;
+  final String drawLabel;
   final ValueChanged<bool> onChanged;
 
   @override
@@ -381,13 +420,13 @@ class _DragTargetButtons extends StatelessWidget {
       ),
       child: Padding(
         padding: const EdgeInsets.all(4),
-        child: Row(mainAxisSize: MainAxisSize.min, children: [button('사진', true), button('파손 부위', false)]),
+        child: Row(mainAxisSize: MainAxisSize.min, children: [button('사진', true), button(drawLabel, false)]),
       ),
     );
   }
 }
 
-/// 사진 오른쪽 위의 돋보기 [+]·[−]. 반투명 흰 바탕에 지금 배율을 함께 보인다 (D-293).
+/// 사진 바깥 오른쪽 위의 돋보기 [+]·[−]. 반투명 흰 바탕에 지금 배율을 함께 보인다 (D-293).
 class _ZoomButtons extends StatelessWidget {
   const _ZoomButtons({required this.zoom, required this.onZoomIn, required this.onZoomOut});
 
@@ -468,6 +507,11 @@ class _OverlayPainter extends CustomPainter {
         );
       }
     }
+    for (final (i, box) in o.reviewBoxes.indexed) {
+      _reviewBox(canvas, _rect(box), i + 1);
+    }
+    final drawing = o.reviewDragBox;
+    if (drawing != null) _reviewBox(canvas, _rect(drawing), null);
     // 바닥 변: 찍은 점을 차례로 잇고, 네 점이면 닫는다. 파랑 선 아래에 옅은 빛 번짐을 깐다 (캔버스, D-237)
     final n = o.corners.length;
     for (var i = 0; i < (n == 4 ? 4 : n - 1); i++) {
@@ -526,6 +570,31 @@ class _OverlayPainter extends CustomPainter {
   }
 
   static const _glowAlpha = 0.25;
+
+  /// 검수에서 표시한 곳: 옅은 빨강 바탕에 빨간 테두리. 번호가 있으면 왼쪽 위(자리가 없으면 안쪽)에 붙인다.
+  void _reviewBox(Canvas canvas, Rect r, int? number) {
+    canvas.drawRect(r, Paint()..color = dangerColor.withValues(alpha: 0.2));
+    canvas.drawRect(
+      r,
+      Paint()
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 2
+        ..color = chosenEdgeColor,
+    );
+    if (number == null) return;
+    final text = TextPainter(
+      text: TextSpan(
+        text: '$number',
+        style: const TextStyle(fontFamily: appFontFamily, fontSize: 12, fontWeight: FontWeight.w700, color: whiteColor),
+      ),
+      textDirection: TextDirection.ltr,
+    )..layout();
+    final height = text.height + 4;
+    final tag = Rect.fromLTWH(r.left - 1, r.top >= height ? r.top - height : r.top, text.width + 10, height);
+    canvas.drawRect(tag, Paint()..color = dangerColor);
+    text.paint(canvas, tag.topLeft + const Offset(5, 2));
+    text.dispose();
+  }
 
   /// 사각형의 네 모서리에 ㄱ자 표시만 그린다. 팔 길이는 10px, 작은 사각형이면 변의 1/3까지 줄인다.
   void _cornerMarks(Canvas canvas, Rect r) {

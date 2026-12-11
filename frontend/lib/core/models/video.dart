@@ -6,6 +6,8 @@ abstract final class VideoStatus {
   static const uploadFailed = 'upload_failed';
   static const queued = 'queued';
   static const stillsRunning = 'stills_running';
+  static const stillReview = 'still_review'; // 관리자의 정지 장면 검수를 기다린다 (D-459)
+  static const stillMasking = 'still_masking'; // 검수에서 표시한 곳을 더 가리는 중 (D-459)
   static const stage1Done = 'stage1_done';
   static const stage2Running = 'stage2_running';
   static const ready = 'ready';
@@ -22,6 +24,8 @@ String statusLabel(String status, {bool admin = true}) => switch (status) {
   VideoStatus.uploadFailed => '업로드 확인 안 됨',
   VideoStatus.queued => '대기 중',
   VideoStatus.stillsRunning => '준비 중',
+  VideoStatus.stillReview => admin ? '검수 필요' : '검수 중',
+  VideoStatus.stillMasking => admin ? '장면 가리는 중' : '검수 중',
   // 관리자에게는 피해자의 입력을 기다리는 상태라 할 일처럼 보이지 않게 한다
   VideoStatus.stage1Done => admin ? '입력 대기 중' : '사전 입력 필요',
   VideoStatus.stage2Running => '분석 중',
@@ -36,6 +40,7 @@ String statusLabel(String status, {bool admin = true}) => switch (status) {
 enum StatusGroup { todo, problem, waiting, done, ended }
 
 StatusGroup statusGroup(String status, {bool admin = true}) => switch (status) {
+  VideoStatus.stillReview => admin ? StatusGroup.todo : StatusGroup.waiting,
   VideoStatus.stage1Done => admin ? StatusGroup.waiting : StatusGroup.todo,
   VideoStatus.ready || VideoStatus.batchRunning => admin ? StatusGroup.todo : StatusGroup.done,
   VideoStatus.uploadFailed || VideoStatus.failed => StatusGroup.problem,

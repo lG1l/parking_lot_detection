@@ -22,6 +22,9 @@ const photoExtensions = ['jpg', 'jpeg', 'png', 'heic'];
 /// 파손 설명 최대 글자 수 (01장 1.6).
 const maxDescriptionLength = 500;
 
+/// 정지 장면 검수에서 더 가릴 박스 최대 개수. 앞 검수의 박스까지 합친 값이다 (D-460).
+const maxReviewBoxes = 20;
+
 /// 채팅 메시지 최대 글자 수 (01장 1.6, 05장 31번 초안, D-290).
 const maxMessageLength = 1000;
 

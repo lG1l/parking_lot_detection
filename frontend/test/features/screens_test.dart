@@ -1645,14 +1645,11 @@ void main() {
     await pumpApp(tester, backend, '/videos/7/input');
 
     // 정지 장면(원본 1920×1080) 위 원본 좌표를 화면 좌표로 바꾼다
-    final still = tester.getRect(
-      find.descendant(of: find.byType(StillCanvas), matching: find.byType(GestureDetector)).first,
-    );
+    final still = tester.getRect(find.byKey(const Key('still-photo')));
     final scale = still.width / 1920;
     // 단계마다 오른쪽 패널 높이가 달라 사진이 세로로 옮겨질 수 있으므로 누를 때마다 다시 잰다
     Offset at(double x, double y) =>
-        tester.getRect(find.descendant(of: find.byType(StillCanvas), matching: find.byType(GestureDetector)).first).topLeft +
-        Offset(x * scale, y * scale);
+        tester.getRect(find.byKey(const Key('still-photo'))).topLeft + Offset(x * scale, y * scale);
     final next = findWidgetWithText(FilledButton, '다음');
     Future<void> tapNext() async {
       await tester.tap(next);
@@ -1734,14 +1731,11 @@ void main() {
     }, role: 'victim');
     await pumpApp(tester, backend, '/videos/7/input');
 
-    final still = tester.getRect(
-      find.descendant(of: find.byType(StillCanvas), matching: find.byType(GestureDetector)).first,
-    );
+    final still = tester.getRect(find.byKey(const Key('still-photo')));
     final scale = still.width / 1920;
     // 단계마다 오른쪽 패널 높이가 달라 사진이 세로로 옮겨질 수 있으므로 누를 때마다 다시 잰다
     Offset at(double x, double y) =>
-        tester.getRect(find.descendant(of: find.byType(StillCanvas), matching: find.byType(GestureDetector)).first).topLeft +
-        Offset(x * scale, y * scale);
+        tester.getRect(find.byKey(const Key('still-photo'))).topLeft + Offset(x * scale, y * scale);
     final next = findWidgetWithText(FilledButton, '다음');
 
     expect(tester.widget<FilledButton>(next).onPressed, isNull);
@@ -1778,14 +1772,11 @@ void main() {
     }, role: 'victim');
     await pumpApp(tester, backend, '/videos/7/input');
 
-    final still = tester.getRect(
-      find.descendant(of: find.byType(StillCanvas), matching: find.byType(GestureDetector)).first,
-    );
+    final still = tester.getRect(find.byKey(const Key('still-photo')));
     final scale = still.width / 1920;
     // 단계마다 오른쪽 패널 높이가 달라 사진이 세로로 옮겨질 수 있으므로 누를 때마다 다시 잰다
     Offset at(double x, double y) =>
-        tester.getRect(find.descendant(of: find.byType(StillCanvas), matching: find.byType(GestureDetector)).first).topLeft +
-        Offset(x * scale, y * scale);
+        tester.getRect(find.byKey(const Key('still-photo'))).topLeft + Offset(x * scale, y * scale);
     final next = findWidgetWithText(FilledButton, '다음');
     Future<void> tapNext() async {
       await tester.tap(next);
@@ -1872,8 +1863,7 @@ void main() {
     }, role: 'victim');
     await pumpApp(tester, backend, '/videos/7/input');
 
-    Rect still() =>
-        tester.getRect(find.descendant(of: find.byType(StillCanvas), matching: find.byType(GestureDetector)).first);
+    Rect still() => tester.getRect(find.byKey(const Key('still-photo')));
     final before = still();
     final scale = before.width / 1920;
     expect(findText('1배'), findsOneWidget);
@@ -1924,6 +1914,72 @@ void main() {
     await pumpApp(tester, backend, '/videos/7/input');
     expect(findTextContaining('이 장면에서 본인 차량을 찾지 못했습니다.'), findsOneWidget);
     expect(findTextContaining('같은 사건에 올려 달라고'), findsOneWidget);
+  });
+
+  testWidgets('관리자는 덜 가려진 곳을 박스로 보내고, 다시 검수해 [이상 없음]으로 넘긴다 (2.5-1, D-460, D-463)', (tester) async {
+    var status = 'still_review';
+    final sent = <Map<String, dynamic>>[];
+    final backend = FakeBackend({
+      'GET /api/videos/7': (_) => json({
+        'video_id': 7,
+        'original_filename': 'CH01.mp4',
+        'status': status,
+        'input_done': false,
+        'raw_deleted': false,
+        'masked_deleted': false,
+      }),
+      'GET /api/videos/7/still': (_) =>
+          json({'still_frame_id': 305, 't_sec': 0.0, 'image_url': 'https://example.com/still.jpg', 'detections': []}),
+      'POST /api/videos/7/still/review': (req) {
+        final body = jsonDecode(req.body) as Map<String, dynamic>;
+        sent.add(body);
+        status = (body['boxes'] as List).isEmpty ? 'stage1_done' : 'still_masking';
+        return json({'status': status});
+      },
+    });
+    await pumpApp(tester, backend, '/videos/7'); // 상태 화면이 검수 화면으로 보낸다
+    expect(findWidgetWithText(FilledButton, '이상 없음'), findsOneWidget);
+
+    // 박스를 그리면 [이상 없음] 대신 [더 가리기]만 보이고, 지우면 돌아온다
+    final photo = find.byKey(const Key('still-photo'));
+    final scale = tester.getRect(photo).width / 1920;
+    Future<void> draw() async {
+      await tester.dragFrom(
+        tester.getTopLeft(photo) + Offset(480 * scale, 270 * scale),
+        Offset(192 * scale, 108 * scale),
+      );
+      await tester.pump();
+    }
+
+    await draw();
+    expect(findWidgetWithText(FilledButton, '이상 없음'), findsNothing);
+    await tester.tap(findText('1번'));
+    await tester.pump();
+    expect(findWidgetWithText(FilledButton, '이상 없음'), findsOneWidget);
+
+    await draw();
+    await tester.tap(findWidgetWithText(FilledButton, '표시한 1곳 더 가리기'));
+    await settle(tester);
+    await tester.tap(findWidgetWithText(FilledButton, '더 가리기'));
+    await settle(tester);
+    expect(sent.single['still_frame_id'], 305);
+    final box = ((sent.single['boxes'] as List).single as List).cast<int>();
+    for (final (i, v) in const [480, 270, 672, 378].indexed) {
+      expect(box[i], closeTo(v, 2));
+    }
+    expect(findText('표시한 곳을 더 가리고 있습니다.'), findsOneWidget);
+
+    // 워커가 다 가리면 주기 조회가 검수 화면을 다시 연다
+    status = 'still_review';
+    await tester.pump(const Duration(seconds: 5));
+    await settle(tester);
+    await tester.tap(findWidgetWithText(FilledButton, '이상 없음'));
+    await settle(tester);
+    await tester.tap(findWidgetWithText(FilledButton, '이상 없음').last); // 확인창
+    await settle(tester);
+    expect(sent.last['boxes'], isEmpty);
+    expect(findText('피해자의 입력을 기다리고 있습니다.'), findsOneWidget);
+    await unmount(tester);
   });
 }
 

@@ -93,6 +93,7 @@ class DemoApi extends Api {
       'view_expires_at': _iso(DateTime.now().subtract(const Duration(days: 1))),
     });
     add(12, 4, '12_수락대기.mp4', VideoStatus.stage1Done);
+    add(13, 1, '13_장면검수.mp4', VideoStatus.stillReview);
 
     // 관리자와 victim01의 예시 메시지 (D-297)
     void say(String from, String body, int minutesAgo) => _messages.add({
@@ -120,6 +121,7 @@ class DemoApi extends Api {
   final _noticesSeen = <String, String>{}; // 알림 본 시각: '역할|피해자 이름' → 시각 (D-338)
   final _mainBatch = <int, int>{}; // 영상별 지금 묶음 번호
   final _failedSeen = <int>{}; // 점수 미산출 탭을 넘긴 영상
+  final _maskingUntil = <int, DateTime>{}; // 검수에서 표시한 곳을 다 가리는 시각 (D-459)
   Me? _me;
 
   bool get _admin => _me?.isAdmin ?? false;
@@ -129,7 +131,18 @@ class DemoApi extends Api {
   Map<String, Object?> _video(int id) {
     final v = _videos[id];
     if (v == null) throw ApiException(404, 'VIDEO_NOT_FOUND');
+    _finishMasking(id, v);
     return v;
+  }
+
+  /// 더 가리는 시간이 지났으면 다시 검수로 돌린다 (전이 19, D-459)
+  void _finishMasking(int id, Map<String, Object?> v) {
+    final until = _maskingUntil[id];
+    if (until == null || DateTime.now().isBefore(until)) return;
+    _maskingUntil.remove(id);
+    v
+      ..['status'] = VideoStatus.stillReview
+      ..['status_changed_at'] = _iso(until);
   }
 
   // 사건 이름과 삭제(숨기기)는 계정마다 따로다. 서버의 `admin_*`·`victim_*` 칼럼과 같다 (D-239, D-240)
@@ -461,9 +474,9 @@ class DemoApi extends Api {
 
   @override
   Future<void> completeUpload(int videoId) async {
-    // 1단계(정지 장면)까지 끝난 것으로 둔다. 피해자 계정으로 입력 화면을 볼 수 있다
+    // 1단계(정지 장면)까지 끝난 것으로 둔다. 관리자가 장면을 검수하면 피해자가 입력할 수 있다 (D-459)
     _video(videoId)
-      ..['status'] = VideoStatus.stage1Done
+      ..['status'] = VideoStatus.stillReview
       ..['status_changed_at'] = _iso(DateTime.now())
       ..['duration_sec'] = 86400.0
       ..['view_expires_at'] = _iso(DateTime.now().add(const Duration(days: 30)));
@@ -476,6 +489,7 @@ class DemoApi extends Api {
   @override
   Future<List<VideoSummary>> videos() async {
     await _wait();
+    _videos.forEach(_finishMasking);
     final items = _videos.values.where((v) => !_hidden(v)).toList()
       ..sort((a, b) => (b['created_at'] as String).compareTo(a['created_at'] as String));
     return [for (final v in items) VideoSummary.fromJson(v)];
@@ -500,6 +514,19 @@ class DemoApi extends Api {
   }
 
   // 입력
+  @override
+  Future<void> reviewStill(int id, {required int stillFrameId, required List<Box> boxes}) async {
+    await _wait();
+    if (!_admin) throw ApiException(403, 'ROLE_NOT_ALLOWED');
+    final v = _video(id);
+    if (v['status'] != VideoStatus.stillReview) throw ApiException(409, 'INVALID_STATE');
+    // 예시 사진은 실제로 더 가려지지 않는다. 몇 초 뒤 같은 사진으로 다시 검수한다
+    if (boxes.isNotEmpty) _maskingUntil[id] = DateTime.now().add(const Duration(seconds: 6));
+    v
+      ..['status'] = boxes.isEmpty ? VideoStatus.stage1Done : VideoStatus.stillMasking
+      ..['status_changed_at'] = _iso(DateTime.now());
+  }
+
   @override
   Future<Still> still(int id) async {
     await _wait();

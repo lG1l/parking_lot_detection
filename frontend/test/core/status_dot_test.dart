@@ -10,6 +10,8 @@ void main() {
     expect(statusDotStyle('분석 중').dot, waitingStatusColor);
     expect(statusDotStyle('입력 대기 중').dot, waitingStatusColor); // 관리자가 피해자 입력을 기다림
     expect(statusDotStyle('업로드 필요').dot, actionStatusColor); // 관리자 할 일
+    expect(statusDotStyle('검수 필요').dot, actionStatusColor); // 관리자 할 일 (D-463)
+    expect(statusDotStyle('검수 중').dot, waitingStatusColor);
     expect(statusDotStyle('사전 입력 필요').dot, actionStatusColor); // 피해자 할 일
     expect(statusDotStyle('확인 완료').dot, pointColor);
     expect(statusDotStyle('후보 선택 가능').dot, actionStatusColor);
