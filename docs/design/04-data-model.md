@@ -318,7 +318,7 @@ videos ──┬── upload_agreements  (위탁계약 동의 D-147)
 | `t_sec` | double precision | 원본 시간. 시작 장면이라 `0.0`이다 |
 | `masked_s3_key` | text | 비식별화가 끝난 이미지 키. 관리자 검수 박스를 더 가리면 워커가 새 키로 바꾼다 (4.9, D-461) |
 | `detections` | jsonb | **이 장면에서 탐지된 차량 목록.** 사용자가 이 중 하나를 골라 본인 차량으로 지목한다 (D-65) |
-| `review_boxes` | jsonb | 관리자가 검수에서 더 가리라고 그린 박스 **전부**(검수를 거듭하면 쌓인다). 원본 해상도 픽셀 `[x1, y1, x2, y2]` 목록, 예: `[[120, 40, 180, 95]]`. 처음은 `[]`. 워커는 1단계 마스킹본에 이 박스를 모두 칠한다 (05장 40번, D-460) |
+| `review_boxes` | jsonb | 관리자가 검수에서 더 가리라고 그린 박스. 원본 해상도 픽셀 `[x1, y1, x2, y2]` 목록, 예: `[[120, 40, 180, 95]]`. 처음은 `[]`. 워커는 1단계 마스킹본에 이 박스를 칠한다 (05장 41번, D-460) |
 | `created_at` | timestamptz | |
 
 - 원본 이미지는 저장하지 않는다. 비식별화된 것만 남긴다. (불변 조건 2)
@@ -550,8 +550,8 @@ ROI 안에서 움직임이 있던 시간대를 자른 클립 하나 (D-245). 2�
 | 필드 | 타입 | 설명 |
 |---|---|---|
 | `video_id` | bigint FK → videos | 어느 영상의 일인가 |
-| `kind` | text | `done`(분석 완료), `failed`(분석 실패), `upload_unconfirmed`(업로드 확인 안 됨) |
-| `event_at` | timestamptz | 그 일의 시각. `done`은 `analysis_jobs.stage2_ended_at`, `failed`는 `analysis_jobs.status_changed_at`, `upload_unconfirmed`는 `videos.created_at` + 30분 |
+| `kind` | text | `done`(분석 완료), `failed`(분석 실패), `upload_unconfirmed`(업로드 확인 안 됨), `still_review`(정지 장면 검수 필요, D-463) |
+| `event_at` | timestamptz | 그 일의 시각. `done`은 `analysis_jobs.stage2_ended_at`, `failed`는 `analysis_jobs.status_changed_at`, `upload_unconfirmed`는 `videos.created_at` + 30분, `still_review`는 `analysis_jobs.status_changed_at` |
 | `sent_at` | timestamptz | 보낸 시각 |
 
 - PK는 `(video_id, kind, event_at)`이다. 주기 작업은 행을 먼저 넣고(`ON CONFLICT DO NOTHING`), 넣었을 때만 보낸다.
@@ -581,7 +581,7 @@ ROI 안에서 움직임이 있던 시간대를 자른 클립 하나 (D-245). 2�
 | `accept_case` | 피해자의 사건 초대 수락 (5.4, D-233). 이미 수락한 사건을 다시 수락하면 남기지 않는다 | 수집 경로 기록 |
 | `agree_viewing` | 관리·감독 안내 동의 (5.4) | 이용 기록 (표준지침 제42조) |
 | `view_still` | 정지 장면 조회 (5.6). 관리자의 검수 열람도 같다 (D-460) | **열람** |
-| `review_still` | 정지 장면 검수 제출 (5.6의 40번). [이상 없음]과 박스 제출 모두 (D-460) | 이용 기록 (표준지침 제42조) |
+| `review_still` | 정지 장면 검수 제출 (5.6의 41번). [이상 없음]과 박스 제출 모두 (D-460) | 이용 기록 (표준지침 제42조) |
 | `view_clip` | 후보 클립 재생 URL 발급 (5.8, 5.9의 14·15번) | **열람** |
 | `pin_incident` | 사건 지점 고정 (5.9). 고정 한 건마다 한 행 | 이용 기록 (표준지침 제42조) |
 | `view_incident_times` | 사건 지점 시간 조회 (5.9의 25번). 재생 URL 없이 원본 기준 시간만 준다 (D-210) | 이용 기록 (표준지침 제42조) |
@@ -602,7 +602,7 @@ ROI 안에서 움직임이 있던 시간대를 자른 클립 하나 (D-245). 2�
 |---|---|---|---|
 | `queued` | SQS에 1단계 작업이 들어갔고 워커가 아직 잡지 않았다. 화면에 "앞에 N건"을 함께 보여준다 (4.5) | 불가 | |
 | `stills_running` | 워커가 1단계를 시작해 정지 장면의 차량을 탐지하고 비식별화하는 중. 수십 초 걸린다 (D-67) | 불가 | |
-| `still_review` | 정지 장면 비식별화가 끝나(또는 관리자 박스를 더 가린 뒤) 관리자 검수를 기다린다. 관리자만 정지 장면을 본다 (D-459) | 불가 | |
+| `still_review` | 정지 장면 비식별화가 끝나 관리자 검수를 기다린다. 관리자만 정지 장면을 본다 (D-459) | 불가 | |
 | `still_masking` | 관리자가 그린 박스를 워커가 정지 장면에 더 가리는 중. 수 초 걸린다 (D-459) | 불가 | |
 | `stage1_done` | 관리자 검수가 끝나 입력을 기다린다. 입력을 저장한 뒤에는 2단계 차례를 기다린다(`input_done`, 아래) | **가능** (입력 전만) | |
 | `stage2_running` | 탐지·추적, 룰, VLM, 묶음 1 후보 클립 비식별화 진행 중. 끝나면 [채팅]으로 알린다 (D-67, D-68, D-439) | 불가 | |
@@ -626,7 +626,7 @@ ROI 안에서 움직임이 있던 시간대를 자른 클립 하나 (D-245). 2�
 | 3 | `stills_running` → `still_review` | 정지 장면 비식별화와 **차량 탐지**가 끝났을 때 (D-65, D-67, D-459) | 워커 | `still_frames` 행 생성 (1행, `detections` 포함), `stage1_ended_at` |
 | 17 | `still_review` → `stage1_done` | 관리자가 정지 장면 검수에서 [이상 없음]을 눌렀을 때 (D-459) | 백엔드 | |
 | 18 | `still_review` → `still_masking` | 관리자가 정지 장면 검수에서 더 가릴 박스를 제출했을 때 (D-459) | 백엔드 | `still_mask` 작업을 SQS에 넣고 GPU를 켠다 |
-| 19 | `still_masking` → `still_review` | 워커가 박스를 다 가린 정지 장면을 올렸을 때. 관리자가 가린 결과를 다시 검수한다. `WHERE status = 'still_masking'` (D-459) | 워커 | |
+| 19 | `still_masking` → `stage1_done` | 워커가 박스를 다 가린 정지 장면을 올렸을 때. 다시 검수하지 않는다. `WHERE status = 'still_masking'` (D-459) | 워커 | |
 | 7 | `stage1_done` → `stage2_running` | 입력이 들어와 백엔드가 2단계 작업을 SQS에 넣고, 워커가 그 메시지를 꺼냈을 때 | 워커 | `input_completed_at`(백엔드), `stage2_started_at` |
 | 8 | `stage2_running` → `ready` | 두 목록 각각 묶음 1(상위 10개) 후보 클립이 모두 만들어졌을 때. 목록이 비어 있으면 없다. 워커는 이어서 같은 메시지 처리 안에서 묶음 2를 준비한다 (4.4) (D-68, D-93, D-439) | 워커 | 후보가 있는 목록의 `current_batch_no`·`current_failed_batch_no` = 1, `stage2_ended_at` |
 | 9 | `ready` → `finished` | 사용자가 [확인 끝내기]를 눌렀을 때 (D-80) | 백엔드 | 없음. "찾음"은 상태를 바꾸지 않고 `pinned_incidents` 행만 넣는다 |
@@ -956,10 +956,9 @@ videos/{video_id}/clips/{candidate_clip_id}.mp4   예: clips/1187.mp4
 ```
 
 - `{t_sec}`는 소수점을 버린 정수 초로 쓴다. 정지 장면은 작업당 1장이다 (D-48). 키에 시점을 남겨 두면 장면을 늘리더라도 구조가 그대로다.
-- **관리자 검수 박스를 더 가리면 새 파일을 만든다** (D-461). `{t_sec}.jpg`는 1단계 마스킹본으로 그대로 두고, 워커는 언제나 이 파일에 `review_boxes`의 박스 **전부**를 칠해 `{t_sec}_r{n}.jpg`(`n` = 박스 개수)로 올린 뒤 `masked_s3_key`를 이 키로 바꾼다. 예: 박스 2개면 `0_r2.jpg`, 다시 검수해 1개를 더하면 `0.jpg`에 3개를 칠한 `0_r3.jpg`.
-  - 같은 키를 덮어쓰지 않는 이유: 관리자 브라우저가 이전 그림을 캐시에서 보여 주면, 관리자가 가려지지 않은 그림을 보고 [이상 없음]을 누를 수 있다. 키가 바뀌면 URL이 바뀐다.
-  - 직전 결과 위에 덧칠하지 않는 이유: 언제나 같은 입력(`{t_sec}.jpg` + 박스 전부)에서 만들므로 두 번 실행돼도 같은 파일이 나온다. 도중에 끊겨 반쯤 쓴 파일이 있어도 기준으로 쓰지 않는다.
-  - **`{t_sec}.jpg`와 이전 `_r{n}.jpg`에는 놓친 얼굴·번호판이 남아 있다.** 그래서 정지 장면 URL은 언제나 `masked_s3_key`로만 발급한다 (05장 10번). 이전 파일은 따로 지우지 않고 아래 30일 파기 때 함께 지워진다.
+- **관리자 검수 박스를 더 가리면 새 파일을 만든다** (D-461). `{t_sec}.jpg`는 1단계 마스킹본으로 그대로 두고, 워커는 언제나 이 파일에 `review_boxes`의 박스를 칠해 `{t_sec}_r{n}.jpg`(`n` = 박스 개수)로 올린 뒤 `masked_s3_key`를 이 키로 바꾼다. 예: 박스 2개면 `0_r2.jpg`.
+  - 같은 키를 덮어쓰지 않는 이유: 언제나 같은 입력(`{t_sec}.jpg` + 박스)에서 만들므로 두 번 실행돼도 같은 파일이 나온다. 도중에 끊겨 반쯤 쓴 파일이 있어도 기준으로 쓰지 않는다.
+  - **`{t_sec}.jpg`에는 놓친 얼굴·번호판이 남아 있다.** 그래서 정지 장면 URL은 언제나 `masked_s3_key`로만 발급한다 (05장 10번). 이전 파일은 따로 지우지 않고 아래 30일 파기 때 함께 지워진다.
 - 클립 키는 후보 번호가 아니라 **클립 행 번호**(`candidate_clips.id`)로 짓는다. 후보 번호로 지으면 클립을 다시 만들 때 같은 파일을 덮어써서, 이미 고정한 사건 지점의 영상이 바뀐다. (D-32)
 - 사건 지점을 고정해도 파일을 따로 만들지 않는다. 고정은 `clips/`의 파일을 그대로 가리킨다. (D-32)
 - 사용자에게 주는 재생 URL은 **이 버킷에서만** 발급한다.
@@ -1110,7 +1109,7 @@ CREATE TABLE still_frames (
   t_sec           double precision NOT NULL,   -- 시작 장면이라 0.0
   masked_s3_key   text             NOT NULL,   -- 마스킹본만 저장한다 (불변 조건 2)
   detections      jsonb            NOT NULL,   -- 탐지된 차량 목록. 0건이면 [] (D-65)
-  review_boxes    jsonb            NOT NULL DEFAULT '[]',   -- 관리자 검수 박스 누적 (D-460)
+  review_boxes    jsonb            NOT NULL DEFAULT '[]',   -- 관리자 검수 박스 (D-460)
   created_at      timestamptz      NOT NULL DEFAULT now()
 );
 
