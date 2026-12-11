@@ -316,8 +316,9 @@ videos ──┬── upload_agreements  (위탁계약 동의 D-147)
 | `id` | bigserial PK | |
 | `analysis_job_id` | bigint FK → analysis_jobs, UNIQUE | 작업 1건당 1행 (D-48) |
 | `t_sec` | double precision | 원본 시간. 시작 장면이라 `0.0`이다 |
-| `masked_s3_key` | text | 비식별화가 끝난 이미지 키 (4.9) |
+| `masked_s3_key` | text | 비식별화가 끝난 이미지 키. 관리자 검수 박스를 더 가리면 워커가 새 키로 바꾼다 (4.9, D-461) |
 | `detections` | jsonb | **이 장면에서 탐지된 차량 목록.** 사용자가 이 중 하나를 골라 본인 차량으로 지목한다 (D-65) |
+| `review_boxes` | jsonb | 관리자가 검수에서 더 가리라고 그린 박스 **전부**(검수를 거듭하면 쌓인다). 원본 해상도 픽셀 `[x1, y1, x2, y2]` 목록, 예: `[[120, 40, 180, 95]]`. 처음은 `[]`. 워커는 1단계 마스킹본에 이 박스를 모두 칠한다 (05장 40번, D-460) |
 | `created_at` | timestamptz | |
 
 - 원본 이미지는 저장하지 않는다. 비식별화된 것만 남긴다. (불변 조건 2)
@@ -579,7 +580,8 @@ ROI 안에서 움직임이 있던 시간대를 자른 클립 하나 (D-245). 2�
 | `create_case` | 사건 생성·피해자 초대 (5.4) | 수집 경로 기록 |
 | `accept_case` | 피해자의 사건 초대 수락 (5.4, D-233). 이미 수락한 사건을 다시 수락하면 남기지 않는다 | 수집 경로 기록 |
 | `agree_viewing` | 관리·감독 안내 동의 (5.4) | 이용 기록 (표준지침 제42조) |
-| `view_still` | 정지 장면 조회 (5.6) | **열람** |
+| `view_still` | 정지 장면 조회 (5.6). 관리자의 검수 열람도 같다 (D-460) | **열람** |
+| `review_still` | 정지 장면 검수 제출 (5.6의 40번). [이상 없음]과 박스 제출 모두 (D-460) | 이용 기록 (표준지침 제42조) |
 | `view_clip` | 후보 클립 재생 URL 발급 (5.8, 5.9의 14·15번) | **열람** |
 | `pin_incident` | 사건 지점 고정 (5.9). 고정 한 건마다 한 행 | 이용 기록 (표준지침 제42조) |
 | `view_incident_times` | 사건 지점 시간 조회 (5.9의 25번). 재생 URL 없이 원본 기준 시간만 준다 (D-210) | 이용 기록 (표준지침 제42조) |
@@ -600,7 +602,9 @@ ROI 안에서 움직임이 있던 시간대를 자른 클립 하나 (D-245). 2�
 |---|---|---|---|
 | `queued` | SQS에 1단계 작업이 들어갔고 워커가 아직 잡지 않았다. 화면에 "앞에 N건"을 함께 보여준다 (4.5) | 불가 | |
 | `stills_running` | 워커가 1단계를 시작해 정지 장면의 차량을 탐지하고 비식별화하는 중. 수십 초 걸린다 (D-67) | 불가 | |
-| `stage1_done` | 정지 장면이 준비됐고 입력을 기다린다. 입력을 저장한 뒤에는 2단계 차례를 기다린다(`input_done`, 아래) | **가능** (입력 전만) | |
+| `still_review` | 정지 장면 비식별화가 끝나(또는 관리자 박스를 더 가린 뒤) 관리자 검수를 기다린다. 관리자만 정지 장면을 본다 (D-459) | 불가 | |
+| `still_masking` | 관리자가 그린 박스를 워커가 정지 장면에 더 가리는 중. 수 초 걸린다 (D-459) | 불가 | |
+| `stage1_done` | 관리자 검수가 끝나 입력을 기다린다. 입력을 저장한 뒤에는 2단계 차례를 기다린다(`input_done`, 아래) | **가능** (입력 전만) | |
 | `stage2_running` | 탐지·추적, 룰, VLM, 묶음 1 후보 클립 비식별화 진행 중. 끝나면 [채팅]으로 알린다 (D-67, D-68, D-439) | 불가 | |
 | `ready` | 지금 보여줄 묶음(`current_batch_no`)이 준비됐다. 사용자가 확인할 수 있다 | | |
 | `batch_running` | [다음]을 눌렀는데 보여줄 묶음이 아직 준비되지 않아 만드는 중. 준비 속도보다 빨리 눌렀을 때, 그리고 `ready` 직후 묶음 2가 끝나기 전에 눌렀을 때 생긴다 (D-68, D-439) | | |
@@ -619,7 +623,10 @@ ROI 안에서 움직임이 있던 시간대를 자른 클립 하나 (D-245). 2�
 |---|---|---|---|---|
 | 1 | (행 생성) → `queued` | 업로드 완료 알림을 받고 1단계 작업을 SQS에 넣을 때 | 백엔드 | `created_at` |
 | 2 | `queued` → `stills_running` | 워커가 1단계 메시지를 꺼냈을 때 | 워커 | `stage1_started_at` |
-| 3 | `stills_running` → `stage1_done` | 정지 장면 비식별화와 **차량 탐지**가 끝났을 때 (D-65, D-67) | 워커 | `still_frames` 행 생성 (1행, `detections` 포함), `stage1_ended_at` |
+| 3 | `stills_running` → `still_review` | 정지 장면 비식별화와 **차량 탐지**가 끝났을 때 (D-65, D-67, D-459) | 워커 | `still_frames` 행 생성 (1행, `detections` 포함), `stage1_ended_at` |
+| 17 | `still_review` → `stage1_done` | 관리자가 정지 장면 검수에서 [이상 없음]을 눌렀을 때 (D-459) | 백엔드 | |
+| 18 | `still_review` → `still_masking` | 관리자가 정지 장면 검수에서 더 가릴 박스를 제출했을 때 (D-459) | 백엔드 | `still_mask` 작업을 SQS에 넣고 GPU를 켠다 |
+| 19 | `still_masking` → `still_review` | 워커가 박스를 다 가린 정지 장면을 올렸을 때. 관리자가 가린 결과를 다시 검수한다. `WHERE status = 'still_masking'` (D-459) | 워커 | |
 | 7 | `stage1_done` → `stage2_running` | 입력이 들어와 백엔드가 2단계 작업을 SQS에 넣고, 워커가 그 메시지를 꺼냈을 때 | 워커 | `input_completed_at`(백엔드), `stage2_started_at` |
 | 8 | `stage2_running` → `ready` | 두 목록 각각 묶음 1(상위 10개) 후보 클립이 모두 만들어졌을 때. 목록이 비어 있으면 없다. 워커는 이어서 같은 메시지 처리 안에서 묶음 2를 준비한다 (4.4) (D-68, D-93, D-439) | 워커 | 후보가 있는 목록의 `current_batch_no`·`current_failed_batch_no` = 1, `stage2_ended_at` |
 | 9 | `ready` → `finished` | 사용자가 [확인 끝내기]를 눌렀을 때 (D-80) | 백엔드 | 없음. "찾음"은 상태를 바꾸지 않고 `pinned_incidents` 행만 넣는다 |
@@ -629,7 +636,7 @@ ROI 안에서 움직임이 있던 시간대를 자른 클립 하나 (D-245). 2�
 | 14 | `stage2_running` → `exhausted` | 2단계가 끝났는데 룰이 후보를 하나도 만들지 못했을 때 (후보 0건) | 워커 | `stage2_ended_at`. 클립을 만들 것이 없으므로 `ready`를 거치지 않는다 (D-50) |
 | 13 | 어떤 상태 → `failed` | 다음 넷 중 하나 (D-43, D-93, D-94). ① 입력 오류: 코덱 불량·읽기 불가, 영상 길이 0, 원본 S3 객체 없음. 다시 해도 같으므로 바로 ② VLM 파싱 실패율 30% 초과 ③ VLM API 오류: 호출 하나를 그 자리에서 "VLM API 오류 시 최대 호출 수"까지 다시 보내도 실패했거나(한도 초과 429·5xx·연결 끊김·타임아웃), 다시 보내지 않는 오류(401·400과 그 밖의 4xx)가 났을 때. 재전달하지 않는다 (D-454) ④ `*_running` 작업의 메시지를 4번째 받음(워커가 3번 죽음, 4.4). `stage2` 메시지는 `stage2_running`과 `batch_running`을 맡는다 (D-439) | 워커 | `error_message`, `failure_kind`. ①~④를 `failure_kind`에 `input_error`·`vlm_parse_rate`·`vlm_outage`·`worker_died`로 적는다 (D-112). 그 밖의 오류는 `failed`로 보내지 않고 SQS 재전달에 맡긴다 (06장 6.2) |
 | 15 | `batch_running` → `finished` | 다음 묶음을 만드는 동안 사용자가 [확인 끝내기]를 눌렀을 때 (D-79, D-80) | 백엔드 | 9번과 같다. 만들던 묶음은 버려진다. 워커의 전이 11은 `WHERE status = 'batch_running'`이라 0행이 되고, 4.4 규칙대로 메시지를 지우고 끝난다 |
-| 16 | `failed` → `queued`·`stage1_done`·`batch_running`·`ready` | 사용자가 [분석 다시 시도]를 눌렀고 서버가 접수했을 때. 어느 상태로 갈지는 아래 "재시도로 되돌릴 상태" (D-112) | 백엔드 | `user_retry_count` + 1, `failure_kind`·`error_message`를 비운다. 그 상태의 메시지를 SQS에 넣는다 (05장 19번) |
+| 16 | `failed` → `queued`·`still_masking`·`stage1_done`·`batch_running`·`ready` | 사용자가 [분석 다시 시도]를 눌렀고 서버가 접수했을 때. 어느 상태로 갈지는 아래 "재시도로 되돌릴 상태" (D-112) | 백엔드 | `user_retry_count` + 1, `failure_kind`·`error_message`를 비운다. 그 상태의 메시지를 SQS에 넣는다 (05장 19번) |
 
 - **4·5·6은 비어 있다.** 1단계 중 입력을 받던 전이였는데, 입력이 항상 1단계 뒤에 들어오게 되어(D-67) 없어졌다. 다른 문서가 전이를 번호로 가리키므로 번호를 다시 매기지 않는다. (D-81)
 - **[다음]을 눌렀을 때 다음 묶음이 이미 준비돼 있으면 상태는 `ready` 그대로이고 `current_batch_no`만 1 오른다.** 상태가 바뀌지 않으므로 전이 번호가 없다. 워커는 항상 한 묶음 앞서 준비하므로(D-68) 보통 이 경우다. `ready` 직후 묶음 2가 끝나기 전에 누르면 전이 10이다 (D-439). 판단 순서는 05장 13번. (D-82)
@@ -642,13 +649,15 @@ ROI 안에서 움직임이 있던 시간대를 자른 클립 하나 (D-245). 2�
   | 순서 | 조건 | 되돌릴 상태 | 넣는 메시지 | 워커가 이어 하는 곳 |
   |---|---|---|---|---|
   | 1 | `stage1_ended_at`이 비어 있음 | `queued` | `stage1` | 1단계를 처음부터 (전이 2) |
-  | 2 | `stage2_ended_at`이 비어 있음 | `stage1_done` (입력 유지) | `stage2` | `processed_sec`부터 (전이 7, 4.4) |
-  | 3 | 지금 보여주는 묶음(`current_batch_no`·`current_failed_batch_no`) 중 만드는 중인 것이 있음. 후보의 클립이 `pending`·`running`이거나, 그 묶음 번호가 매겨진 후보가 아직 없다 (D-169, D-171) | `batch_running` | `next_batch` | `pending` 클립부터, 번호가 없으면 번호부터 (4.4) |
-  | 4 | 그 밖. 보여줄 묶음은 준비됐고 다음 묶음을 미리 만들다 실패했다 | `ready` | `next_batch` | 같다 |
+  | 2 | `input_completed_at`이 비어 있음 | `still_masking` | `still_mask` | 박스 가리기를 처음부터 (4.4, D-459) |
+  | 3 | `stage2_ended_at`이 비어 있음 | `stage1_done` (입력 유지) | `stage2` | `processed_sec`부터 (전이 7, 4.4) |
+  | 4 | 지금 보여주는 묶음(`current_batch_no`·`current_failed_batch_no`) 중 만드는 중인 것이 있음. 후보의 클립이 `pending`·`running`이거나, 그 묶음 번호가 매겨진 후보가 아직 없다 (D-169, D-171) | `batch_running` | `next_batch` | `pending` 클립부터, 번호가 없으면 번호부터 (4.4) |
+  | 5 | 그 밖. 보여줄 묶음은 준비됐고 다음 묶음을 미리 만들다 실패했다 | `ready` | `next_batch` | 같다 |
 
-  - 3과 4를 가르는 이유: 미리 만들다 실패한 작업을 `batch_running`으로 되돌리면, 이미 준비된 지금 묶음까지 만드는 중으로 막힌다.
+  - 4와 5를 가르는 이유: 미리 만들다 실패한 작업을 `batch_running`으로 되돌리면, 이미 준비된 지금 묶음까지 만드는 중으로 막힌다.
   - 입력·완료된 후보와 클립·고정·묶음 번호는 건드리지 않는다. 사용자 재시도는 작업당 3번까지다(`user_retry_count`).
 - **워커가 `failed`로 바꿀 때도 조건을 붙인다**(전이 13). 자기가 맡은 상태일 때만 바꾼다(예: `WHERE status = 'batch_running'`). 전이 15로 이미 `finished`가 된 작업을 워커가 `failed`로 덮어쓰면 안 된다
+  - `still_mask` 메시지가 맡는 상태는 `still_masking`이다 (D-459).
   - `stage2` 메시지가 맡는 상태는 `stage2_running`과 `batch_running`이다. 묶음 2를 기다리는 중(`batch_running`)에 끝내 실패하면 `failed`로 바꾼다. **`ready`에서는 `failed`로 바꾸지 않는다** (묶음 1은 볼 수 있어야 한다) (D-439).
 - **끝 상태는 파기와 상관없다.** 상태와 관계없이 `upload_completed_at`에서 30일이 지나면 S3 수명 주기 규칙이 파일을 지우고, 백엔드 주기 작업(켤 때 1회, 그 뒤 1시간마다)이 파기 표시와 기록을 남긴다. 끝 상태가 된 뒤에도 30일까지는 고정한 사건 지점을 다시 볼 수 있다. (D-52, D-57, D-64, D-80, D-106, D-136, D-142)
 
@@ -672,6 +681,7 @@ UPDATE analysis_jobs
 - 바뀐 행 수가 **0이면** 상태를 읽는다. **그 메시지가 맡는 `*_running`이면**(`stage1` → `stills_running`, `stage2` → `stage2_running`) 처리하던 워커가 죽은 것이므로 메시지를 지우지 않고 **이어서 한다** (D-94). 가시성 제한 시간은 살아 있는 워커만 연장하므로, 이 상태에서 메시지가 다시 보였다는 것이 죽었다는 신호다.
   - `stills_running`은 1단계를 처음부터, `stage2_running`은 `processed_sec`부터 이어 간다(VLM은 점수가 이미 있는 후보를 건너뛴다). 방법은 06장 6.2.
   - 메시지의 `ApproximateReceiveCount`가 4 이상이면(= 3번 죽었으면) 이어서 하지 않고 `failed`로 바꾸고(전이 13 ④) 메시지를 지운다.
+- **`still_mask`는 상태를 바꾸며 시작하지 않는다.** 백엔드가 전이 18로 `still_masking`을 만들고 메시지를 넣는다. 워커는 `still_masking`이면 처음부터 박스를 가리고 전이 19로 끝낸다. 같은 장면에 같은 박스를 칠하므로 두 번 실행돼도 결과가 같다. `still_masking`이 아니면 메시지를 지운다. `ApproximateReceiveCount`가 4 이상이면 `failed`(`worker_died`)로 바꾸고 지운다 (D-459).
 - **`stage2` 메시지를 `ready`·`batch_running`에서 다시 받으면** 묶음 2를 준비하다 죽은 것이다. AWS 모드는 지우지 않고 아래 `next_batch` 처리 순서를 잇는다 (원본·입력·후보 목록을 다시 마련 → `running` 클립을 `pending`으로 → 순서 1~3 → 전이 11). 로컬 모드는 지운다 (D-439).
 - 그 밖의 0행은 이미 다른 워커(또는 같은 메시지의 이전 전달)가 처리했거나 끝난 것이다. 아무것도 하지 않고 `DeleteMessage`로 메시지를 지운다. 행 자체가 없는 경우(백엔드가 SQS에 넣고 커밋하기 전이거나, 커밋이 실패한 경우)도 마찬가지다. 그 때문에 작업이 대기 상태에 멈추면 백엔드가 임계 시간 뒤 SQS에 다시 넣는다 (D-56).
 - PostgreSQL에서 UPDATE는 해당 행에 잠금을 건다. 두 워커가 동시에 실행해도 한쪽만 1을 받는다.
@@ -724,10 +734,10 @@ SELECT count(*) FROM q
 | 필드 | 타입 | 설명 |
 |---|---|---|
 | `job_id` | 정수 | `analysis_jobs.id` |
-| `kind` | 문자열 | `stage1` · `stage2` · `next_batch` 셋 중 하나 |
+| `kind` | 문자열 | `stage1` · `still_mask` · `stage2` · `next_batch` 넷 중 하나 (D-459) |
 
 - **묶음 번호와 목록은 넣지 않는다.** `next_batch`를 받은 워커가 DB에서 목록마다 `max(batch_no) + 1`을 계산한다. 이미 한 묶음 앞서 있으면 아무것도 하지 않는다 (4.4). 메시지에 넣으면 중복 전달 때 어긋난다.
-- 메시지를 꺼낸 워커는 먼저 4.4의 조건부 UPDATE를 시도한다(`next_batch`는 4.4의 잠금 확인). 0행이면 메시지를 지운다. 단, 그 메시지가 맡는 `*_running`이면 지우지 않고 이어서 한다 (4.4, D-56, D-94).
+- 메시지를 꺼낸 워커는 먼저 4.4의 조건부 UPDATE를 시도한다(`next_batch`는 4.4의 잠금 확인, `still_mask`는 상태가 `still_masking`인지 확인). 0행이면 메시지를 지운다. 단, 그 메시지가 맡는 `*_running`이면 지우지 않고 이어서 한다 (4.4, D-56, D-94).
 - 처리 중에는 가시성 제한 시간을 연장하지 않는다. 2분이 지나 메시지가 다시 보여도, 워커는 처리하는 동안 대기열에서 받지 않으므로 중복 처리되지 않는다 (D-141, D-283)
 
 **상태별 메시지와 백엔드 점검 대상** (D-42, D-56, D-107)
@@ -736,11 +746,13 @@ SELECT count(*) FROM q
 |---|---|---|---|---|
 | `queued` | | `stage1` | ✅ | ✅ |
 | `stills_running` | | `stage1` | ✅ | ✗ |
+| `still_masking` | | `still_mask` | ✅ | ✅ |
 | `stage1_done` | `input_completed_at IS NOT NULL` | `stage2` | ✅ | ✅ |
 | `stage2_running` | | `stage2` | ✅ | ✗ |
 | `batch_running` | | `next_batch` | ✅ | ✅ |
 | `ready` | `pending` 클립 있음 (미리 준비 중) | `next_batch` | ✗ | ✗ |
 
+- `still_review`는 관리자를 기다리는 상태라 표에 없다(두 점검 모두 대상이 아니다). `still_masking`은 백엔드가 만든 상태라 `batch_running`처럼 다시 넣기 대상이다. 다시 넣어 두 번 실행돼도 결과가 같다 (4.4, D-459).
 - 다시 넣기는 메시지가 줄에 있어야 하는 대기 상태만 본다. `*_running`은 메시지가 워커 손에 있고, 워커가 죽으면 가시성 제한 시간이 지나 SQS가 다시 전달한다.
 - `ready` + 미리 준비 중은 메시지를 잃어도 사용자가 [다음]을 누르면 05장 13번이 `next_batch`를 다시 넣고 GPU를 켠다 (D-99).
 
@@ -939,10 +951,15 @@ videos/{video_id}/inputs/photo.{ext}      예: inputs/photo.jpg  (파손 사진,
 
 ```
 videos/{video_id}/stills/{t_sec}.jpg          예: stills/0.jpg
+videos/{video_id}/stills/{t_sec}_r{n}.jpg     예: stills/0_r2.jpg  (관리자 검수 박스 n개를 더 가린 것)
 videos/{video_id}/clips/{candidate_clip_id}.mp4   예: clips/1187.mp4
 ```
 
-- `{t_sec}`는 소수점을 버린 정수 초로 쓴다. 정지 장면은 작업당 1장이라 파일도 1개다 (D-48). 키에 시점을 남겨 두면 장면을 늘리더라도 구조가 그대로다.
+- `{t_sec}`는 소수점을 버린 정수 초로 쓴다. 정지 장면은 작업당 1장이다 (D-48). 키에 시점을 남겨 두면 장면을 늘리더라도 구조가 그대로다.
+- **관리자 검수 박스를 더 가리면 새 파일을 만든다** (D-461). `{t_sec}.jpg`는 1단계 마스킹본으로 그대로 두고, 워커는 언제나 이 파일에 `review_boxes`의 박스 **전부**를 칠해 `{t_sec}_r{n}.jpg`(`n` = 박스 개수)로 올린 뒤 `masked_s3_key`를 이 키로 바꾼다. 예: 박스 2개면 `0_r2.jpg`, 다시 검수해 1개를 더하면 `0.jpg`에 3개를 칠한 `0_r3.jpg`.
+  - 같은 키를 덮어쓰지 않는 이유: 관리자 브라우저가 이전 그림을 캐시에서 보여 주면, 관리자가 가려지지 않은 그림을 보고 [이상 없음]을 누를 수 있다. 키가 바뀌면 URL이 바뀐다.
+  - 직전 결과 위에 덧칠하지 않는 이유: 언제나 같은 입력(`{t_sec}.jpg` + 박스 전부)에서 만들므로 두 번 실행돼도 같은 파일이 나온다. 도중에 끊겨 반쯤 쓴 파일이 있어도 기준으로 쓰지 않는다.
+  - **`{t_sec}.jpg`와 이전 `_r{n}.jpg`에는 놓친 얼굴·번호판이 남아 있다.** 그래서 정지 장면 URL은 언제나 `masked_s3_key`로만 발급한다 (05장 10번). 이전 파일은 따로 지우지 않고 아래 30일 파기 때 함께 지워진다.
 - 클립 키는 후보 번호가 아니라 **클립 행 번호**(`candidate_clips.id`)로 짓는다. 후보 번호로 지으면 클립을 다시 만들 때 같은 파일을 덮어써서, 이미 고정한 사건 지점의 영상이 바뀐다. (D-32)
 - 사건 지점을 고정해도 파일을 따로 만들지 않는다. 고정은 `clips/`의 파일을 그대로 가리킨다. (D-32)
 - 사용자에게 주는 재생 URL은 **이 버킷에서만** 발급한다.
@@ -1093,6 +1110,7 @@ CREATE TABLE still_frames (
   t_sec           double precision NOT NULL,   -- 시작 장면이라 0.0
   masked_s3_key   text             NOT NULL,   -- 마스킹본만 저장한다 (불변 조건 2)
   detections      jsonb            NOT NULL,   -- 탐지된 차량 목록. 0건이면 [] (D-65)
+  review_boxes    jsonb            NOT NULL DEFAULT '[]',   -- 관리자 검수 박스 누적 (D-460)
   created_at      timestamptz      NOT NULL DEFAULT now()
 );
 
