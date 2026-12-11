@@ -74,7 +74,7 @@ List<String> waitingMessages(VideoDetail d, {required bool admin}) {
     VideoStatus.stillsRunning => ['차량을 고를 장면을 준비하고 있습니다. 수십 초 걸립니다.'],
     VideoStatus.stillMasking when admin => [
       '표시한 곳을 더 가리고 있습니다.',
-      '보통 수 초 걸리고, 서버를 켜야 하면 1~2분이 더 걸릴 수 있습니다.\n끝나면 가린 결과를 다시 확인하는 화면이 열립니다.',
+      '보통 수 초 걸리고, 서버를 켜야 하면 1~2분이 더 걸릴 수 있습니다.\n끝나면 피해자가 차량과 파손 부위를 입력할 수 있습니다.',
     ],
     VideoStatus.stillReview || VideoStatus.stillMasking => [
       '관리자가 정지 장면을 확인하고 있습니다.',

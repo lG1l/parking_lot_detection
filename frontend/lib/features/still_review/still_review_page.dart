@@ -17,7 +17,7 @@ import '../video_status/video_status_page.dart';
 
 /// 정지 장면 검수 (관리자, D-459·D-460). 마스킹된 장면을 보고 이상이 없으면 [이상 없음],
 /// 얼굴·번호판이 덜 가려졌으면 그 자리에 박스를 그려 [더 가리기]를 누른다.
-/// 박스를 보내면 워커가 더 가린 뒤 다시 이 화면으로 온다. [이상 없음]을 눌러야 피해자가 장면을 본다.
+/// 검수는 한 번만 한다. [이상 없음]을 누르거나 워커가 박스를 다 가리면 바로 피해자가 장면을 보고 입력한다.
 class StillReviewPage extends ConsumerStatefulWidget {
   const StillReviewPage({super.key, required this.videoId});
 
@@ -121,7 +121,7 @@ class _StillReviewPageState extends ConsumerState<StillReviewPage> {
     _error = null;
   });
 
-  /// 40번. 박스가 없으면 [이상 없음], 있으면 그 자리를 더 가린다.
+  /// 41번. 박스가 없으면 [이상 없음], 있으면 그 자리를 더 가린다.
   Future<void> _submit() async {
     if (_sending) return;
     final pass = _boxes.isEmpty;
@@ -134,26 +134,20 @@ class _StillReviewPageState extends ConsumerState<StillReviewPage> {
           )
         : await confirm(
             context,
-            '한 번 가린 곳은 되돌릴 수 없습니다. 다 가리면 결과를 다시 확인합니다.',
+            '검수는 한 번만 합니다. 다 가리면 피해자가 바로 이 장면을 보고 입력합니다. 빠진 곳이 없는지 확인해 주세요.',
             title: '표시한 ${_boxes.length}곳을 더 가릴까요?',
             okLabel: '더 가리기',
           );
     if (!ok || !mounted || _sending) return;
     setState(() => _sending = true);
-    // 백엔드 연결 필요: 40번 정지 장면 검수
+    // 백엔드 연결 필요: 41번 정지 장면 검수
     await backendNotice(context, ref, pass ? '이상 없음' : '더 가리기');
     try {
-      await _api.reviewStill(_id, stillFrameId: _still!.stillFrameId, boxes: _boxes); // 40
+      await _api.reviewStill(_id, stillFrameId: _still!.stillFrameId, boxes: _boxes); // 41
       if (mounted) goStatus(context, _id);
     } catch (e) {
       if (!mounted) return;
-      setState(() {
-        _sending = false;
-        // 앞 검수에서 보낸 박스 수는 서버만 안다. 합쳐서 한도를 넘으면 422가 온다 (D-460)
-        if (errorCode(e) == 'VALIDATION_FAILED') {
-          _error = '가릴 곳은 앞서 보낸 것과 합쳐 $maxReviewBoxes개까지입니다. 표시한 곳을 줄여 주세요.';
-        }
-      });
+      setState(() => _sending = false);
       _onError(e);
     }
   }
@@ -297,7 +291,7 @@ class _StillReviewPageState extends ConsumerState<StillReviewPage> {
           ),
           const SizedBox(height: 12),
           WordText(
-            empty ? '[이상 없음]을 눌러야 피해자가 이 장면을 볼 수 있습니다.' : '다 가리면 결과를 다시 확인한 뒤 [이상 없음]을 누를 수 있습니다.',
+            empty ? '[이상 없음]을 눌러야 피해자가 이 장면을 볼 수 있습니다.' : '검수는 한 번만 합니다. 빠진 곳이 없는지 확인한 뒤 눌러 주세요.',
             style: const TextStyle(fontSize: 13, height: 1.55, color: noteColor),
           ),
         ],

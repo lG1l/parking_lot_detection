@@ -48,7 +48,7 @@ void main() {
     final failed = statusNoticeOf(_video(VideoStatus.uploadFailed), admin: true)!;
     expect((failed.chip, failed.problem), ('업로드 실패', true));
 
-    // 정지 장면 검수는 관리자에게만 알린다 (D-463)
+    // 정지 장면 검수는 관리자에게만 알린다 (D-464)
     expect(statusNoticeOf(_video(VideoStatus.stillReview), admin: true)!.action, '장면 검수');
     expect(statusNoticeOf(_video(VideoStatus.stillReview), admin: false), isNull);
 

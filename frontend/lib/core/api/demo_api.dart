@@ -135,13 +135,13 @@ class DemoApi extends Api {
     return v;
   }
 
-  /// 더 가리는 시간이 지났으면 다시 검수로 돌린다 (전이 19, D-459)
+  /// 더 가리는 시간이 지났으면 피해자가 입력할 수 있게 한다 (전이 19, D-459)
   void _finishMasking(int id, Map<String, Object?> v) {
     final until = _maskingUntil[id];
     if (until == null || DateTime.now().isBefore(until)) return;
     _maskingUntil.remove(id);
     v
-      ..['status'] = VideoStatus.stillReview
+      ..['status'] = VideoStatus.stage1Done
       ..['status_changed_at'] = _iso(until);
   }
 
@@ -520,7 +520,7 @@ class DemoApi extends Api {
     if (!_admin) throw ApiException(403, 'ROLE_NOT_ALLOWED');
     final v = _video(id);
     if (v['status'] != VideoStatus.stillReview) throw ApiException(409, 'INVALID_STATE');
-    // 예시 사진은 실제로 더 가려지지 않는다. 몇 초 뒤 같은 사진으로 다시 검수한다
+    // 예시 사진은 실제로 더 가려지지 않는다. 몇 초 뒤 피해자 입력 단계로 넘어간다
     if (boxes.isNotEmpty) _maskingUntil[id] = DateTime.now().add(const Duration(seconds: 6));
     v
       ..['status'] = boxes.isEmpty ? VideoStatus.stage1Done : VideoStatus.stillMasking

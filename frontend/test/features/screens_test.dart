@@ -1916,7 +1916,7 @@ void main() {
     expect(findTextContaining('같은 사건에 올려 달라고'), findsOneWidget);
   });
 
-  testWidgets('관리자는 덜 가려진 곳을 박스로 보내고, 다시 검수해 [이상 없음]으로 넘긴다 (2.5-1, D-460, D-463)', (tester) async {
+  testWidgets('관리자가 덜 가려진 곳을 박스로 보내면 다 가린 뒤 바로 피해자 입력으로 넘어간다 (2.5-1, D-460, D-464)', (tester) async {
     var status = 'still_review';
     final sent = <Map<String, dynamic>>[];
     final backend = FakeBackend({
@@ -1969,15 +1969,40 @@ void main() {
     }
     expect(findText('표시한 곳을 더 가리고 있습니다.'), findsOneWidget);
 
-    // 워커가 다 가리면 주기 조회가 검수 화면을 다시 연다
-    status = 'still_review';
+    // 워커가 다 가리면 다시 검수하지 않고 피해자 입력을 기다린다
+    status = 'stage1_done';
     await tester.pump(const Duration(seconds: 5));
     await settle(tester);
+    expect(findText('피해자의 입력을 기다리고 있습니다.'), findsOneWidget);
+    await unmount(tester);
+  });
+
+  testWidgets('검수에서 박스 없이 [이상 없음]을 누르면 빈 boxes를 보낸다 (2.5-1, D-460)', (tester) async {
+    var status = 'still_review';
+    Map<String, dynamic>? sent;
+    final backend = FakeBackend({
+      'GET /api/videos/7': (_) => json({
+        'video_id': 7,
+        'original_filename': 'CH01.mp4',
+        'status': status,
+        'input_done': false,
+        'raw_deleted': false,
+        'masked_deleted': false,
+      }),
+      'GET /api/videos/7/still': (_) =>
+          json({'still_frame_id': 305, 't_sec': 0.0, 'image_url': 'https://example.com/still.jpg', 'detections': []}),
+      'POST /api/videos/7/still/review': (req) {
+        sent = jsonDecode(req.body) as Map<String, dynamic>;
+        status = 'stage1_done';
+        return json({'status': status});
+      },
+    });
+    await pumpApp(tester, backend, '/videos/7/review');
     await tester.tap(findWidgetWithText(FilledButton, '이상 없음'));
     await settle(tester);
     await tester.tap(findWidgetWithText(FilledButton, '이상 없음').last); // 확인창
     await settle(tester);
-    expect(sent.last['boxes'], isEmpty);
+    expect(sent, {'still_frame_id': 305, 'boxes': []});
     expect(findText('피해자의 입력을 기다리고 있습니다.'), findsOneWidget);
     await unmount(tester);
   });

@@ -130,7 +130,7 @@ class Api {
 
   /// 관리자의 정지 장면 검수 (D-460). [boxes]가 비어 있으면 [이상 없음], 있으면 그 자리를 더 가린다.
   Future<void> reviewStill(int id, {required int stillFrameId, required List<Box> boxes}) =>
-      _c.post('/api/videos/$id/still/review', {'still_frame_id': stillFrameId, 'boxes': boxes}); // 40
+      _c.post('/api/videos/$id/still/review', {'still_frame_id': stillFrameId, 'boxes': boxes}); // 41
 
   Future<({String uploadUrl, String photoKey})> presignPhoto(
     int id, {
