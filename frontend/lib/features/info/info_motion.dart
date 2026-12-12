@@ -58,15 +58,13 @@ class _AmbientState extends State<Ambient> with SingleTickerProviderStateMixin {
   );
 }
 
-/// 화면에 들어오면 아래에서 떠오르며 나타난다. 기본은 한 번만.
-/// [replay]면 화면 아래로 완전히 내려갔다가(위로 스크롤) 다시 내려와 들어올 때마다 다시 떠오른다.
+/// 화면에 들어오면 아래에서 떠오르며 한 번 나타난다.
 class Reveal extends StatefulWidget {
-  const Reveal({super.key, required this.child, this.delay = Duration.zero, this.dy = 32, this.replay = false});
+  const Reveal({super.key, required this.child, this.delay = Duration.zero, this.dy = 32});
 
   final Widget child;
   final Duration delay;
   final double dy;
-  final bool replay;
 
   @override
   State<Reveal> createState() => _RevealState();
@@ -79,7 +77,7 @@ class _RevealState extends State<Reveal> with SingleTickerProviderStateMixin {
     parent: _c,
     curve: Interval(widget.delay.inMilliseconds / (_run + widget.delay).inMilliseconds, 1, curve: Curves.easeOutCubic),
   );
-  ScrollPosition? _position;
+  Listenable? _scrolls;
   double _viewHeight = 0;
 
   @override
@@ -90,12 +88,12 @@ class _RevealState extends State<Reveal> with SingleTickerProviderStateMixin {
       return;
     }
     _viewHeight = MediaQuery.sizeOf(context).height;
-    final position = Scrollable.maybeOf(context)?.position;
-    if (position != _position) {
-      _position?.removeListener(_check);
-      _position = position;
-      _position?.addListener(_check);
-    }
+    // 장면을 넘기는 바깥 스크롤과, 작은 창에서 쪽 안을 내리는 안쪽 스크롤을 모두 본다
+    _scrolls?.removeListener(_check);
+    _scrolls = Listenable.merge([
+      Scrollable.maybeOf(context)?.position,
+      context.findRootAncestorStateOfType<ScrollableState>()?.position,
+    ])..addListener(_check);
     WidgetsBinding.instance.addPostFrameCallback((_) => _check());
   }
 
@@ -104,21 +102,16 @@ class _RevealState extends State<Reveal> with SingleTickerProviderStateMixin {
     final box = context.findRenderObject();
     if (box is! RenderBox || !box.attached || !box.hasSize) return;
     final top = box.localToGlobal(Offset.zero).dy;
-    // 다시 재생: 화면 아래로 완전히 내려가면 처음 상태로 되돌려 둔다
-    if (widget.replay && top > _viewHeight && _c.status != AnimationStatus.dismissed) {
-      _c.value = 0;
-      return;
-    }
     if (_c.status != AnimationStatus.dismissed) return;
     if (top < _viewHeight * 0.92) {
       _c.forward();
-      if (!widget.replay) _position?.removeListener(_check);
+      _scrolls?.removeListener(_check);
     }
   }
 
   @override
   void dispose() {
-    _position?.removeListener(_check);
+    _scrolls?.removeListener(_check);
     _c.dispose();
     super.dispose();
   }
@@ -140,9 +133,22 @@ class _RevealState extends State<Reveal> with SingleTickerProviderStateMixin {
 /// 장면 위치와 [builder]에 넘기는 진행도 모두 스크롤 값(`pixels`)으로 바로 계산한다.
 /// 따라가는 지연이 없어서, 휠 한 칸을 굴리면 그만큼 진행한 장면 하나가 그대로 보인다.
 class StickyScene extends StatefulWidget {
-  const StickyScene({super.key, required this.length, required this.builder});
+  const StickyScene({
+    super.key,
+    required this.length,
+    required this.builder,
+    this.handOff = false,
+    this.waitPinned = false,
+  });
 
   final double length;
+
+  /// 끝나도 위로 밀려 올라가지 않고, 다음 장면이 곧바로 그 자리를 덮는다.
+  /// 자리는 창 높이의 `length - 1`배만 차지하고, 붙어 있는 장면은 그 아래로 넘쳐 그린다.
+  final bool handOff;
+
+  /// 화면 맨 위에 붙기 전에는 그리지 않는다. 앞 장면이 [handOff]일 때 아래에서 비쳐 보이지 않게 한다.
+  final bool waitPinned;
   final Widget Function(BuildContext context, double progress, Size view) builder;
 
   @override
@@ -200,18 +206,25 @@ class _StickySceneState extends State<StickyScene> {
   Widget build(BuildContext context) {
     WidgetsBinding.instance.addPostFrameCallback((_) => _measureTop());
     final view = MediaQuery.sizeOf(context);
-    final height = view.height * widget.length;
-    final travel = height - view.height;
+    final drawn = view.height * widget.length; // 장면이 그려지는 길이
+    final travel = drawn - view.height;
+    final height = widget.handOff ? travel : drawn; // 차지하는 자리
     final pixels = _position?.hasPixels ?? false ? _position!.pixels : 0.0;
     final pinned = _contentTop == null ? 0.0 : (pixels - _contentTop!).clamp(0.0, travel);
     // 장면이 창에서 완전히 벗어나 있으면 그리지 않는다 (안의 반복 움직임도 멈춘다)
     final top = _contentTop == null ? 0.0 : _contentTop! - pixels;
-    final offscreen = _contentTop != null && (top > view.height * 1.2 || top + height < -view.height * 0.2);
+    final offscreen =
+        _contentTop != null &&
+        (top > view.height * 1.2 ||
+            top + drawn < -view.height * 0.2 ||
+            (widget.handOff && top + travel < 0) || // 다음 장면이 덮었다
+            (widget.waitPinned && top > 0.5));
     return SizedBox(
       height: height,
       child: offscreen
           ? null
           : Stack(
+              clipBehavior: widget.handOff ? Clip.none : Clip.hardEdge,
               children: [
                 Positioned(
                   left: 0,
@@ -256,34 +269,84 @@ class CalloutLinesPainter extends CustomPainter {
   bool shouldRepaint(CalloutLinesPainter old) => true;
 }
 
+/// 부딪힌 자리 표시: [hit]에 점이 [dot]만큼 커지며 생기고, 그 점에서 [anchor]로 선이 [line]만큼 그어진다.
+class HitMarkPainter extends CustomPainter {
+  HitMarkPainter({required this.hit, required this.anchor, required this.dot, required this.line, required this.color});
+
+  final Offset hit;
+  final Offset anchor;
+  final double dot;
+  final double line;
+  final Color color;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    if (line > 0) {
+      canvas.drawLine(
+        hit,
+        Offset.lerp(hit, anchor, line)!,
+        Paint()
+          ..color = color.withValues(alpha: 0.55)
+          ..strokeWidth = 1,
+      );
+    }
+    final pop = Curves.easeOutBack.transform(dot);
+    canvas.drawCircle(hit, 12 * pop, Paint()..color = color.withValues(alpha: 0.18 * dot));
+    canvas.drawCircle(hit, 4.5 * pop, Paint()..color = color.withValues(alpha: dot));
+  }
+
+  @override
+  bool shouldRepaint(HitMarkPainter old) =>
+      old.hit != hit || old.anchor != anchor || old.dot != dot || old.line != line || old.color != color;
+}
+
 /// 정지 장면 그림. 주차장을 비스듬히 내려다본 CCTV 한 장면 위에 [marks] 네 가지가 차례로 켜진다:
-/// 0 고른 차량(노랑) · 1 파손 부위(빨간 모서리) · 2 바닥 네 모서리(파랑) · 3 가려진 번호판.
+/// 0 고른 차량(노랑) · 1 파손 부위(빨간 모서리) · 2 바닥 네 모서리(파랑) · 3 파손 상황 선택([CCTV 쪽]/[건너편]).
 /// 표시 색은 실제 입력 화면과 같다 (theme.dart의 vehicleColor 등).
 ///
 /// 내 차 자리([myCar])는 비워 두고, 화면에서 3D 차를 그 위에 세운다. 그래서 [marksOnly]가 false면 바탕(장면·다른 차·글자)만,
 /// true면 표시만 그린다. 바탕 → 3D 차 → 표시 순서로 겹친다.
 class StillFramePainter extends CustomPainter {
-  StillFramePainter({required this.marks, required this.glow, required this.t, this.marksOnly = false});
+  StillFramePainter({required this.marks, required this.glow, required this.t, this.marksOnly = false, this.side = 0});
 
   final List<double> marks;
+
+  /// 파손 상황에서 고른 면: 0 CCTV 쪽(보이는 옆면) → 1 건너편(차 뒤에 가려진 면). 사이 값이면 서서히 바뀐다.
+  final double side;
+
+  /// 카메라에 보이는 차 옆면(문 높이 몸통). 차가 오른쪽을 보므로(주차장에서 나온 그대로) 오른쪽이 앞 범퍼다.
+  static const nearFace = [
+    Offset(0.725, 0.505),
+    Offset(0.60, 0.465),
+    Offset(0.30, 0.445),
+    Offset(0.245, 0.47),
+    Offset(0.245, 0.585),
+    Offset(0.30, 0.61),
+    Offset(0.70, 0.62),
+    Offset(0.73, 0.59),
+  ];
+
+  /// 건너편 면: 보이는 옆면을 차 폭만큼 뒤(화면 위·조금 오른쪽)로 옮긴 자리. 차에 가려지므로 점선으로 그린다.
+  static const farShift = Offset(-0.005, -0.05); // 차 바로 뒤: 지붕선 높이까지만 올라온다
   final double glow;
   final double t; // 반복 시간 (깜빡임·주사선)
   final bool marksOnly;
 
-  /// 3D 차(왼쪽을 본 옆모습)를 감싸는 노란 네모. 화면은 이 안에 차가 꼭 맞게 세운다 (info_page의 _stillCar).
+  /// 3D 차(오른쪽을 본 옆모습, -90°)를 감싸는 노란 네모. 화면은 이 안에 차가 꼭 맞게 세운다 (info_page의 _stillCar).
   static const myCar = Rect.fromLTWH(0.235, 0.37, 0.53, 0.31);
 
   /// 파손 부위: 뒷문 아래쪽 몸통
-  static const damage = Rect.fromLTWH(0.52, 0.50, 0.075, 0.09);
+  static const damage = Rect.fromLTWH(0.405, 0.50, 0.075, 0.09);
 
   /// 바닥 네 모서리: 위에서 비스듬히 본 차 밑 바닥 (먼 쪽은 좁고 가까운 쪽은 넓게)
-  static const floor = [Offset(0.29, 0.62), Offset(0.71, 0.62), Offset(0.77, 0.74), Offset(0.23, 0.74)];
+  /// 노란 네모 바로 아래에 붙인다.
+  static const floor = [Offset(0.29, 0.655), Offset(0.71, 0.655), Offset(0.77, 0.775), Offset(0.23, 0.775)];
 
-  /// 가려진 번호판: 내 차 뒤쪽 끝(차가 왼쪽을 보므로 오른쪽 끝) 범퍼
-  static const plate = Rect.fromLTWH(0.712, 0.50, 0.036, 0.06);
+  /// 파손 상황 선택 칩: 장면 오른쪽 위. 입력 화면의 [CCTV 쪽]/[건너편] 중 CCTV 쪽을 고른 모습
+  static const situation = Rect.fromLTWH(0.60, 0.13, 0.34, 0.10);
 
   /// 꼬리표가 가리키는 자리 (장면 안 비율).
-  static const targets = [Offset(0.27, 0.48), Offset(0.557, 0.545), Offset(0.25, 0.73), Offset(0.73, 0.53)];
+  static const targets = [Offset(0.27, 0.48), Offset(0.443, 0.545), Offset(0.25, 0.765), Offset(0.94, 0.18)];
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -394,26 +457,88 @@ class StillFramePainter extends CustomPainter {
         canvas.drawCircle(p, 3, Paint()..color = cornerColor.withValues(alpha: marks[2]));
       }
     }
-    // 3 가려진 번호판: 모자이크 칸
+    // 3 파손 상황: 고른 면이 칠해지고, [CCTV 쪽]/[건너편] 알약에서 고른 칸이 분홍이다
     if (marks[3] > 0) {
-      final r = at(plate);
-      const cols = 3;
-      const rows = 4;
-      for (var i = 0; i < cols; i++) {
-        for (var j = 0; j < rows; j++) {
-          final shade = 0.25 + 0.35 * ((i * 7 + j * 3) % 5) / 4;
-          canvas.drawRect(
-            Rect.fromLTWH(
-              r.left + r.width * i / cols,
-              r.top + r.height * j / rows,
-              r.width / cols + 0.5,
-              r.height / rows + 0.5,
-            ),
-            Paint()..color = Colors.white.withValues(alpha: shade * marks[3]),
-          );
-        }
+      final a = marks[3];
+      Path face(Offset shift) => Path()..addPolygon([for (final f in nearFace) pt(f + shift)], true);
+      // 건너편: 차 뒤에 가려진 면이라 점선 테두리 + 옅은 칠
+      final far = face(farShift);
+      canvas.drawPath(far, Paint()..color = picAccentLightColor.withValues(alpha: 0.22 * a * side));
+      _dashed(
+        canvas,
+        far,
+        Paint()
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = 1.6
+          ..color = picAccentLightColor.withValues(alpha: 0.95 * a * side),
+      );
+      // CCTV 쪽: 보이는 옆면을 칠한다
+      final near = face(Offset.zero);
+      canvas.drawPath(near, Paint()..color = picAccentLightColor.withValues(alpha: 0.42 * a * (1 - side)));
+      canvas.drawPath(
+        near,
+        Paint()
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = 1.6
+          ..color = picAccentLightColor.withValues(alpha: 0.95 * a * (1 - side)),
+      );
+
+      final r = at(situation);
+      final half = r.width / 2;
+      final pill = RRect.fromRectAndRadius(r, Radius.circular(r.height / 2));
+      canvas.drawRRect(pill, Paint()..color = Colors.black.withValues(alpha: 0.45 * a));
+      canvas.drawRRect(
+        RRect.fromRectAndRadius(
+          Rect.fromLTWH(r.left + half * side, r.top, half, r.height).deflate(2),
+          Radius.circular(r.height / 2),
+        ),
+        Paint()..color = picAccentColor.withValues(alpha: a),
+      );
+      canvas.drawRRect(
+        pill,
+        Paint()
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = 1
+          ..color = Colors.white.withValues(alpha: 0.35 * a),
+      );
+      final size = (r.height * 0.42).clamp(9.0, 13.0);
+      final on = Colors.white.withValues(alpha: a);
+      _centered(
+        canvas,
+        'CCTV 쪽',
+        Offset(r.left + half / 2, r.center.dy),
+        Color.lerp(on, on.withValues(alpha: 0.6 * a), side)!,
+        size,
+      );
+      _centered(
+        canvas,
+        '건너편',
+        Offset(r.left + half * 1.5, r.center.dy),
+        Color.lerp(on.withValues(alpha: 0.6 * a), on, side)!,
+        size,
+      );
+    }
+  }
+
+  /// [path]를 점선으로 그린다.
+  void _dashed(Canvas canvas, Path path, Paint paint) {
+    for (final m in path.computeMetrics()) {
+      for (var d = 0.0; d < m.length; d += 9) {
+        canvas.drawPath(m.extractPath(d, math.min(d + 5, m.length)), paint);
       }
     }
+  }
+
+  void _centered(Canvas canvas, String text, Offset center, Color color, double size) {
+    final p = TextPainter(
+      text: TextSpan(
+        text: text,
+        style: TextStyle(fontFamily: appFontFamily, fontSize: size, fontWeight: FontWeight.w700, color: color),
+      ),
+      textDirection: TextDirection.ltr,
+    )..layout();
+    p.paint(canvas, center - Offset(p.width / 2, p.height / 2));
+    p.dispose();
   }
 
   void _brackets(Canvas canvas, Rect r, Color color) {
@@ -622,7 +747,7 @@ class BracketPainter extends CustomPainter {
 /// 3D 차 모델을 3°마다 렌더링한 120장(assets/images/car3d/f000~f119.webp)으로 [angle]도 방향의 차를 보인다.
 /// 0°가 앞모습이고 각도가 커질수록 차가 시계 방향으로 돈다. 가장 가까운 한 장만 보인다
 /// (두 장을 섞으면 차가 크게 보일 때 이중으로 겹쳐 흐릿해서, 대신 각도를 촘촘하게 뽑았다).
-/// 처음 그릴 때 48장을 모두 미리 불러 둬서 돌 때 깜빡이지 않는다.
+/// 처음 그릴 때 120장을 모두 미리 불러 둬서 돌 때 깜빡이지 않는다 (이용 안내는 화면이 열릴 때 미리 부른다).
 class TurntableCar extends StatefulWidget {
   const TurntableCar({super.key, required this.angle});
 
@@ -632,6 +757,22 @@ class TurntableCar extends StatefulWidget {
   static const aspect = 900 / 421; // 프레임 가로:세로
 
   static String _path(int i) => 'assets/images/car3d/f${i.toString().padLeft(3, '0')}.webp';
+
+  /// 120장을 모두 미리 불러 둔다. 주차장에 먼저 보이는 앞모습 근처(-30°~+30°)부터 부른다.
+  static void precacheAll(BuildContext context) {
+    // 한 장이 풀면 약 1.5MB(900×421)라 120장이 약 180MB다. 그림 저장 공간이 기본 100MB면 오래된 각도가 밀려나고,
+    // 다시 받는 동안 직전 각도가 그대로 보인다(옆으로 나가야 할 차가 앞모습으로 보임). 넉넉히 늘려 둔다
+    final cache = PaintingBinding.instance.imageCache;
+    if (cache.maximumSizeBytes < _cacheBytes) cache.maximumSizeBytes = _cacheBytes;
+    final order = List.generate(frames, (i) => i)..sort((a, b) => _fromFront(a).compareTo(_fromFront(b)));
+    for (final i in order) {
+      precacheImage(AssetImage(_path(i)), context, onError: (_, _) {});
+    }
+  }
+
+  static const _cacheBytes = 320 << 20;
+
+  static int _fromFront(int i) => math.min(i, frames - i);
 
   @override
   State<TurntableCar> createState() => _TurntableCarState();
@@ -645,9 +786,7 @@ class _TurntableCarState extends State<TurntableCar> {
     super.didChangeDependencies();
     if (_cached) return;
     _cached = true;
-    for (var i = 0; i < TurntableCar.frames; i++) {
-      precacheImage(AssetImage(TurntableCar._path(i)), context, onError: (_, _) {});
-    }
+    TurntableCar.precacheAll(context); // 이미 불러 둔 그림은 다시 받지 않는다
   }
 
   @override
@@ -664,8 +803,8 @@ class _TurntableCarState extends State<TurntableCar> {
   }
 }
 
-/// 노란 선 주차 칸 [slots]개를 살짝 위에서 내려다본 원근으로 그린다. [center]는 가운데 칸의 바퀴 닿는 곳.
-/// 칸 뒤쪽(화면 위)은 좁게, 앞쪽(화면 아래)은 넓게 그리고, 칸마다 뒤쪽에 바퀴 멈춤턱을 둔다. 바닥은 칠하지 않는다.
+/// 연보라 선 주차 칸 [slots]개를 살짝 위에서 내려다본 원근으로 그린다. [center]는 가운데 칸의 바퀴 닿는 곳.
+/// 칸 뒤쪽(화면 위)은 좁게, 앞쪽(화면 아래)은 넓게 그리고, 칸마다 뒤쪽에 바퀴 멈춤턱을 둔다(차가 뒤에서 들어오는 가운데 칸은 뺀다). 바닥은 칠하지 않는다.
 class ParkingLotPainter extends CustomPainter {
   ParkingLotPainter({required this.center, required this.slotWidth, required this.slots});
 
@@ -673,7 +812,10 @@ class ParkingLotPainter extends CustomPainter {
   final double slotWidth;
   final int slots;
 
-  static const _line = Color(0xFFE9B824); // 주차선 노랑
+  static const _line = Color(0xFFC4AAD6); // 주차선: 흰빛 바탕에 맞춘 연보라 (보라 강조색을 흰색에 섞음)
+  static const _stopTop = Color(0xFFF3F0F6); // 멈춤턱 윗면 (밝은 콘크리트)
+  static const _stopFront = Color(0xFFCFC8D9); // 멈춤턱 앞면 (그늘진 콘크리트)
+  static const _stopStripe = Color(0xFFE58AB8); // 멈춤턱 반사띠 (분홍 강조색)
 
   /// 칸 뒤쪽 폭 ÷ 앞쪽 폭. 작을수록 양옆 칸 선이 더 기운다 (비스듬히 선 차와 나란하게 맞춘 값).
   static const narrowing = 0.68;
@@ -687,22 +829,43 @@ class ParkingLotPainter extends CustomPainter {
     double backX(double x) => cx + (x - cx) * narrowing;
     final halfRow = slotWidth * slots / 2;
 
-    // 바퀴 멈춤턱
-    final stop = Paint()..color = Colors.white.withValues(alpha: 0.75);
+    // 바퀴 멈춤턱: 윗면·앞면이 보이는 콘크리트 블록에 반사띠 두 줄, 아래 옅은 그림자
     for (var i = 0; i < slots; i++) {
+      if (i == slots ~/ 2) continue;
       final mid = cx - halfRow + slotWidth * (i + 0.5);
       final y = backY + slotWidth * 0.12;
       final x = cx + (mid - cx) * (narrowing + 0.03);
-      canvas.drawRRect(
-        RRect.fromRectAndRadius(
-          Rect.fromCenter(center: Offset(x, y), width: slotWidth * 0.42, height: slotWidth * 0.05),
-          const Radius.circular(3),
-        ),
-        stop,
+      final w = slotWidth * 0.42;
+      final top = slotWidth * 0.026; // 윗면 두께
+      final front = slotWidth * 0.034; // 앞면 높이
+      final r = Radius.circular(front * 0.5);
+      canvas.drawOval(
+        Rect.fromCenter(center: Offset(x, y + front + top * 0.2), width: w * 1.06, height: front * 0.9),
+        Paint()..color = Colors.black.withValues(alpha: 0.08),
       );
+      final frontRect = Rect.fromLTWH(x - w / 2, y, w, front);
+      canvas.drawRRect(RRect.fromRectAndCorners(frontRect, bottomLeft: r, bottomRight: r), Paint()..color = _stopFront);
+      final topRect = Rect.fromLTWH(x - w / 2 + top * 0.6, y - top, w - top * 1.2, top);
+      canvas.drawRRect(RRect.fromRectAndCorners(topRect, topLeft: r, topRight: r), Paint()..color = _stopTop);
+      for (final k in [-0.24, 0.24]) {
+        final sx = x + w * k;
+        canvas.drawPath(
+          Path()
+            ..moveTo(sx - w * 0.05, y)
+            ..lineTo(sx + w * 0.05, y)
+            ..lineTo(sx + w * 0.055, y + front)
+            ..lineTo(sx - w * 0.055, y + front)
+            ..close(),
+          Paint()..color = _stopStripe,
+        );
+        canvas.drawRect(
+          Rect.fromLTWH(sx - w * 0.045, y - top, w * 0.09, top),
+          Paint()..color = _stopStripe.withValues(alpha: 0.55),
+        );
+      }
     }
 
-    // 주차선: 앞쪽이 조금 굵고 뒤쪽이 가는 노란 띠
+    // 주차선: 앞쪽이 조금 굵고 뒤쪽이 가는 띠
     final paint = Paint()..color = _line;
     for (var i = 0; i <= slots; i++) {
       final x = cx - halfRow + slotWidth * i;

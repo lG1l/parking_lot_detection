@@ -219,7 +219,7 @@ class PageFrame extends StatelessWidget {
     this.rollingNumber = false,
   });
 
-  /// design_venom 시안: 본문을 좌우 여백·최대 폭 없이 창 끝까지 펴고 바탕을 [venomNightColor]로 칠한다.
+  /// design_venom 시안: 본문을 좌우 여백·최대 폭·스크롤 없이 창에 꽉 채우고 바탕을 [venomNightColor]로 칠한다.
   /// 상단 바는 본문 위에 뜨고 메뉴를 흰 유리 알약에 담아 밝은·어두운 구역 어디서나 읽히게 한다.
   /// 본문이 스스로 폭과 위쪽 여백을 정한다 (이용 안내).
   final bool stage;
@@ -258,7 +258,10 @@ class PageFrame extends StatelessWidget {
   Widget build(BuildContext context) {
     final side = isNarrow(context) ? 16.0 : 40.0;
     final Widget body;
-    if (!scrollBody) {
+    if (stage) {
+      // 이용 안내는 창을 꽉 채우고 장면을 스스로 넘긴다
+      body = SizedBox.expand(child: child);
+    } else if (!scrollBody) {
       body = Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
@@ -289,19 +292,18 @@ class PageFrame extends StatelessWidget {
       body = Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          if (!stage) _TopBar(current: current, canLeave: canLeave, dark: true),
+          _TopBar(current: current, canLeave: canLeave, dark: true),
           Expanded(
             child: SingleChildScrollView(
-              padding: stage ? EdgeInsets.zero : EdgeInsets.fromLTRB(side, _bodyTop, side, 40),
+              padding: EdgeInsets.fromLTRB(side, _bodyTop, side, 40),
               child: Center(
                 child: ConstrainedBox(
-                  constraints: BoxConstraints(maxWidth: stage ? double.infinity : maxWidth),
+                  constraints: BoxConstraints(maxWidth: maxWidth),
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
                       if (title != null || eyebrow != null) ...[RiseIn(child: _heading()), const SizedBox(height: 16)],
-                      // 이용 안내(stage)는 스스로 장면을 움직이므로 본문 전체를 올리지 않는다
-                      if (stage) child else RiseIn(delay: const Duration(milliseconds: 90), child: child),
+                      RiseIn(delay: const Duration(milliseconds: 90), child: child),
                     ],
                   ),
                 ),

@@ -122,7 +122,7 @@ void main() {
     await tester.tap(findWidgetWithText(FilledButton, '로그인'));
     await settle(tester);
     expect(findText('Info.'), findsWidgets);
-    expect(findText('관리자 계정 사용법'), findsOneWidget);
+    expect(findText('주차장 관리자 안내'), findsOneWidget);
     await tester.tap(findText('사건 목록'));
     await settle(tester);
     expect(findText('사건 1건'), findsOneWidget);
@@ -768,16 +768,16 @@ void main() {
     );
   });
 
-  testWidgets('관리자 이용 안내는 캔버스 Info 전체 구성이고, 창 폭이 바뀌어도 넘치지 않는다 (2.13, D-292)', (tester) async {
+  testWidgets('관리자 이용 안내는 사이클 구성이고, 창 폭이 바뀌어도 넘치지 않는다 (2.13, D-465)', (tester) async {
     await pumpApp(tester, FakeBackend({}), '/info');
-    // design_car 시안: 사진 첫 화면 · 주차장 · 사용 방법 · 안내
+    // 첫 화면 · 주차장 · 표시하는 값 · 경찰에 낼 자료 · 법적 안전장치
     // (정지 장면은 화면 밖이면 그리지 않으므로 첫 화면에서는 찾지 않는다)
-    for (final text in ['주차장 관리자 안내', 'CCTV', '내 차가 서 있던 그 자리', '5단계로 끝나는 사건 처리', '01', '05', '관리·감독 안내']) {
+    for (final text in ['주차장 관리자 안내', 'CCTV', '주차장', '경찰에 낼 자료', '법적 안전장치', '비식별화', '다운로드 없음']) {
       expect(findText(text), findsWidgets, reason: text);
     }
     expect(findTextContaining('골라냅니다'), findsOneWidget); // 첫 화면 제목
-    expect(findText('관리자 계정 사용법'), findsOneWidget);
-    expect(findText('사건 관계자 계정 사용법'), findsNothing);
+    expect(findText('5단계로 끝나는 사건 처리'), findsNothing); // 사용법은 없앴다 (D-465)
+    expect(findText('사건 관계자 안내'), findsNothing);
     for (final width in [1400.0, 1000.0, 800.0, 420.0]) {
       tester.view.physicalSize = Size(width, 1000);
       await settle(tester);
@@ -785,20 +785,15 @@ void main() {
     }
   });
 
-  testWidgets('이미 로그인한 피해자가 앱을 열면 이용 안내에 사건 관계자 사용법만 보인다 (2.13, D-235)', (tester) async {
+  testWidgets('이미 로그인한 피해자가 앱을 열면 이용 안내에 사건 관계자 안내만 보인다 (2.13, D-235)', (tester) async {
     final backend = FakeBackend({}, role: 'victim');
     await pumpApp(tester, backend, '/');
-    expect(findText('사건 관계자 계정 사용법'), findsOneWidget);
-    // 사용 방법 설명은 띄어쓰기에서만 줄을 바꾸도록 단어 안 글자를 묶어 두었다 (keepWords)
-    expect(
-      find.byWidgetPredicate((w) => w is Text && plainWords(w.data ?? '') == '[채팅]에서 관리자의 사건 초대를 [수락]합니다.'),
-      findsOneWidget,
-    );
-    expect(findText('관리자 계정 사용법'), findsNothing);
+    expect(findText('사건 관계자 안내'), findsOneWidget);
+    expect(findText('주차장 관리자 안내'), findsNothing);
     // 관리자 일을 설명하는 공통 문구 대신 피해자용 문구가 보인다 (D-306)
     expect(findText('관리자 최종 확인'), findsNothing);
     expect(findTextContaining('최종 판단은 관리자가'), findsNothing);
-    expect(findText('문콕'), findsWidgets); // 주차장 장면의 꼬리표 (두 계정 같다)
+    expect(findText('법적 안전장치'), findsWidgets); // 안내 사이클은 두 계정 같다 (D-465)
     // 메뉴의 [Info.]가 지금 화면으로 굵게 보인다 (800 굵기, D-305)
     expect(
       tester.widget<TextButton>(findWidgetWithText(TextButton, 'Info.')).style?.textStyle?.resolve({})?.fontWeight,
