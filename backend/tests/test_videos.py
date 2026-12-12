@@ -188,11 +188,28 @@ def test_victim_detail_has_progress_and_failure_but_no_candidates(victim, case):
     assert (body["error_kind"], body["can_retry"], body["retry_left"]) == ("temporary", True, 3)
 
 
-def test_still_is_victim_only(admin, case):
-    vid, job = add_video(case, status="stage1_done")
-    add_still(job, vid)
-    r = admin.get(f"/api/videos/{vid}/still")
-    assert (r.status_code, r.json()["error"]["code"]) == (403, "ROLE_NOT_ALLOWED")
+def test_admin_sees_still_in_any_state(admin, case):
+    for status in ("still_review", "still_masking", "stage1_done", "finished"):
+        vid, job = add_video(case, status=status)
+        add_still(job, vid)
+        assert admin.get(f"/api/videos/{vid}/still").status_code == 200
+
+
+def test_victim_sees_still_only_after_review(victim, case):
+    for status, input_done, code in (
+        ("still_review", False, 409),
+        ("still_masking", False, 409),
+        ("failed", False, 409),  # 박스를 가리다 실패
+        ("stage1_done", False, 200),
+        ("failed", True, 200),  # 입력 뒤 2단계에서 실패
+        ("finished", True, 200),
+    ):
+        vid, job = add_video(case, status=status, input_done=input_done)
+        add_still(job, vid)
+        r = victim.get(f"/api/videos/{vid}/still")
+        assert r.status_code == code, (status, input_done)
+        if code == 409:
+            assert r.json()["error"]["code"] == "INVALID_STATE"
 
 
 def test_queue_ahead_counts_earlier_jobs(admin, case):
@@ -391,3 +408,104 @@ def test_still_view_is_logged_only_on_success(victim, case):
     add_still(job, vid)
     victim.get(f"/api/videos/{vid}/still")
     assert ("view_still", user_id("victim1"), vid) in logs()
+
+
+# ---- 41번 정지 장면 검수 ----
+
+
+def under_review(case_id, status="still_review"):
+    vid, job = add_video(case_id, status=status)
+    add_still(job, vid)
+    sql("UPDATE videos SET width = 1920, height = 1080 WHERE id = :v", v=vid)
+    still = sql("SELECT id FROM still_frames WHERE analysis_job_id = :j", j=job).scalar_one()
+    return vid, job, still
+
+
+def review(client, vid, still, boxes):
+    return client.post(
+        f"/api/videos/{vid}/still/review", json={"still_frame_id": still, "boxes": boxes}
+    )
+
+
+def job_status(job):
+    return sql("SELECT status FROM analysis_jobs WHERE id = :j", j=job).scalar_one()
+
+
+def test_review_no_boxes_goes_to_stage1_done(admin, case):
+    from tests.test_uploads import queue_files
+
+    vid, job, still = under_review(case)
+    r = review(admin, vid, still, [])
+    assert (r.status_code, r.json()) == (200, {"status": "stage1_done"})
+    assert job_status(job) == "stage1_done"
+    assert queue_files() == []
+    assert ("review_still", user_id("admin1"), vid) in logs()
+
+
+def test_review_boxes_saved_and_queued(admin, case):
+    from tests.test_uploads import queue_files
+
+    vid, job, still = under_review(case)
+    boxes = [[0, 0, 1920, 1080], [120, 40, 180, 95]]
+    r = review(admin, vid, still, boxes)
+    assert (r.status_code, r.json()) == (200, {"status": "still_masking"})
+    assert job_status(job) == "still_masking"
+    assert sql("SELECT review_boxes FROM still_frames").scalar_one() == boxes
+    assert [json.loads(f.read_text()) for f in queue_files()] == [
+        {"job_id": job, "kind": "still_mask"}
+    ]
+
+
+def test_review_twice_is_409(admin, case):
+    vid, job, still = under_review(case)
+    assert review(admin, vid, still, [[1, 1, 2, 2]]).status_code == 200
+    r = review(admin, vid, still, [])
+    assert (r.status_code, r.json()["error"]["code"]) == (409, "INVALID_STATE")
+    assert job_status(job) == "still_masking"
+    assert sql("SELECT review_boxes FROM still_frames").scalar_one() == [[1, 1, 2, 2]]
+
+
+@pytest.mark.parametrize(
+    "boxes",
+    [
+        [[10, 10, 10, 20]],  # x1 == x2
+        [[-1, 0, 10, 10]],
+        [[0, 0, 1921, 10]],  # 영상 밖
+        [[0, 0, 10, 1081]],
+        [[0, 0, 10]],
+        [[0, 0, 10, 10.5]],
+        [["0", 0, 10, 10]],
+        [[0, 0, 1, 1]] * 21,
+    ],
+)
+def test_review_rejects_bad_boxes(admin, case, boxes):
+    vid, job, still = under_review(case)
+    r = review(admin, vid, still, boxes)
+    assert (r.status_code, r.json()["error"]["code"]) == (422, "VALIDATION_FAILED")
+    assert job_status(job) == "still_review"
+
+
+def test_review_rejects_other_videos_still(admin, case):
+    vid, job, _ = under_review(case)
+    _, _, other = under_review(case)
+    r = review(admin, vid, other, [])
+    assert (r.status_code, r.json()["error"]["code"]) == (422, "VALIDATION_FAILED")
+    assert job_status(job) == "still_review"
+
+
+def test_review_is_admin_only_and_checks_expiry(admin, victim, case):
+    vid, job, still = under_review(case)
+    r = review(victim, vid, still, [])
+    assert (r.status_code, r.json()["error"]["code"]) == (403, "ROLE_NOT_ALLOWED")
+    sql("UPDATE videos SET masked_deleted_at = now() WHERE id = :v", v=vid)
+    r = review(admin, vid, still, [])
+    assert (r.status_code, r.json()["error"]["code"]) == (409, "MASKED_EXPIRED")
+    assert job_status(job) == "still_review"
+
+
+def test_review_foreign_video_is_404(case):
+    vid, _, still = under_review(case)
+    setup_case("admin2", "victim2")
+    other = sign_in(make_client(), "admin2")
+    r = review(other, vid, still, [])
+    assert (r.status_code, r.json()["error"]["code"]) == (404, "VIDEO_NOT_FOUND")

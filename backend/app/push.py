@@ -34,11 +34,17 @@ MESSAGES = {
     ("done", "victim"): ("분석이 끝났습니다", "관리자와 함께 결과를 확인할 수 있습니다."),
     ("failed", "admin"): ("영상을 분석하지 못했습니다", "영상 상태 화면에서 다시 시도해 주세요."),
     ("failed", "victim"): ("영상을 분석하지 못했습니다", "관리자가 다시 시도할 수 있습니다."),
+    ("still_review", "admin"): (
+        "정지 장면을 검수해 주세요",
+        "검수를 마쳐야 피해자가 차량을 입력할 수 있습니다.",
+    ),
     ("upload_unconfirmed", "admin"): (
         "업로드가 확인되지 않습니다",
         "같은 사건에 다시 올려 주세요.",
     ),
 }
+# 업로드 확인 안 됨과 검수 필요는 관리자만 할 일이라 피해자에게 보내지 않는다 (D-463)
+TO_VICTIM = {"done", "failed"}
 
 
 def _enabled() -> bool:
@@ -118,6 +124,9 @@ UNION ALL
 SELECT video_id, 'failed', status_changed_at FROM analysis_jobs
  WHERE status = 'failed' AND status_changed_at > now() - make_interval(mins => :m)
 UNION ALL
+SELECT video_id, 'still_review', status_changed_at FROM analysis_jobs
+ WHERE status = 'still_review' AND status_changed_at > now() - make_interval(mins => :m)
+UNION ALL
 SELECT v.id, 'upload_unconfirmed', v.created_at + interval '30 minutes' FROM videos v
  WHERE NOT EXISTS (SELECT 1 FROM analysis_jobs j WHERE j.video_id = v.id)
    AND v.created_at + interval '30 minutes' <= now()
@@ -158,7 +167,7 @@ def send_pending() -> None:
             continue
         with get_engine().connect() as conn:
             subs = conn.execute(
-                text(_RECIPIENTS), {"v": ev.video_id, "to_victim": ev.kind != "upload_unconfirmed"}
+                text(_RECIPIENTS), {"v": ev.video_id, "to_victim": ev.kind in TO_VICTIM}
             ).all()
         for sub in subs:
             title, body = MESSAGES[(ev.kind, sub.role)]

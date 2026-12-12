@@ -93,12 +93,16 @@ def test_requeue_stalled_waiting_jobs_once(me):
     _, not_inputted = add_video(me, "d.mp4", "stage1_done")
     _, running = add_video(me, "e.mp4", "stage2_running")
     _, fresh = add_video(me, "f.mp4", "queued")
-    for job in (queued, inputted, batch, not_inputted, running):
+    _, masking = add_video(me, "g.mp4", "still_masking")
+    _, review = add_video(me, "h.mp4", "still_review")  # 관리자를 기다린다
+    for job in (queued, inputted, batch, not_inputted, running, masking, review):
         stall(job, 11)
     stall(fresh, 9)
     periodic.requeue_stalled()
     periodic.requeue_stalled()  # updated_at을 찍었으므로 다시 보내지 않는다
-    assert sent() == sorted([(queued, "stage1"), (inputted, "stage2"), (batch, "next_batch")])
+    assert sent() == sorted(
+        [(queued, "stage1"), (inputted, "stage2"), (batch, "next_batch"), (masking, "still_mask")]
+    )
     assert sql("SELECT status FROM analysis_jobs WHERE id = :j", j=queued).scalar_one() == "queued"
 
 
@@ -157,6 +161,13 @@ def test_gpu_check_starts_only_when_jobs_wait_and_gpu_stopped(me, aws):
         aws.state = state
         check.tick()
     assert aws.started == 1
+
+
+def test_gpu_waits_for_still_masking_not_still_review(me):
+    _, job = add_video(me, "a.mp4", "still_review")
+    assert periodic._waiting_for_gpu() is False  # 관리자를 기다리는 동안은 켜지 않는다
+    sql("UPDATE analysis_jobs SET status = 'still_masking' WHERE id = :j", j=job)
+    assert periodic._waiting_for_gpu() is True
 
 
 def test_gpu_check_folds_repeated_errors(me, aws, caplog):

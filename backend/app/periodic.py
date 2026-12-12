@@ -20,7 +20,12 @@ PUSH_SECONDS = 15  # 웹 푸시 확인 주기 (D-358)
 AGREEMENT_DAYS = 90  # 동의 기록 보관 기간 (04장 upload_agreements)
 
 # 대기 상태별로 다시 넣을 메시지 (04장 4.6 표, D-107)
-REQUEUE_KIND = {"queued": "stage1", "stage1_done": "stage2", "batch_running": "next_batch"}
+REQUEUE_KIND = {
+    "queued": "stage1",
+    "still_masking": "still_mask",
+    "stage1_done": "stage2",
+    "batch_running": "next_batch",
+}
 
 
 def mark_expired() -> None:
@@ -72,7 +77,7 @@ def requeue_stalled() -> None:
         stalled = conn.execute(
             text(
                 "SELECT id, status FROM analysis_jobs "
-                "WHERE (status IN ('queued', 'batch_running') "
+                "WHERE (status IN ('queued', 'still_masking', 'batch_running') "
                 "       OR (status = 'stage1_done' AND input_completed_at IS NOT NULL)) "
                 "  AND updated_at < now() - make_interval(mins => :m)"
             ),
@@ -97,7 +102,7 @@ def _waiting_for_gpu() -> bool:
         return conn.execute(
             text(
                 "SELECT EXISTS (SELECT 1 FROM analysis_jobs "
-                "WHERE status IN ('queued', 'stills_running', 'stage2_running', 'batch_running') "
+                "WHERE status IN ('queued', 'stills_running', 'still_masking', 'stage2_running', 'batch_running') "
                 "   OR (status = 'stage1_done' AND input_completed_at IS NOT NULL))"
             )
         ).scalar_one()

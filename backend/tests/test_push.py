@@ -206,6 +206,16 @@ def test_upload_unconfirmed_goes_to_admin_only(both, sent):
     assert [(e, d["url"]) for e, d, _ in sent] == [(A, f"/#/videos/{vid}")]
 
 
+def test_still_review_goes_to_admin_only(both, sent):
+    vid, job = add_video(both, "a.mp4", "stills_running")
+    sql("UPDATE analysis_jobs SET status = 'still_review' WHERE id = :j", j=job)
+    push.send_pending()
+    push.send_pending()
+    assert [(e, d["title"], d["url"]) for e, d, _ in sent] == [
+        (A, "정지 장면을 검수해 주세요", f"/#/videos/{vid}")
+    ]
+
+
 def test_victim_needs_accepted_and_not_deleted_case(case_id, sent):
     subscribe("admin1", A)
     subscribe("victim1", V)

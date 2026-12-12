@@ -10,7 +10,7 @@ from app.storage import storage_root
 
 logger = logging.getLogger(__name__)
 
-KINDS = ("stage1", "stage2", "next_batch")  # 04장 4.6
+KINDS = ("stage1", "stage2", "next_batch", "still_mask")  # 04장 4.6
 
 
 def send_job(job_id: int, kind: str) -> None:
