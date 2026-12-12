@@ -32,7 +32,7 @@ def run(scenario, job_id, kind):
 def test_stage1_normal_writes_still_and_detections(me):
     vid, job = add_video(me, status="queued")
     assert run("normal", job, "stage1") is True
-    assert job_row(job).status == "stage1_done"
+    assert job_row(job).status == "still_review"  # 관리자 검수를 기다린다 (D-459)
     still = sql(
         "SELECT masked_s3_key, detections FROM still_frames WHERE analysis_job_id = :j", j=job
     ).one()
@@ -65,7 +65,7 @@ def test_fail_once_fails_only_before_retry(me):
     assert job_row(first).status == "failed"
     _, retried = add_video(me, status="queued", retries=1)
     run("stage1_fail_once", retried, "stage1")
-    assert job_row(retried).status == "stage1_done"
+    assert job_row(retried).status == "still_review"
 
 
 def test_stage1_ignores_jobs_in_other_states(me):
@@ -73,6 +73,23 @@ def test_stage1_ignores_jobs_in_other_states(me):
     assert run("normal", job, "stage1") is True  # 메시지는 지운다
     assert job_row(job).status == "finished"
     assert run("normal", 99999, "stage1") is True  # 없는 작업
+
+
+def test_still_mask_writes_new_key_and_ends_stage1_done(me):
+    vid, job = add_video(me, status="queued")
+    run("normal", job, "stage1")
+    sql(
+        "UPDATE still_frames SET review_boxes = '[[1, 2, 3, 4], [5, 6, 7, 8]]'; "
+        "UPDATE analysis_jobs SET status = 'still_masking'"
+    )
+    assert run("normal", job, "still_mask") is True
+    assert job_row(job).status == "stage1_done"
+    key = sql("SELECT masked_s3_key FROM still_frames").scalar_one()
+    assert key == f"videos/{vid}/stills/0_r2.jpg"
+    assert (STORAGE / "masked" / key).is_file()
+    assert (STORAGE / "masked" / f"videos/{vid}/stills/0.jpg").is_file()  # 1단계 마스킹본은 그대로
+    assert run("normal", job, "still_mask") is True  # 다시 받으면 지우기만 한다
+    assert job_row(job).status == "stage1_done"
 
 
 def test_stage2_waits_for_input(me):
@@ -110,7 +127,7 @@ def test_poll_moves_message_to_taken_and_deletes_when_done(me):
     (queue_dir() / "1-a-stage1.json").write_text(json.dumps({"job_id": job, "kind": "stage1"}))
     worker = fake_worker.Worker("normal", step=False)
     assert worker.poll_once() is True
-    assert job_row(job).status == "stage1_done"
+    assert job_row(job).status == "still_review"
     assert list(queue_dir().glob("*.json")) == []
     assert list((queue_dir() / "taken").glob("*.json")) == []
     assert worker.poll_once() is False

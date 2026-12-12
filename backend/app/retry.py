@@ -13,7 +13,7 @@ from app.videos import MAX_USER_RETRIES, _case_video, _error_kind, _view_expires
 router = APIRouter(prefix="/api/videos")
 
 _JOB = (
-    "SELECT id, status, stage1_ended_at, stage2_ended_at, current_batch_no, "
+    "SELECT id, status, stage1_ended_at, input_completed_at, stage2_ended_at, current_batch_no, "
     "current_failed_batch_no FROM analysis_jobs WHERE video_id = :v FOR UPDATE"
 )
 
@@ -22,6 +22,8 @@ def _resume_point(conn, job) -> tuple[str, str]:
     """04장 4.3 "재시도로 되돌릴 상태" 표. (되돌릴 상태, 넣을 메시지)"""
     if job.stage1_ended_at is None:
         return "queued", "stage1"
+    if job.input_completed_at is None:
+        return "still_masking", "still_mask"
     if job.stage2_ended_at is None:
         return "stage1_done", "stage2"
     for kind, current in (

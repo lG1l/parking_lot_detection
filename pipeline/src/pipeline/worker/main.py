@@ -1,7 +1,7 @@
 """pipeline 워커의 진입점 (10-나·10-다·10-라·10-마, D-361·D-362·D-363·D-365).
 
 APP_MODE=local이면 폴더 큐에서, aws이면 SQS에서 메시지를 받아 처리한다 (라-1).
-stage1 메시지는 이 파일이, stage2·next_batch 메시지는 stage2.py가 처리한다.
+stage1·still_mask 메시지는 이 파일이, stage2·next_batch 메시지는 stage2.py가 처리한다.
 
 AWS 모드는 원본을 S3에서 내려받고 가린 파일을 S3로 올리며, 오류로 멈춘 메시지를 지우지 않아
 SQS가 다시 전달하게 한다. 오류 종류와 받은 횟수로 failed로 바꿀지 정한다 (라-5·라-6).
@@ -36,6 +36,7 @@ from pipeline.candidates.s3_tracks.channel_a import YOLO_BATCH_MAX
 from pipeline.candidates.s3_tracks.track_preview import _STAGE_QUEUE_SIZE
 from pipeline.chain import CHAIN_ERRORS, DIR_STILL, Models, open_models, run_still_job
 from pipeline.deidentify.detect import BATCH_MAX, PREPARE_THREADS
+from pipeline.still import mask_review_boxes
 from pipeline.timing import record
 from pipeline.vlm.call import KEY_ENV
 from pipeline.vlm.score import MAX_CONCURRENT_CALLS
@@ -44,6 +45,7 @@ from pipeline.worker.paths import (
     aws_timing_dir,
     job_dir,
     masked_path,
+    masked_review_still_key,
     masked_still_key,
     queue_dir,
     raw_video_path,
@@ -96,6 +98,7 @@ AWS_ENV_NAMES = (
 # ready는 맡은 상태가 아니다. 묶음 1은 볼 수 있어야 해서 failed로 바꾸지 않는다
 HELD_STATUS = {
     "stage1": ("stills_running",),
+    "still_mask": ("still_masking",),
     "stage2": ("stage2_running", "batch_running"),
     "next_batch": ("batch_running",),
 }
@@ -244,7 +247,7 @@ def run_stage1(
 ) -> None:
     """정지 장면을 만들고, 가린 화면을 masked/에 둔 뒤에 DB에 결과를 쓴다 (나-5).
 
-    파일이 먼저여야 상태가 stage1_done일 때 화면이 볼 파일이 있다.
+    파일이 먼저여야 상태가 still_review일 때 관리자 화면이 볼 파일이 있다 (D-459).
     AWS 모드에서는 먼저 원본을 내려받고, 가린 화면을 버킷에 올린 뒤에 DB를 쓴다 (라-8).
     """
     with record.span("stage1.fetch"):
@@ -306,6 +309,47 @@ def handle_stage1(
     return True
 
 
+# ---- 관리자 검수 박스 더 가리기 (06장 6.3, D-459·D-461·D-462) ----
+def run_still_mask(engine: Engine, storage: Path, job_id: int, job, mode: Mode) -> None:
+    """1단계가 가린 정지 장면에 검수 박스를 흐린 새 파일을 올린 뒤에 DB를 쓴다.
+
+    원본 영상은 열지 않는다. still_frames.masked_s3_key는 이미 새 파일을 가리킬 수 있어 읽지 않고,
+    늘 1단계 파일(stills/0.jpg)에서 시작한다. 그래서 다시 받아 두 번 돌려도 결과가 같다.
+    """
+    source_key = masked_still_key(job.video_id)
+    s3_store.prepare_masked(mode.store, storage, source_key)
+    boxes = db.read_review_boxes(engine, job_id)
+    key = masked_review_still_key(job.video_id, len(boxes))
+    mask_review_boxes(str(masked_path(storage, source_key)), boxes, str(masked_path(storage, key)))
+    s3_store.upload_masked(mode.store, storage, key)
+
+    if db.write_still_mask_result(engine, job_id, key):
+        print(f"job {job_id}: 검수 박스 가리기 끝 (박스 {len(boxes)}개)", flush=True)
+    else:
+        print(f"job {job_id}: 상태가 still_masking이 아니라 결과를 쓰지 않았습니다", flush=True)
+
+
+def handle_still_mask(engine: Engine, storage: Path, job_id: int, mode: Mode = LOCAL_MODE) -> bool:
+    """still_mask 메시지 하나를 처리한다. True면 메시지를 지우고, False면 taken/에 남긴다.
+
+    상태는 backend가 still_masking으로 바꿔 두었다. 워커는 시작할 때 상태를 바꾸지 않는다 (04장 4.4).
+    """
+    job = db.read_job(engine, job_id)
+    if job is None or job.status != "still_masking":
+        return True  # 이미 처리했거나 맡는 상태가 아니다
+
+    print(f"job {job_id}: 검수 박스 가리기 시작", flush=True)
+    try:
+        run_still_mask(engine, storage, job_id, job, mode)
+    except WORKER_ERRORS as e:
+        if mode.resume:
+            raise  # AWS 모드에서는 고리가 다시 돌리거나 failed로 바꾼다 (라-6)
+        # 로컬 모드는 상태를 still_masking 그대로 두고 메시지를 남긴다
+        print(f"오류: job {job_id}: {e}", flush=True)
+        return False
+    return True
+
+
 # ---- 고리 ----
 def handle_message(
     engine: Engine,
@@ -320,6 +364,8 @@ def handle_message(
     """메시지 하나를 종류에 맞는 처리로 보낸다. True면 메시지를 지우고, False면 남긴다."""
     if kind == "stage1":
         return handle_stage1(engine, storage, job_id, weights_path, model_dir, mode, models)
+    if kind == "still_mask":
+        return handle_still_mask(engine, storage, job_id, mode)
     if kind == "stage2":
         return stage2.handle_stage2(engine, storage, job_id, weights_path, model_dir, mode, models)
     return stage2.handle_next_batch(engine, storage, job_id, model_dir, mode, models)

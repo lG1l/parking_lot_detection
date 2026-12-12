@@ -37,7 +37,8 @@ def has_gpu_work(engine: Engine) -> bool:
         return conn.execute(
             text(
                 "SELECT EXISTS (SELECT 1 FROM analysis_jobs "
-                "WHERE status IN ('queued', 'stills_running', 'stage2_running', 'batch_running') "
+                "WHERE status IN ('queued', 'stills_running', 'still_masking', 'stage2_running', "
+                "'batch_running') "
                 "   OR (status = 'stage1_done' AND input_completed_at IS NOT NULL))"
             )
         ).scalar_one()
@@ -83,7 +84,9 @@ def write_stage1_result(
     masked_key: str,
     detections: list[dict],
 ) -> bool:
-    """stills_running → stage1_done (전이 3)과 1단계 결과를 한 트랜잭션으로 쓴다.
+    """stills_running → still_review (전이 3)과 1단계 결과를 한 트랜잭션으로 쓴다.
+
+    stage1_done으로 바꾸지 않는다. 관리자가 정지 장면을 검수한 뒤에 넘어간다 (D-459).
 
     상태가 바뀐 경우(1행)에만 영상 정보와 정지 장면 행을 쓴다. 바뀌지 않았으면 False다.
     video_info는 duration_sec·fps·width·height를 가진다.
@@ -91,7 +94,7 @@ def write_stage1_result(
     with engine.begin() as conn:
         moved = conn.execute(
             text(
-                "UPDATE analysis_jobs SET status = 'stage1_done', stage1_ended_at = now(), "
+                "UPDATE analysis_jobs SET status = 'still_review', stage1_ended_at = now(), "
                 "updated_at = now() WHERE id = :j AND status = 'stills_running'"
             ),
             {"j": job_id},
@@ -111,6 +114,37 @@ def write_stage1_result(
                 "VALUES (:j, 0.0, :k, CAST(:d AS jsonb)) ON CONFLICT (analysis_job_id) DO NOTHING"
             ),
             {"j": job_id, "k": masked_key, "d": json.dumps(detections)},
+        )
+    return True
+
+
+# ---- 관리자 검수 박스 더 가리기 (D-459·D-461) ----
+def read_review_boxes(engine: Engine, job_id: int) -> list[list[int]]:
+    """관리자가 검수에서 그린 박스 목록 (still_frames.review_boxes). 원본 픽셀 [x1, y1, x2, y2]다."""
+    with engine.connect() as conn:
+        return conn.execute(
+            text("SELECT review_boxes FROM still_frames WHERE analysis_job_id = :j"), {"j": job_id}
+        ).scalar_one()
+
+
+def write_still_mask_result(engine: Engine, job_id: int, masked_key: str) -> bool:
+    """still_masking → stage1_done (전이 19)과 정지 장면 키 바꾸기를 한 트랜잭션으로 한다.
+
+    상태가 바뀐 경우(1행)에만 키를 바꾼다. 바뀌지 않았으면 False고 아무것도 바꾸지 않는다.
+    """
+    with engine.begin() as conn:
+        moved = conn.execute(
+            text(
+                "UPDATE analysis_jobs SET status = 'stage1_done', updated_at = now() "
+                "WHERE id = :j AND status = 'still_masking'"
+            ),
+            {"j": job_id},
+        ).rowcount
+        if moved != 1:
+            return False
+        conn.execute(
+            text("UPDATE still_frames SET masked_s3_key = :k WHERE analysis_job_id = :j"),
+            {"j": job_id, "k": masked_key},
         )
     return True
 

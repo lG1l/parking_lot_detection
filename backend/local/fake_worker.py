@@ -135,11 +135,11 @@ class Worker:
         shutil.copyfile(STILL, target)
         detections = [] if self.scenario == "no_vehicles" else DETECTIONS
 
-        self.pause(job_id, "stills_running → stage1_done")
+        self.pause(job_id, "stills_running → still_review")
         with self.engine.begin() as conn:
             moved = conn.execute(
                 text(
-                    "UPDATE analysis_jobs SET status = 'stage1_done', stage1_ended_at = now(), "
+                    "UPDATE analysis_jobs SET status = 'still_review', stage1_ended_at = now(), "
                     "updated_at = now() WHERE id = :j AND status = 'stills_running'"
                 ),
                 {"j": job_id},
@@ -157,6 +157,37 @@ class Worker:
                         "VALUES (:j, 0.0, :k, CAST(:d AS jsonb)) ON CONFLICT (analysis_job_id) DO NOTHING"
                     ),
                     {"j": job_id, "k": key, "d": json.dumps(detections)},
+                )
+        return True
+
+    def still_mask(self, job_id: int) -> bool:
+        """관리자 박스를 가린 새 파일을 올리고 키를 바꾼다 (D-461). 가짜 워커는 가리지 않고 복사만 한다."""
+        row = self.job(job_id)
+        if row is None or row.status != "still_masking":
+            return True
+        with self.engine.connect() as conn:
+            still = conn.execute(
+                text("SELECT t_sec, review_boxes FROM still_frames WHERE analysis_job_id = :j"),
+                {"j": job_id},
+            ).one()
+        stem = f"videos/{row.video_id}/stills/{still.t_sec:g}"
+        key = f"{stem}_r{len(still.review_boxes)}.jpg"
+        masked = storage_root() / "masked"
+        shutil.copyfile(masked / f"{stem}.jpg", masked / key)
+
+        self.pause(job_id, "still_masking → stage1_done")
+        with self.engine.begin() as conn:
+            moved = conn.execute(
+                text(
+                    "UPDATE analysis_jobs SET status = 'stage1_done', updated_at = now() "
+                    "WHERE id = :j AND status = 'still_masking'"
+                ),
+                {"j": job_id},
+            ).rowcount
+            if moved == 1:
+                conn.execute(
+                    text("UPDATE still_frames SET masked_s3_key = :k WHERE analysis_job_id = :j"),
+                    {"j": job_id, "k": key},
                 )
         return True
 
@@ -463,6 +494,8 @@ class Worker:
             return self.stage2(job_id)
         if kind == "next_batch":
             return self.next_batch(job_id)
+        if kind == "still_mask":
+            return self.still_mask(job_id)
         self.log(job_id, f"{kind} is not built yet; message stays in taken/")
         return False
 

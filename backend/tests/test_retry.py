@@ -31,9 +31,11 @@ def fail(job, failure_kind="vlm_outage", **ended):
     sql(
         "UPDATE analysis_jobs SET status = 'failed', failure_kind = :f, error_message = 'x', "
         "stage1_ended_at = CASE WHEN :s1 THEN now() END, "
+        "input_completed_at = CASE WHEN :i THEN now() END, "
         "stage2_ended_at = CASE WHEN :s2 THEN now() END WHERE id = :j",
         f=failure_kind,
         s1=ended.get("s1", False),
+        i=ended.get("i", ended.get("s1", False)),
         s2=ended.get("s2", False),
         j=job,
     )
@@ -53,6 +55,7 @@ def job_state():
     ("ended", "status", "kind"),
     [
         ({}, "queued", "stage1"),
+        ({"s1": True, "i": False}, "still_masking", "still_mask"),  # 검수 박스를 가리다 실패
         ({"s1": True}, "stage1_done", "stage2"),
         ({"s1": True, "s2": True}, "ready", "next_batch"),
     ],

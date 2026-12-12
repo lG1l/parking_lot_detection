@@ -10,7 +10,7 @@ import os
 from pathlib import Path
 
 # 메시지 종류 (04장 4.6). backend/app/jobs.py의 KINDS와 같다
-KINDS = ("stage1", "stage2", "next_batch")
+KINDS = ("stage1", "stage2", "next_batch", "still_mask")
 
 # 가져간 메시지를 두는 폴더 이름. 큐 폴더 아래에 있다
 TAKEN_DIR = "taken"

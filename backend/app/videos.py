@@ -1,11 +1,12 @@
+import json
 from datetime import datetime, timedelta
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, Request, Response
-from pydantic import BaseModel, StrictBool
+from pydantic import BaseModel, Field, StrictBool, StrictInt
 from sqlalchemy import text
 
-from app import access_log, storage
+from app import access_log, jobs, storage
 from app.auth import current_user
 from app.db import get_engine
 from app.errors import ApiError
@@ -15,6 +16,7 @@ router = APIRouter(prefix="/api/videos")
 
 VIEW_DAYS = 30  # 열람기한: 업로드 완료 + 30일 (D-92)
 MAX_USER_RETRIES = 3  # D-112
+MAX_REVIEW_BOXES = 20  # 41번: 요청 하나로 워커 작업을 키우지 못하게 한다
 
 # 05장 5.5의 status 계산. 작업 행이 없으면 URL 발급(created_at)으로부터 30분을 본다 (D-47)
 _STATUS = """
@@ -102,6 +104,15 @@ def _viewing_video(conn, video_id: int, user: dict):
     return row
 
 
+def _check_masked(row) -> datetime | None:
+    """만료를 먼저 본다. 파기된 키에 서명해 주면 브라우저가 S3의 404를 받는다. 열람기한을 준다"""
+    expires_at = _view_expires_at(row.upload_completed_at)
+    if _masked_gone(row, expires_at):
+        when = row.masked_deleted_at or expires_at
+        raise ApiError(409, "MASKED_EXPIRED", f"masked files were deleted at {_iso(when)}")
+    return expires_at
+
+
 def _error_kind(row, expires_at: datetime | None) -> tuple[str, bool]:
     """9번 표의 위에서부터 처음 맞는 것. (error_kind, can_retry)"""
     retry_left = MAX_USER_RETRIES - row.user_retry_count
@@ -182,12 +193,8 @@ def get_video(video_id: int, user: Annotated[dict, Depends(current_user)]):
 @router.get("/{video_id}/still")
 def get_still(video_id: int, request: Request, user: Annotated[dict, Depends(current_user)]):
     with get_engine().connect() as conn:
-        row = _case_video(conn, video_id, user, "victim")
-        expires_at = _view_expires_at(row.upload_completed_at)
-        # 만료를 먼저 본다. 파기된 키에 서명해 주면 브라우저가 S3의 404를 받는다
-        if row.masked_deleted_at is not None or (expires_at is not None and row.now > expires_at):
-            when = row.masked_deleted_at or expires_at
-            raise ApiError(409, "MASKED_EXPIRED", f"masked files were deleted at {_iso(when)}")
+        row = _case_video(conn, video_id, user)
+        expires_at = _check_masked(row)
         still = conn.execute(
             text(
                 "SELECT s.id, s.t_sec, s.masked_s3_key, s.detections FROM still_frames s "
@@ -195,7 +202,9 @@ def get_still(video_id: int, request: Request, user: Annotated[dict, Depends(cur
             ),
             {"v": video_id},
         ).one_or_none()
-    if still is None:
+    # 피해자는 관리자 검수가 끝난 뒤에만 본다 (D-459)
+    reviewed = row.status == "stage1_done" or row.input_completed_at is not None
+    if still is None or (user["role"] != "admin" and not reviewed):
         raise ApiError(409, "INVALID_STATE", f"still frame is not ready (status: {row.status})")
     access_log.write_access_log(
         access_log.VIEW_STILL, request, user_id=user["id"], video_id=video_id
@@ -240,3 +249,60 @@ def agree_viewing(
         access_log.AGREE_VIEWING, request, user_id=user["id"], video_id=video_id
     )
     return Response(status_code=204)
+
+
+class StillReviewBody(BaseModel):
+    still_frame_id: StrictInt
+    boxes: list[tuple[StrictInt, StrictInt, StrictInt, StrictInt]] = Field(
+        max_length=MAX_REVIEW_BOXES
+    )
+
+
+@router.post("/{video_id}/still/review")
+def review_still(
+    video_id: int,
+    body: StillReviewBody,
+    request: Request,
+    user: Annotated[dict, Depends(current_user)],
+):
+    """41번. 박스가 없으면 전이 17, 있으면 저장하고 전이 18 (D-459, D-460)"""
+    with get_engine().begin() as conn:
+        row = _case_video(conn, video_id, user, "admin")
+        _check_masked(row)
+        size = conn.execute(
+            text(
+                "SELECT v.width, v.height FROM still_frames s "
+                "JOIN analysis_jobs j ON j.id = s.analysis_job_id "
+                "JOIN videos v ON v.id = j.video_id WHERE s.id = :s AND v.id = :v"
+            ),
+            {"s": body.still_frame_id, "v": video_id},
+        ).one_or_none()
+        if size is None:
+            raise ApiError(422, "VALIDATION_FAILED", "invalid value: still_frame_id")
+        for x1, y1, x2, y2 in body.boxes:
+            if not (0 <= x1 < x2 <= size.width and 0 <= y1 < y2 <= size.height):
+                raise ApiError(422, "VALIDATION_FAILED", "invalid value: boxes")
+        next_status = "still_masking" if body.boxes else "stage1_done"
+        moved = conn.execute(
+            text(
+                "UPDATE analysis_jobs SET status = :s, updated_at = now() "
+                "WHERE id = :j AND status = 'still_review'"
+            ),
+            {"s": next_status, "j": row.job_id},
+        ).rowcount
+        if moved == 0:
+            raise ApiError(
+                409, "INVALID_STATE", f"still frame is not under review (status: {row.status})"
+            )
+        if body.boxes:
+            conn.execute(
+                text("UPDATE still_frames SET review_boxes = CAST(:b AS jsonb) WHERE id = :s"),
+                {"b": json.dumps([list(b) for b in body.boxes]), "s": body.still_frame_id},
+            )
+            jobs.send_job(row.job_id, "still_mask")  # 실패하면 예외로 롤백한다 (500)
+    if body.boxes:
+        jobs.start_gpu()
+    access_log.write_access_log(
+        access_log.REVIEW_STILL, request, user_id=user["id"], video_id=video_id
+    )
+    return {"status": next_status}

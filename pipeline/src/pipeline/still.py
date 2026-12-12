@@ -28,7 +28,13 @@ from pipeline.deidentify.detect import (
     load_detector,
     merge_overlapping,
 )
-from pipeline.deidentify.mask import mask_frame
+from pipeline.deidentify.mask import (
+    blur_box,
+    blur_sigma,
+    expand_box,
+    mask_frame,
+    to_display_box,
+)
 
 # 정지 장면 차량 탐지 (01장 1.6, D-221, D-351). 모두 시작값이다
 STILL_CLASS_NAMES = ("car", "motorcycle", "bus", "truck")
@@ -57,7 +63,7 @@ Rect = tuple[int, int, int, int]  # (x1, y1, x2, y2). x2·y2는 포함하지 않
 
 
 class StillError(Exception):
-    """영상을 못 열거나 YOLO 가중치 파일이 없을 때."""
+    """영상을 못 열거나 YOLO 가중치 파일이 없을 때. 가린 정지 장면을 못 읽거나 못 쓸 때도 쓴다."""
 
 
 def read_first_frame(video_path: str) -> np.ndarray:
@@ -314,6 +320,33 @@ def detect_faces_plates(detector, image: np.ndarray) -> list[Det]:
         boxes += detect_frame(detector, image, tile)  # 박스는 프레임 좌표로 온다
     # 겹친 띠에서는 같은 얼굴·번호판이 두 타일에 나온다. 감싸는 박스로 합쳐 가리는 범위가 줄지 않는다
     return merge_overlapping(boxes)
+
+
+def blur_review_boxes(image: np.ndarray, boxes: list[list[int]]) -> None:
+    """관리자가 검수에서 그린 박스를 얼굴·번호판과 같은 방식으로 흐린다 (D-462). image를 그 자리에서 바꾼다.
+
+    박스를 사방으로 키워 프레임 안으로 자르고, 세기는 키우기 전 박스로 잰다.
+    """
+    height, width = image.shape[:2]
+    whole = (0, 0, width, height)
+    for bbox in boxes:
+        box = to_display_box(expand_box(bbox), whole)
+        if box is not None:
+            blur_box(image, box, blur_sigma(bbox))
+
+
+def mask_review_boxes(still_path: str, boxes: list[list[int]], out_path: str) -> None:
+    """1단계가 가린 정지 장면에 검수 박스를 모두 흐려 새 파일로 쓴다 (D-461).
+
+    늘 1단계 파일에서 시작해 박스를 모두 칠하므로, 두 번 돌려도 결과가 같다.
+    """
+    image = cv2.imread(still_path)
+    if image is None:
+        raise StillError(f"가린 정지 장면을 읽지 못했습니다: {still_path}")
+    blur_review_boxes(image, boxes)
+    os.makedirs(os.path.dirname(out_path), exist_ok=True)
+    if not cv2.imwrite(out_path, image):
+        raise StillError(f"가린 정지 장면을 쓰지 못했습니다: {out_path}")
 
 
 def run_still(
