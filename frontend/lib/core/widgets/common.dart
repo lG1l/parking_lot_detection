@@ -1323,8 +1323,8 @@ typedef StatusDotStyle = ({Color? dot, Color text});
 /// 상태 글자(07장 2.2)에서 점 모양을 고른다. 모르는 글자는 회색 점이다.
 StatusDotStyle statusDotStyle(String label) => switch (label) {
   '확인 완료' => (dot: pointColor, text: pointColor),
-  // 내가 할 일: 관리자의 업로드 필요·후보 선택 가능, 피해자의 사전 입력 필요. 점과 글자 모두 진한 분홍
-  '후보 선택 가능' || '업로드 필요' || '사전 입력 필요' => (dot: actionStatusColor, text: actionStatusColor),
+  // 내가 할 일: 관리자의 업로드 필요·검수 필요·후보 선택 가능, 피해자의 사전 입력 필요. 점과 글자 모두 진한 분홍
+  '후보 선택 가능' || '업로드 필요' || '검수 필요' || '사전 입력 필요' => (dot: actionStatusColor, text: actionStatusColor),
   '분석 완료' => (dot: inkColor, text: inkColor), // 피해자 계정의 분석 완료
   '분석 실패' || '업로드 확인 안 됨' => (dot: failChipColor, text: failChipColor),
   '수락 대기 중' || '종료됨' => (dot: null, text: subColor),

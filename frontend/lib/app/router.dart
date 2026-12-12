@@ -11,6 +11,7 @@ import '../features/info/info_page.dart';
 import '../features/notifications/notifications_page.dart';
 import '../features/results/results_page.dart';
 import '../features/settings/settings_page.dart';
+import '../features/still_review/still_review_page.dart';
 import '../features/video_status/case_waiting_page.dart';
 import '../features/video_status/video_status_page.dart';
 import '../features/videos/video_list_page.dart';
@@ -60,6 +61,11 @@ GoRouter createRouter({String initialLocation = '/'}) => GoRouter(
         expired: state.uri.queryParameters['expired'] == '1',
         agreed: state.uri.queryParameters['agreed'] == '1',
       ),
+    ),
+    // 관리자 계정: 정지 장면 검수 (D-459)
+    GoRoute(
+      path: '/videos/:videoId/review',
+      builder: (_, state) => StillReviewPage(videoId: state.pathParameters['videoId']!),
     ),
     GoRoute(
       path: '/videos/:videoId/input',

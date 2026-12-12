@@ -3,9 +3,10 @@ import '../../core/models/video.dart';
 
 /// 9번 응답으로 고르는 화면 (05장 5.11 "9번 응답으로 화면 고르기").
 /// [analysisDone]은 피해자 계정의 "분석이 끝났습니다" 안내다 (D-204).
-enum StatusScreen { expired, waiting, input, candidates, results, exhausted, failed, analysisDone }
+enum StatusScreen { expired, waiting, review, input, candidates, results, exhausted, failed, analysisDone }
 
 /// 순서: masked_deleted → status → (stage1_done이면) input_done. 역할에 따라 갈 곳이 다르다 (D-204).
+/// - 정지 장면 검수는 관리자 계정만 한다. 피해자는 검수가 끝날 때까지 기다림 안내를 본다 (D-459).
 /// - 입력은 피해자 계정만 한다. 관리자는 입력 전 `stage1_done`에서 기다림 안내를 본다.
 /// - 후보 확인은 관리자 계정만 한다. 피해자는 그 단계에서 "분석이 끝났습니다"를 본다.
 /// - 결과(고정 목록)는 두 계정 모두 연다. 피해자는 시각만 본다 (D-211).
@@ -13,6 +14,7 @@ enum StatusScreen { expired, waiting, input, candidates, results, exhausted, fai
 StatusScreen selectScreen(VideoDetail d, {required bool admin}) {
   if (d.maskedDeleted) return StatusScreen.expired;
   return switch (d.status) {
+    VideoStatus.stillReview => admin ? StatusScreen.review : StatusScreen.waiting,
     VideoStatus.stage1Done => d.inputDone || admin ? StatusScreen.waiting : StatusScreen.input,
     VideoStatus.ready || VideoStatus.batchRunning => admin ? StatusScreen.candidates : StatusScreen.analysisDone,
     VideoStatus.finished => StatusScreen.results,
@@ -32,7 +34,12 @@ const progressSteps = ['업로드 중', '사용자 입력 중', '영상분석 �
 
 /// 지금 단계 번호(0~3). 실패는 단계를 알 수 없어 null이다.
 int? progressStep(VideoDetail d) => switch (d.status) {
-  VideoStatus.uploading || VideoStatus.uploadFailed || VideoStatus.queued || VideoStatus.stillsRunning => 0,
+  VideoStatus.uploading ||
+  VideoStatus.uploadFailed ||
+  VideoStatus.queued ||
+  VideoStatus.stillsRunning ||
+  VideoStatus.stillReview ||
+  VideoStatus.stillMasking => 0,
   VideoStatus.stage1Done => d.inputDone ? 2 : 1,
   VideoStatus.stage2Running => 2,
   VideoStatus.ready || VideoStatus.batchRunning || VideoStatus.finished || VideoStatus.exhausted => 3,
@@ -65,6 +72,14 @@ List<String> waitingMessages(VideoDetail d, {required bool admin}) {
     ],
     VideoStatus.queued => ['처리를 대기중입니다. 앞에 $ahead건이 있습니다.', '서버를 켜는 데 1~2분이 더 걸릴 수 있습니다.'],
     VideoStatus.stillsRunning => ['차량을 고를 장면을 준비하고 있습니다. 수십 초 걸립니다.'],
+    VideoStatus.stillMasking when admin => [
+      '표시한 곳을 더 가리고 있습니다.',
+      '보통 수 초 걸리고, 서버를 켜야 하면 1~2분이 더 걸릴 수 있습니다.\n끝나면 피해자가 차량과 파손 부위를 입력할 수 있습니다.',
+    ],
+    VideoStatus.stillReview || VideoStatus.stillMasking => [
+      '관리자가 정지 장면을 확인하고 있습니다.',
+      '확인이 끝나면 차량과 파손 부위를 입력할 수 있습니다.\n이 창을 닫고 나중에 다시 접속해도 됩니다.',
+    ],
     VideoStatus.stage1Done when !d.inputDone => ['피해자의 입력을 기다리고 있습니다.', '피해자 계정에서 차량과 파손 부위를 입력하면 분석이 시작됩니다.'],
     VideoStatus.stage1Done => ['입력을 저장했습니다. 분석 차례를 기다리는 중입니다. 앞에 $ahead건이 있습니다.', laterNotice],
     VideoStatus.stage2Running => ['영상을 분석하고 있습니다.\n분석이 끝나면 [채팅]으로 알려 드립니다.', laterNotice],

@@ -20,6 +20,7 @@ import 'supervision_dialog.dart';
 
 /// 따로 주소가 있는 화면의 경로. 대기·실패·완료·보관 종료는 이 화면 안에서 그린다.
 String? screenPath(int videoId, StatusScreen screen) => switch (screen) {
+  StatusScreen.review => '/videos/$videoId/review',
   StatusScreen.input => '/videos/$videoId/input',
   StatusScreen.candidates => '/videos/$videoId/candidates',
   StatusScreen.results => '/videos/$videoId/results',

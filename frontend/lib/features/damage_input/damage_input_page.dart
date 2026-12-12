@@ -447,11 +447,6 @@ class _DamageInputPageState extends ConsumerState<DamageInputPage> {
 
   Widget _canvas() {
     final drag = _step == InputStep.damage;
-    // 정지 장면 상자는 모서리를 크게 둥글린다 (D-305)
-    return ClipRRect(borderRadius: BorderRadius.circular(stillRadius), child: _stillCanvas(drag));
-  }
-
-  StillCanvas _stillCanvas(bool drag) {
     return StillCanvas(
       imageUrl: _still!.imageUrl,
       natural: _natural!,
@@ -503,7 +498,14 @@ class _DamageInputPageState extends ConsumerState<DamageInputPage> {
                   children: [
                     Expanded(flex: 740, child: _canvas()),
                     const SizedBox(width: 28),
-                    Expanded(flex: 432, child: _panel(context)),
+                    // 사진 위 도구 줄만큼 내려 사진과 패널의 윗변을 맞춘다
+                    Expanded(
+                      flex: 432,
+                      child: Padding(
+                        padding: const EdgeInsets.only(top: stillToolsHeight),
+                        child: _panel(context),
+                      ),
+                    ),
                   ],
                 )
               : Column(

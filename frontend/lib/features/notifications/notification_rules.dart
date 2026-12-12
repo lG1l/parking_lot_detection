@@ -60,6 +60,7 @@ NoticeStatus? statusNoticeOf(VideoSummary v, {required bool admin}) {
   if (v.maskedDeleted) return null; // 보관 기간이 끝난 영상은 뺀다
   if (admin) {
     return switch (v.status) {
+      VideoStatus.stillReview => NoticeStatus(v, '검수 필요', '정지 장면을 확인해 주세요!', action: '장면 검수'),
       // 분석 중에는 관리자가 할 일이 없어 버튼이 없다
       VideoStatus.stage2Running => NoticeStatus(v, '분석 시작', '영상 분석을 시작했어요!'),
       VideoStatus.ready || VideoStatus.batchRunning => NoticeStatus(v, '후보 선정', '후보를 고를 수 있어요!', action: '후보 선택'),
@@ -90,12 +91,13 @@ List<NoticeMessage> messagesOf(VideoCase c, List<VideoSummary> videos, {required
       if (v.caseId == c.id) ?statusNoticeOf(v, admin: admin),
 ];
 
-/// 관리자 메뉴 [채팅] 배지: 보관 기간이 끝나지 않은 영상 중 할 일(후보 선택 가능·분석 실패·업로드 확인 안 됨) 수 (D-243).
+/// 관리자 메뉴 [채팅] 배지: 보관 기간이 끝나지 않은 영상 중 할 일(정지 장면 검수·후보 선택 가능·분석 실패·업로드 확인 안 됨) 수 (D-243).
 int adminTodoCount(List<VideoSummary> videos) => videos.where(_isTodo).length;
 
 bool _isTodo(VideoSummary v) {
   if (v.maskedDeleted) return false;
-  return v.status == VideoStatus.ready ||
+  return v.status == VideoStatus.stillReview ||
+      v.status == VideoStatus.ready ||
       v.status == VideoStatus.batchRunning ||
       v.status == VideoStatus.failed ||
       v.status == VideoStatus.uploadFailed;

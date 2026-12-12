@@ -48,9 +48,14 @@ void main() {
     final failed = statusNoticeOf(_video(VideoStatus.uploadFailed), admin: true)!;
     expect((failed.chip, failed.problem), ('업로드 실패', true));
 
-    // 할 일 수: ready·batch_running·failed·upload_failed만 센다 (분석 중·확인 완료·만료는 제외)
+    // 정지 장면 검수는 관리자에게만 알린다 (D-464)
+    expect(statusNoticeOf(_video(VideoStatus.stillReview), admin: true)!.action, '장면 검수');
+    expect(statusNoticeOf(_video(VideoStatus.stillReview), admin: false), isNull);
+
+    // 할 일 수: still_review·ready·batch_running·failed·upload_failed만 센다 (분석 중·확인 완료·만료는 제외)
     expect(
       adminTodoCount([
+        _video(VideoStatus.stillReview),
         _video(VideoStatus.ready),
         _video(VideoStatus.batchRunning),
         _video(VideoStatus.failed),
@@ -59,7 +64,7 @@ void main() {
         _video(VideoStatus.finished),
         _video(VideoStatus.ready, expired: true),
       ]),
-      4,
+      5,
     );
   });
 
