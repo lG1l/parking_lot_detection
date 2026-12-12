@@ -1,7 +1,7 @@
 """AWS 모드의 S3 읽기·쓰기 (10-라, D-363 라-8·라-9). 로컬 모드에서는 아무 일도 하지 않는다.
 
-함수 넷이 모두 첫 인자로 store를 받는다. store가 None이면 로컬 모드다:
-원본과 가린 파일이 이미 로컬 폴더에 있으므로 앞의 셋은 아무 일도 하지 않고, 가져오기는 늘 거짓이다.
+함수가 모두 첫 인자로 store를 받는다. store가 None이면 로컬 모드다:
+원본과 가린 파일이 이미 로컬 폴더에 있으므로 준비·올리기는 아무 일도 하지 않고, 가져오기는 늘 거짓이다.
 버킷 이름은 backend와 같다 (<S3_BUCKET_PREFIX>-raw·-masked·-analysis, 04장 4.9).
 """
 
@@ -89,6 +89,20 @@ def prepare_raw(store: S3Store | None, storage: Path, s3_key: str) -> None:
         if _is_missing(e):
             raise RawObjectMissing(f"원본 버킷에 객체가 없습니다: {s3_key}") from e
         raise
+
+
+def prepare_masked(store: S3Store | None, storage: Path, key: str) -> None:
+    """가린 파일을 masked/{key}에 준비한다. 이미 있으면 다시 받지 않는다 (D-459).
+
+    그 자리의 파일은 워커가 버킷에 올린 것과 같은 파일이다. 없을 때만 가린 결과 버킷에서 받는다.
+    """
+    if store is None:
+        return
+    path = masked_path(storage, key)
+    if path.is_file():
+        return
+    path.parent.mkdir(parents=True, exist_ok=True)
+    store.client.download_file(store.bucket_prefix + MASKED_SUFFIX, key, str(path))
 
 
 def upload_masked(store: S3Store | None, storage: Path, key: str) -> None:

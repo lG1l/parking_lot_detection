@@ -31,6 +31,11 @@ def masked_still_key(video_id: int) -> str:
     return f"videos/{video_id}/stills/0.jpg"
 
 
+def masked_review_still_key(video_id: int, box_count: int) -> str:
+    """관리자 검수 박스를 더 가린 정지 장면의 키 (D-461). box_count는 가린 박스 개수다."""
+    return f"videos/{video_id}/stills/0_r{box_count}.jpg"
+
+
 def masked_path(storage: Path, key: str) -> Path:
     """마스킹본 키의 자리. 화면이 보는 파일이다."""
     return storage / "masked" / key

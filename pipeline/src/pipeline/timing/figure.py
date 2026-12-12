@@ -5,7 +5,8 @@
 모으기 명령(`collect.py`)이 만든 압축 파일을 읽어 HTML 하나를 만든다. 계산(겹친 구간 펴기,
 누적 틱 → 사용률, `dmon` 원문 해석)은 여기 Python에서 하고, HTML 안의 스크립트는 그리기만 한다.
 
-- 1단계(`stage1` 메시지)는 그리지 않는다 (팀장 결정 2026-12-08). 2단계와 다음 묶음 메시지만 다룬다.
+- 1단계(`stage1` 메시지)는 그리지 않는다 (팀장 결정 2026-12-08). 1단계에 딸린 검수 박스 가리기
+  (`still_mask` 메시지)도 그리지 않는다. 2단계와 다음 묶음 메시지만 다룬다.
 - 시간축은 유닉스 시각 하나다. 구간의 `perf` 값은 `head`의 `wall`·`perf` 쌍으로 바꾼다
   (워커가 다시 켜지면 `perf`가 다시 시작하고, 표본기와 같은 시계인지는 확인하지 않았다).
 - HTML에는 숫자와 구간·스레드 이름만 넣는다. 파일 이름·경로는 넣지 않는다 (D-449 바).
@@ -22,7 +23,7 @@ from pipeline.timing.collect import split_runs
 from pipeline.timing.sampler import GPU_PREFIX, SAMPLER_PREFIX
 
 # 그리지 않는 메시지 종류
-SKIPPED_KIND = "stage1"
+SKIPPED_KINDS = ("stage1", "still_mask")
 
 # 구간의 분류. 스레드 줄의 색이 이것으로 갈린다. 표에 없는 이름은 일함이다
 WORK, WAIT, BLOCK, LIMIT, CALL = 0, 1, 2, 3, 4
@@ -472,7 +473,7 @@ def build_data(
 ) -> dict:
     """기록·표본·GPU 원문 → HTML에 넣을 값. 시각은 모두 "그림의 시작부터 몇 ms"다."""
     all_runs = split_runs(record_lines)
-    runs = [run for run in all_runs if run[0].get("kind") != SKIPPED_KIND]
+    runs = [run for run in all_runs if run[0].get("kind") not in SKIPPED_KINDS]
     spans = _wall_spans(runs)
     phases = _phases(spans, _queue_waits(runs))
     starts = [span["t0"] for span in spans] + [phase[0] for phase in phases]

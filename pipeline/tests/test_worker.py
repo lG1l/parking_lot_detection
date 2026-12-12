@@ -6,11 +6,14 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import boto3
+import cv2
 import httpx
+import numpy as np
 import openai
 import pytest
 from moto import mock_aws
 
+from pipeline import still
 from pipeline.deidentify.clips import ClipError
 from pipeline.still import StillError
 from pipeline.timing import record
@@ -27,6 +30,7 @@ REGION = "ap-northeast-2"
     ("content", "expected"),
     [
         ('{"job_id": 42, "kind": "stage1"}', (42, "stage1")),
+        ('{"job_id": 42, "kind": "still_mask"}', (42, "still_mask")),
         ('{"job_id": 42, "kind"', None),  # 깨진 JSON
         ('{"job_id": "42", "kind": "stage1"}', None),  # 작업 번호가 글자
         ('{"job_id": 42, "kind": "stage9"}', None),  # 없는 종류
@@ -129,6 +133,7 @@ def test_keys_and_paths():
     key = main.masked_still_key(7)
     assert key == "videos/7/stills/0.jpg"
     assert main.masked_path(storage, key) == Path("/x/masked/videos/7/stills/0.jpg")
+    assert main.masked_review_still_key(7, 2) == "videos/7/stills/0_r2.jpg"
     assert main.job_dir(storage, 42) == Path("/x/scratch/pipeline/worker/jobs/42")
 
 
@@ -185,6 +190,95 @@ def test_poll_once_by_status(
         assert main.masked_path(tmp_path, main.masked_still_key(7)).read_bytes() == b"jpg"
 
 
+# ---- 관리자 검수 박스 더 가리기 (D-459·D-461·D-462) ----
+# (작업 상태, 1단계 파일이 있는지, 결과 쓰기 횟수, 메시지가 지워지는지)
+@pytest.mark.parametrize(
+    ("status", "still_exists", "result_writes", "deleted"),
+    [
+        (None, True, 0, True),  # 작업 행 없음
+        ("still_masking", True, 1, True),
+        ("still_review", True, 0, True),  # 맡는 상태가 아니다
+        ("stage1_done", True, 0, True),  # 이미 처리했다
+        ("still_masking", False, 0, False),  # 알려진 오류: 메시지를 taken/에 남긴다
+    ],
+)
+def test_poll_once_still_mask_by_status(
+    tmp_path, monkeypatch, status, still_exists, result_writes, deleted
+):
+    writes = []
+    boxes = [[120, 40, 180, 95], [10, 10, 30, 20]]
+
+    def fake_read_job(engine, job_id):
+        return None if status is None else SimpleNamespace(status=status, video_id=7)
+
+    monkeypatch.setattr(main.db, "read_job", fake_read_job)
+    monkeypatch.setattr(main.db, "read_review_boxes", lambda engine, job_id: boxes)
+    monkeypatch.setattr(
+        main.db, "write_still_mask_result", lambda engine, job_id, key: writes.append(key) or True
+    )
+
+    source = main.masked_path(tmp_path, main.masked_still_key(7))
+    image = np.random.default_rng(0).integers(0, 256, (200, 300, 3), dtype=np.uint8)
+    if still_exists:
+        source.parent.mkdir(parents=True)
+        cv2.imwrite(str(source), image)
+        before = source.read_bytes()
+    queue = main.queue_dir(tmp_path)
+    queue.mkdir(parents=True)
+    _put(queue, "1-42-still_mask.json", 42, "still_mask")
+
+    assert main.poll_once(None, tmp_path, "w.pt", "models") is True
+
+    assert writes == ["videos/7/stills/0_r2.jpg"] * result_writes
+    assert (queue / "taken" / "1-42-still_mask.json").exists() is not deleted
+    target = main.masked_path(tmp_path, "videos/7/stills/0_r2.jpg")
+    assert target.exists() is bool(result_writes)
+    if result_writes:
+        # 1단계 파일은 그대로 두고 새 파일을 쓴다 (D-461)
+        assert source.read_bytes() == before
+        first = target.read_bytes()
+        # 다시 받아 두 번 돌려도 결과가 같다
+        _put(queue, "2-42-still_mask.json", 42, "still_mask")
+        assert main.poll_once(None, tmp_path, "w.pt", "models") is True
+        assert target.read_bytes() == first
+
+
+def test_blur_review_boxes_changes_only_expanded_box():
+    image = np.random.default_rng(0).integers(0, 256, (200, 300, 3), dtype=np.uint8)
+    blurred = image.copy()
+
+    still.blur_review_boxes(blurred, [[120, 40, 180, 95]])
+
+    # 폭 60·높이 55의 10%(올림)만큼 키운 [114, 34, 186, 101] 안만 바뀐다 (06장 6.3의 예)
+    inside = np.zeros(image.shape[:2], dtype=bool)
+    inside[34:101, 114:186] = True
+    assert np.array_equal(blurred[~inside], image[~inside])
+    assert not np.array_equal(blurred[inside], image[inside])
+    # 세기는 키우기 전 박스의 짧은 변 55 × 0.5 = 27.5다
+    expected = image.copy()
+    expected[34:101, 114:186] = cv2.GaussianBlur(image[34:101, 114:186].copy(), (0, 0), 27.5)
+    assert np.array_equal(blurred, expected)
+
+
+def test_blur_review_boxes_clips_to_frame():
+    image = np.random.default_rng(0).integers(0, 256, (100, 100, 3), dtype=np.uint8)
+    blurred = image.copy()
+
+    # 프레임 모서리에 붙은 박스: 키운 부분이 프레임 밖으로 나가면 자른다
+    still.blur_review_boxes(blurred, [[0, 0, 20, 20], [80, 80, 100, 100]])
+
+    inside = np.zeros(image.shape[:2], dtype=bool)
+    inside[0:22, 0:22] = True
+    inside[78:100, 78:100] = True
+    assert np.array_equal(blurred[~inside], image[~inside])
+    assert not np.array_equal(blurred[inside], image[inside])
+
+
+def test_mask_review_boxes_missing_still(tmp_path):
+    with pytest.raises(StillError):
+        still.mask_review_boxes(str(tmp_path / "0.jpg"), [], str(tmp_path / "0_r0.jpg"))
+
+
 # ---- 모델을 한 번 열어 넘기기 (D-445) ----
 def test_handle_message_passes_same_models_to_every_kind(monkeypatch):
     seen = {}
@@ -194,9 +288,16 @@ def test_handle_message_passes_same_models_to_every_kind(monkeypatch):
     monkeypatch.setattr(
         main.stage2, "handle_next_batch", lambda *args: seen.update(next_batch=args[-1])
     )
-    for kind in ("stage1", "stage2", "next_batch"):
+    # still_mask는 모델을 쓰지 않는다. 받는 것은 모드다
+    monkeypatch.setattr(main, "handle_still_mask", lambda *args: seen.update(still_mask=args[-1]))
+    for kind in ("stage1", "stage2", "next_batch", "still_mask"):
         main.handle_message(None, None, 42, kind, "w.pt", "models", models=models)
-    assert seen == {"stage1": models, "stage2": models, "next_batch": models}
+    assert seen == {
+        "stage1": models,
+        "stage2": models,
+        "next_batch": models,
+        "still_mask": main.LOCAL_MODE,
+    }
 
 
 def test_open_worker_models_gives_none_when_models_do_not_open(monkeypatch):
@@ -460,6 +561,27 @@ def test_prepare_raw(tmp_path):
 
 
 @mock_aws
+def test_prepare_masked(tmp_path):
+    store = _s3_store()
+    key = "videos/7/stills/0.jpg"
+    store.client.put_object(Bucket="p-masked", Key=key, Body=b"bucket")
+
+    # 없으면 가린 결과 버킷에서 받는다
+    s3_store.prepare_masked(store, tmp_path, key)
+    path = paths.masked_path(tmp_path, key)
+    assert path.read_bytes() == b"bucket"
+
+    # 이미 있으면 다시 받지 않는다 (1단계가 올리기 전에 둔 파일이다)
+    path.write_bytes(b"local")
+    s3_store.prepare_masked(store, tmp_path, key)
+    assert path.read_bytes() == b"local"
+
+    # 버킷에도 없으면 알려진 오류다
+    with pytest.raises(s3_store.S3_ERRORS):
+        s3_store.prepare_masked(store, tmp_path, "videos/9/stills/0.jpg")
+
+
+@mock_aws
 def test_upload_masked(tmp_path):
     store = _s3_store()
     key = "videos/9/clips/7.mp4"
@@ -491,8 +613,9 @@ def test_resume_file_upload_and_fetch(tmp_path):
 
 
 def test_s3_store_local_mode_does_nothing(tmp_path):
-    # 로컬 모드(store 없음): 앞의 셋은 아무 일도 하지 않고 가져오기는 늘 거짓이다
+    # 로컬 모드(store 없음): 준비·올리기는 아무 일도 하지 않고 가져오기는 늘 거짓이다
     s3_store.prepare_raw(None, tmp_path, "videos/9/raw.mp4")
+    s3_store.prepare_masked(None, tmp_path, "videos/9/stills/0.jpg")
     s3_store.upload_masked(None, tmp_path, "videos/9/clips/7.mp4")
     s3_store.upload_resume_file(None, tmp_path / "none.jsonl", "videos/9/candidates.jsonl")
     assert s3_store.fetch_resume_file(None, "videos/9/candidates.jsonl", tmp_path / "x") is False
@@ -893,6 +1016,7 @@ def test_poll_aws_once_fails_job_over_limit(tmp_path, monkeypatch):
 @pytest.mark.parametrize(
     ("kind", "status", "failed_from"),
     [
+        ("still_mask", "still_masking", "still_masking"),
         ("stage2", "stage2_running", "stage2_running"),
         ("stage2", "batch_running", "batch_running"),  # 묶음 2를 기다리는 중이었다
         ("stage2", "ready", None),  # 묶음 1은 볼 수 있어야 한다
@@ -919,6 +1043,36 @@ def test_poll_aws_once_over_limit_by_status(tmp_path, monkeypatch, kind, status,
     assert _poll_aws(client, queue_url, tmp_path, s3_store.Mode(resume=True)) is True
 
     assert failed == ([] if failed_from is None else [failed_from])
+    assert sqs_queue.receive_one(client, queue_url, 0) is None
+
+
+@mock_aws
+def test_poll_aws_once_still_mask_reads_and_writes_masked_bucket(tmp_path, monkeypatch):
+    # 워커 디스크에 1단계 파일이 없다. 가린 결과 버킷에서 받아 박스를 흐리고 새 키로 올린다 (D-461)
+    client, queue_url = _sqs_queue_with('{"job_id": 42, "kind": "still_mask"}')
+    store = _s3_store()
+    image = np.random.default_rng(0).integers(0, 256, (200, 300, 3), dtype=np.uint8)
+    encoded = cv2.imencode(".jpg", image)[1].tobytes()
+    store.client.put_object(Bucket="p-masked", Key="videos/7/stills/0.jpg", Body=encoded)
+    writes = []
+    monkeypatch.setattr(
+        main.db,
+        "read_job",
+        lambda engine, job_id: SimpleNamespace(status="still_masking", video_id=7),
+    )
+    monkeypatch.setattr(main.db, "read_review_boxes", lambda engine, job_id: [[120, 40, 180, 95]])
+    monkeypatch.setattr(
+        main.db, "write_still_mask_result", lambda engine, job_id, key: writes.append(key) or True
+    )
+
+    assert _poll_aws(client, queue_url, tmp_path, s3_store.Mode(store, resume=True)) is True
+
+    assert writes == ["videos/7/stills/0_r1.jpg"]
+    uploaded = store.client.get_object(Bucket="p-masked", Key="videos/7/stills/0_r1.jpg")
+    assert uploaded["Body"].read() != encoded
+    # 1단계 파일은 버킷에 그대로 남는다
+    kept = store.client.get_object(Bucket="p-masked", Key="videos/7/stills/0.jpg")
+    assert kept["Body"].read() == encoded
     assert sqs_queue.receive_one(client, queue_url, 0) is None
 
 
