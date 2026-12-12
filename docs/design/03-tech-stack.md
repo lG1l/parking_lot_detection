@@ -37,7 +37,7 @@
 
 ### YOLO (Ultralytics 라이브러리를 쓸 경우)
 
-- Ultralytics 라이브러리는 AGPL-3.0 라이선스다. 학교 프로젝트에는 문제없지만, 실서비스화할 때는 라이선스를 다시 검토해야 한다. 그래서 저장소 코드도 AGPL-3.0으로 공개한다(루트 `LICENSE`, 모델별 라이선스는 README "라이선스" 장, D-367).
+- Ultralytics 라이브러리는 AGPL-3.0 라이선스다. 그래서 저장소 코드도 AGPL-3.0으로 공개한다(루트 `LICENSE`, 모델별 라이선스는 README "라이선스" 장, D-367).
 - ByteTrack을 추적기로 내장 지원하지만 쓰지 않는다. 외부 탐지 결과를 넣을 수 없고 상태 저장이 어렵다 (D-196).
 
 ### 글꼴 (GmarketSans, 예전 Pretendard)
@@ -47,7 +47,7 @@
 
 ### VLM (학교 대체 LLM API)
 
-- 학교는 Bedrock 직접 권한 대신 별도 LLM API(NxtCloud LLM Gateway)를 준다. VLM 호출을 구현할 때는 사용 가이드 <https://bedrock.nxtcloud.kr/guide/>를 따른다. 가이드 요약은 [02장 2.9](02-architecture.md#29-aws-서비스와-권한)의 「학교 대체 LLM API: 사용 가이드」에 있다. (D-276)
+- 학교는 Bedrock 직접 권한 대신 별도 LLM API(NxtCloud LLM Gateway)를 준다. VLM 호출을 구현할 때는 사용 가이드 <https://bedrock.nxtcloud.kr/guide/>를 따른다. 가이드 요약은 [02장 2.9](02-architecture.md#29-aws-서비스와-권한)의 「학교 대체 LLM API」에 있다. (D-276)
 - **호출 방식**: OpenAI 호환 HTTP API로 부른다(`POST /v1/chat/completions`). boto3·Bedrock Converse API는 쓰지 않는다. 키는 `Authorization: Bearer` 헤더로 보내고, 코드·문서에 쓰지 않고 환경변수로 받는다. GPU `pipeline/.env`의 키 값은 팀원 2가 넣는다(D-366 바-7. D-277을 바꿨다). SDK는 `openai` 파이썬 SDK이고(`base_url`만 학교 주소로 바꾼다) 환경변수 이름은 `LLM_API_KEY`다. `pipeline/.env.example`에 이름만 적고, 실행할 때 `uv run --env-file .env`로 읽는다 (D-343). 학교 API에 문제(한도 소진·장애)가 생기면 팀장 개인 계정의 OpenAI API(`gpt-6.1-sol`, 키 `OPENAI_API_KEY`)로 바꿔 부른다. SDK는 같고 `base_url`만 OpenAI 기본값이다 (D-458).
 - **오류 처리**: 아래와 같이 한다. 다시 보내는 횟수와 대기 시간은 01장 1.6의 상수다 (D-454).
 
