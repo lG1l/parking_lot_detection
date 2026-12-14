@@ -1,6 +1,7 @@
 import 'dart:math' as math;
 import 'dart:ui' show ImageFilter;
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -19,9 +20,7 @@ typedef _Tip = ({String title, String text});
 List<_Tip> _evidence({required bool admin}) => [
   (title: '영상 시작부터', text: '업로드한 원본 영상에서 사건 장면이 몇 시간 몇 분 몇 초에 있는지 알려 드립니다.'),
   (title: '추정 실제 시각', text: '관리자가 녹화 시작 시각을 입력했다면 실제 날짜와 시각도 함께 보여 드립니다.'),
-  admin
-      ? (title: '경찰에 전달', text: '원본 영상 기준 시간을 경찰에 그대로 전달하면, 경찰은 그 시각의 원본만 확인하면 됩니다.')
-      : (title: '경찰에 전달', text: '피해자 계정에서도 고정한 장면의 시간을 다시 볼 수 있어, 신고할 때 그대로 전달하면 됩니다.'),
+  (title: '수사에 도움', text: '시각을 기반으로 사건을 접수하면 범인을 잡기 수월해집니다.'),
 ];
 
 typedef _Guard = ({IconData icon, String title, String text});
@@ -112,7 +111,7 @@ class _InfoBody extends StatefulWidget {
 /// 장면을 세로로 이어 두고 스크롤과 버튼 둘 다로 넘긴다. 스크롤은 굴린 만큼만 움직이고,
 /// [이전]·[다음] 버튼(또는 ↑↓ 키)은 지금 위치에서 가까운 멈춤 지점까지 저절로 움직이며 그 사이 애니메이션을 재생한다.
 /// 저절로 움직이는 중에 휠을 굴리면 그 자리에서 멈추고 스크롤을 따른다.
-class _InfoBodyState extends State<_InfoBody> {
+class _InfoBodyState extends State<_InfoBody> with SingleTickerProviderStateMixin {
   static const _inputsEnd = _InputsScene.length - 1; // 주차장 장면은 끝나면 바로 정지 장면이 덮는다 (handOff)
   static const _stillEnd = _inputsEnd + _StillScene.length;
 
@@ -121,15 +120,28 @@ class _InfoBodyState extends State<_InfoBody> {
 
   // getter로 두어 핫 리로드에도 바뀐 멈춤 지점이 바로 반영된다 (static final은 처음 값이 남는다)
   static List<_Stop> get _stops => [
-    (name: '처음', at: 0, ms: 0),
+    (name: '메인화면', at: 0, ms: 0),
     // 주차하고 사건 넷의 꼬리표가 다 붙을 때까지 한 번에 (주차 약 3.6초 + 사건 약 7초)
-    (name: '주차장', at: _InputsScene.eventsEnd, ms: 11100),
-    (name: '표시하는 값', at: _stillAt(0.9), ms: 6000), // 제목·장면이 뜨고 표시 넷이 다 켜진 뒤
-    (name: '경찰에 낼 자료', at: _stillEnd, ms: 1200),
+    (name: '사건 발생', at: _InputsScene.eventsEnd, ms: 11100),
+    (name: '피해자 입력값', at: _stillAt(0.9), ms: 6000), // 제목·장면이 뜨고 표시 넷이 다 켜진 뒤
+    (name: '경찰 제출 자료', at: _stillEnd, ms: 2000), // CCTV 상자가 폴더로 접혀 내려앉는다
     (name: '법적 안전장치', at: _stillEnd + 1, ms: 1000),
   ];
 
   late final _scroll = ScrollController()..addListener(_sync);
+
+  /// CCTV 상자가 폴더로 접히는 구간 (피해자 입력값 사이클 끝 → 경찰 제출 자료 페이지가 맨 위에 닿을 때).
+  static final _foldStart = _stillAt(0.92);
+  final _fold = ValueNotifier<double>(0);
+  final _evidenceKey = GlobalKey(); // 경찰 제출 자료 페이지
+  final _folderSlotKey = GlobalKey(); // 그 안에서 폴더가 움직이는 자리 (오른쪽 칸)
+  final _cardKey = GlobalKey(); // 피해자 고정 시각 카드
+  Rect? _folderSlot; // 페이지 맨 위 기준 폴더 자리
+  Rect? _cardRect; // 페이지 맨 위 기준 카드 자리
+
+  /// 폴더가 내려앉은 뒤의 이야기 (시간으로 재생): 폴더가 아래로 10개 복제 → 하나가 왼쪽으로 빠지며 "사건 시각 찾음!" →
+  /// 그 폴더가 펼쳐지며 피해자 고정 시각 카드가 뜬다. 페이지에 닿으면 재생하고, 접기 전으로 돌아가면 처음으로 되돌린다.
+  late final _files = AnimationController(vsync: this, duration: const Duration(milliseconds: 4200));
   int _index = 0; // 이미 지난(또는 버튼으로 가고 있는) 멈춤 지점
   bool _atTop = true;
   int? _target; // 버튼으로 움직이는 동안의 목적지
@@ -165,12 +177,21 @@ class _InfoBodyState extends State<_InfoBody> {
   @override
   void dispose() {
     _scroll.dispose();
+    _fold.dispose();
+    _files.dispose();
     super.dispose();
   }
 
   /// 스크롤 위치에 맞춰 버튼을 고친다. 버튼으로 움직이는 동안은 목적지를 기준으로 둔다.
   void _sync() {
     if (!mounted) return;
+    _fold.value = ((_at - _foldStart) / (_stillEnd - _foldStart)).clamp(0.0, 1.0);
+    // 폴더는 접기 구간의 90%에서 이미 제자리에 닿는다(그 뒤로는 페이지와 함께 움직일 뿐). 그때 바로 복제를 시작한다
+    if (_fold.value >= 0.9) {
+      if (_files.isDismissed) reduceMotion(context) ? _files.value = 1 : _files.forward();
+    } else if (_fold.value < 0.85 && !_files.isDismissed) {
+      _files.reset();
+    }
     final index = _target ?? math.max(0, _stops.lastIndexWhere((s) => s.at <= _at + _near));
     final atTop = _target == null ? _at <= _near : _target == 0;
     if (index != _index || atTop != _atTop) {
@@ -222,8 +243,157 @@ class _InfoBodyState extends State<_InfoBody> {
     _sync();
   }
 
+  /// 폴더 자리를 페이지 맨 위 기준으로 잰다 (창 크기가 바뀌면 다시).
+  void _measureSlot() {
+    if (!mounted) return;
+    final page = _evidenceKey.currentContext?.findRenderObject();
+    final slot = _folderSlotKey.currentContext?.findRenderObject();
+    if (page is! RenderBox || slot is! RenderBox || !page.attached || !slot.attached) return;
+    final card = _cardKey.currentContext?.findRenderObject();
+    final rect = slot.localToGlobal(Offset.zero, ancestor: page) & slot.size;
+    final cardRect = card is RenderBox && card.attached
+        ? card.localToGlobal(Offset.zero, ancestor: page) & card.size
+        : null;
+    if (rect != _folderSlot || cardRect != _cardRect) {
+      setState(() {
+        _folderSlot = rect;
+        _cardRect = cardRect;
+      });
+    }
+  }
+
+  /// CCTV 상자 → 폴더. 정지 장면의 상자 자리에서 경찰 제출 자료의 폴더 자리로 옮겨 가며 접힌다.
+  /// 두 자리 모두 스크롤 위치로 바로 계산하므로 한 프레임도 늦지 않는다.
+  Widget _folder(BuildContext context) => AnimatedBuilder(
+    // 다 접힌 뒤에도 페이지와 함께 움직이도록 스크롤도 듣는다
+    animation: Listenable.merge([_fold, _scroll, _files]),
+    builder: (context, _) {
+      final fold = _fold.value;
+      final area = _folderSlot;
+      final cardAt = _cardRect;
+      if (fold <= 0 || area == null || cardAt == null || _viewHeight == null) return const SizedBox.shrink();
+      final view = MediaQuery.sizeOf(context);
+      final h = view.height;
+      final at = _at;
+      final page = Offset(0, (_stillEnd - at) * h); // 경찰 제출 자료 페이지가 창 맨 위에서 떨어진 만큼
+      final box = area.shift(page);
+      final card = cardAt.shift(page);
+      // 폴더가 내려앉는 곳: 오른쪽 칸의 오른편 폴더 줄 맨 위
+      final lane = box.right - _Evidence.folderLane / 2;
+      final landing = Rect.fromLTWH(lane - 48, box.top, 96, 74);
+      final t = _files.value;
+
+      Widget folder(Rect rect, double k, double opacity) => Positioned.fromRect(
+        rect: rect,
+        child: Opacity(
+          opacity: opacity.clamp(0.0, 1.0),
+          child: CustomPaint(painter: FolderPainter(k)),
+        ),
+      );
+
+      final children = <Widget>[];
+      if (t <= 0) {
+        // 정지 장면은 붙어 있다가 마지막 창 높이 동안 위로 밀려 올라간다. 경찰 제출 자료 페이지는 그 아래에서 올라온다
+        final frame = _StillScene.frameRect(context, view).shift(Offset(0, -math.max(0, at - (_stillEnd - 1)) * h));
+        final move = Curves.easeInOutCubic.transform(ramp(0.05, 0.9, fold));
+        final rect = Rect.lerp(frame, landing, move)!;
+        final k = Curves.easeInOut.transform(ramp(0.2, 0.7, fold)); // 0 상자 → 1 폴더
+        if (k < 1) {
+          // 처음에는 정지 장면 상자 그대로 보이다가 폴더로 바뀐다
+          children.add(
+            Positioned.fromRect(
+              rect: rect,
+              child: Opacity(
+                opacity: 1 - k,
+                child: DecoratedBox(
+                  decoration: BoxDecoration(
+                    borderRadius: BorderRadius.circular(20),
+                    boxShadow: [
+                      BoxShadow(color: venomAccentLightColor.withValues(alpha: 0.30), blurRadius: 60, spreadRadius: 4),
+                    ],
+                  ),
+                  child: CustomPaint(
+                    painter: StillFramePainter(marks: const [1, 1, 1, 1], glow: 1, t: 0),
+                    foregroundPainter: StillFramePainter(marks: const [1, 1, 1, 1], glow: 1, t: 0, marksOnly: true),
+                  ),
+                ),
+              ),
+            ),
+          );
+        }
+        if (k > 0) children.add(folder(rect, k, k));
+      } else {
+        // 1) 작아지며 아래로 10개 복제 (뒤에 생긴 폴더가 앞 폴더 아래쪽을 덮어 탭만 보이게 쌓인다)
+        const count = 10;
+        const pick = 6;
+        const small = Size(72, 56);
+        final gap = math.min(26.0, (box.height - small.height) / (count - 1));
+        final shrink = Curves.easeOut.transform(ramp(0, 0.1, t));
+        final size = Size.lerp(const Size(96, 74), small, shrink)!;
+        // 2) 하나가 왼쪽으로 빠지고 나머지는 잠깐 흐려졌다가 카드가 뜨면 다시 또렷해진다 (오른편에 그대로 남는다)
+        final out = Curves.easeOutCubic.transform(ramp(0.42, 0.56, t));
+        final dim = 1 - 0.55 * (ramp(0.42, 0.56, t) - ramp(0.80, 0.92, t));
+        // 3) 빠진 폴더가 카드 자리로 커지며 펼쳐지고(폴더 → 상자), 카드가 그 위에 뜬다
+        // "찾음" 글이 다 뜨자마자 펼치기 시작한다
+        final open = Curves.easeInOutCubic.transform(ramp(0.6, 0.8, t));
+        Rect slotOf(int i) {
+          final appear = i == 0 ? 1.0 : Curves.easeOutCubic.transform(ramp(0.025 * i, 0.16 + 0.025 * i, t));
+          return Rect.fromLTWH(lane - size.width / 2, box.top + i * gap * appear, size.width, size.height);
+        }
+
+        for (var i = 0; i < count; i++) {
+          if (i == pick) continue;
+          final appear = i == 0 ? 1.0 : ramp(0.025 * i, 0.08 + 0.025 * i, t);
+          children.add(folder(slotOf(i), 1, appear * dim));
+        }
+        final picked = slotOf(pick).shift(Offset(-120 * out, 0));
+        final pickedAppear = ramp(0.025 * pick, 0.08 + 0.025 * pick, t);
+        final opened = Rect.lerp(picked, card, open)!;
+        children.add(folder(opened, 1 - open, pickedAppear * (1 - ramp(0.8, 0.92, t))));
+        // "사건 시각 찾음!" 글: 빠진 폴더의 오른쪽 위에 붙어, 폴더가 커지며 올라가면 같이 올라가 카드 오른쪽 위에 남는다
+        final label = ramp(0.5, 0.58, t);
+        if (label > 0) {
+          children.add(
+            Positioned(
+              left: opened.right - 160,
+              width: 160,
+              top: opened.top - 36,
+              child: Opacity(
+                opacity: label,
+                child: Transform.translate(
+                  offset: Offset(0, 8 * (1 - label)),
+                  child: Align(
+                    alignment: Alignment.centerRight,
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 5),
+                      decoration: BoxDecoration(
+                        color: picAccentColor,
+                        borderRadius: BorderRadius.circular(pillRadius),
+                        boxShadow: [BoxShadow(color: picAccentColor.withValues(alpha: 0.5), blurRadius: 14)],
+                      ),
+                      child: const Text(
+                        '사건 시각 찾음!',
+                        style: TextStyle(fontSize: 13, fontWeight: FontWeight.w800, color: Colors.white),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          );
+        }
+      }
+      return Positioned.fill(
+        child: IgnorePointer(
+          child: ExcludeSemantics(child: Stack(children: children)),
+        ),
+      );
+    },
+  );
+
   @override
   Widget build(BuildContext context) {
+    WidgetsBinding.instance.addPostFrameCallback((_) => _measureSlot());
     final admin = widget.admin;
     final last = _index == _stops.length - 1;
     return CallbackShortcuts(
@@ -250,8 +420,18 @@ class _InfoBodyState extends State<_InfoBody> {
                         excluding: _index != 0,
                         child: _InputsScene(admin: admin),
                       ),
-                      _StillScene(admin: admin),
-                      _Page(child: _Evidence(admin: admin)),
+                      _StillScene(admin: admin, fold: _fold),
+                      KeyedSubtree(
+                        key: _evidenceKey,
+                        child: _Page(
+                          child: _Evidence(
+                            admin: admin,
+                            folderSlotKey: _folderSlotKey,
+                            cardKey: _cardKey,
+                            files: _files,
+                          ),
+                        ),
+                      ),
                       ExcludeFocus(
                         excluding: !last,
                         child: _Page(
@@ -269,16 +449,28 @@ class _InfoBodyState extends State<_InfoBody> {
                   ),
                 ),
               ),
+              _folder(context),
               Positioned(
                 left: 0,
                 right: 0,
                 bottom: 24,
                 child: Center(
-                  child: _StopButtons(
-                    nextLabel: last ? '처음으로' : _stops[_index + 1].name,
-                    last: last,
-                    onPrevious: _atTop ? null : _previous,
-                    onNext: last ? () => _goTo(0) : _next,
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.end,
+                    spacing: 10,
+                    children: [
+                      _StopButtons(
+                        label: _stops[_index].name,
+                        nextName: last ? '처음으로' : '다음: ${_stops[_index + 1].name}',
+                        last: last,
+                        onPrevious: _atTop ? null : _previous,
+                        onNext: last ? () => _goTo(0) : _next,
+                      ),
+                      // 좁은 화면에서는 버튼만 둔다
+                      if (!isNarrow(context))
+                        _StopRail(names: [for (final s in _stops) s.name], current: _index, onTap: _goTo),
+                    ],
                   ),
                 ),
               ),
@@ -290,12 +482,202 @@ class _InfoBodyState extends State<_InfoBody> {
   }
 }
 
+/// [다음] 버튼 오른쪽의 사이클 표시. 버튼과 같은 남색 알약 안에 점만 둔다.
+/// 지금 사이클은 길쭉한 분홍 그라데이션 알약, 나머지는 작은 점이다.
+/// 마우스를 올리면 위로 사이클 이름 목록이 뜨고, 이름이나 점을 누르면 그 사이클로 간다.
+class _StopRail extends StatefulWidget {
+  const _StopRail({required this.names, required this.current, required this.onTap});
+
+  final List<String> names;
+  final int current;
+  final ValueChanged<int> onTap;
+
+  @override
+  State<_StopRail> createState() => _StopRailState();
+}
+
+class _StopRailState extends State<_StopRail> {
+  bool _open = false;
+  int? _hover; // 목록이나 점에서 마우스가 올라간 사이클
+
+  static const _rowHeight = 40.0;
+
+  void _setHover(int? i) => setState(() => _hover = i);
+
+  @override
+  Widget build(BuildContext context) {
+    final motion = reduceMotion(context) ? Duration.zero : const Duration(milliseconds: 220);
+    final names = widget.names;
+    final current = widget.current;
+    final panel = Container(
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 10),
+      decoration: BoxDecoration(
+        color: Colors.white.withValues(alpha: 0.96),
+        borderRadius: BorderRadius.circular(18),
+        border: Border.all(color: lightLineColor),
+        boxShadow: [
+          BoxShadow(
+            color: const Color(0xFF2F2A4D).withValues(alpha: 0.20),
+            blurRadius: 28,
+            offset: const Offset(0, 10),
+          ),
+        ],
+      ),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          for (final (i, name) in names.indexed)
+            MouseRegion(
+              cursor: SystemMouseCursors.click,
+              onEnter: (_) => _setHover(i),
+              onExit: (_) => _setHover(null),
+              child: GestureDetector(
+                onTap: () => widget.onTap(i),
+                child: AnimatedContainer(
+                  duration: motion,
+                  height: _rowHeight,
+                  padding: const EdgeInsets.only(left: 12, right: 16),
+                  decoration: BoxDecoration(
+                    borderRadius: BorderRadius.circular(10),
+                    color: i == current
+                        ? pillColor.withValues(alpha: 0.10)
+                        : _hover == i
+                        ? lightLineColor.withValues(alpha: 0.7)
+                        : Colors.transparent,
+                  ),
+                  child: Row(
+                    spacing: 10,
+                    children: [
+                      Text(
+                        (i + 1).toString().padLeft(2, '0'),
+                        style: TextStyle(
+                          fontSize: 12,
+                          fontWeight: FontWeight.w700,
+                          color: i == current ? pillColor : lightHairColor,
+                          fontFeatures: const [FontFeature.tabularFigures()],
+                        ),
+                      ),
+                      Text(
+                        name,
+                        style: TextStyle(
+                          fontSize: 14,
+                          fontWeight: i == current ? FontWeight.w700 : FontWeight.w500,
+                          color: i == current ? lightPointColor : lightSubColor,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+        ],
+      ),
+    );
+    final capsule = Container(
+      height: 52,
+      padding: const EdgeInsets.symmetric(horizontal: 14),
+      decoration: BoxDecoration(
+        color: const Color(0xFF2F2A4D).withValues(alpha: 0.94),
+        borderRadius: BorderRadius.circular(26),
+        border: Border.all(color: Colors.white.withValues(alpha: 0.28)),
+        boxShadow: [BoxShadow(color: Colors.black.withValues(alpha: 0.22), blurRadius: 12, offset: const Offset(0, 4))],
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          for (final (i, name) in names.indexed)
+            Semantics(
+              button: true,
+              selected: i == current,
+              label: name,
+              child: MouseRegion(
+                cursor: SystemMouseCursors.click,
+                onEnter: (_) => _setHover(i),
+                onExit: (_) => _setHover(null),
+                child: GestureDetector(
+                  behavior: HitTestBehavior.opaque,
+                  onTap: () => widget.onTap(i),
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 16),
+                    child: AnimatedContainer(
+                      duration: motion,
+                      // 튕기는 곡선(easeOutBack)은 그림자가 사라질 때 흐림 값이 음수가 되어 오류가 나므로 쓰지 않는다
+                      curve: Curves.easeOutCubic,
+                      width: i == current ? 28 : 8,
+                      height: 8,
+                      decoration: BoxDecoration(
+                        borderRadius: BorderRadius.circular(4),
+                        gradient: i == current ? const LinearGradient(colors: [pillColor, picAccentLightColor]) : null,
+                        color: i == current ? null : Colors.white.withValues(alpha: _hover == i ? 0.75 : 0.32),
+                        boxShadow: i == current
+                            ? [BoxShadow(color: pillColor.withValues(alpha: 0.6), blurRadius: 8)]
+                            : null,
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+        ],
+      ),
+    );
+    // 닫혀 있을 때는 알약만 마우스를 받는다 (안 보이는 목록 자리가 밑의 화면을 가리지 않게)
+    return MouseRegion(
+      hitTestBehavior: HitTestBehavior.deferToChild,
+      onEnter: (_) => setState(() => _open = true),
+      onExit: (_) => setState(() {
+        _open = false;
+        _hover = null;
+      }),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.end,
+        children: [
+          IgnorePointer(
+            ignoring: !_open,
+            child: AnimatedOpacity(
+              duration: motion,
+              opacity: _open ? 1 : 0,
+              child: AnimatedSlide(
+                duration: motion,
+                curve: Curves.easeOut,
+                offset: _open ? Offset.zero : const Offset(0, 0.06),
+                // 목록과 알약 사이 틈도 마우스를 받아, 알약에서 목록으로 옮길 때 닫히지 않는다
+                child: ColoredBox(
+                  color: Colors.transparent,
+                  child: Padding(
+                    padding: const EdgeInsets.only(bottom: 10),
+                    // 가로 폭이 정해지지 않은 자리라 가장 긴 이름에 폭을 맞춘다
+                    child: ExcludeSemantics(child: IntrinsicWidth(child: panel)),
+                  ),
+                ),
+              ),
+            ),
+          ),
+          capsule,
+        ],
+      ),
+    );
+  }
+}
+
 /// 화면 아래 가운데 [이전]·[다음] 버튼. 다음 버튼에는 다음 장면 이름을 적는다.
 /// 밝은 장면과 어두운 장면 위에 모두 뜨므로 짙은 남색 바탕에 흰 글자로 둔다.
 class _StopButtons extends StatelessWidget {
-  const _StopButtons({required this.nextLabel, required this.last, required this.onPrevious, required this.onNext});
+  const _StopButtons({
+    required this.label,
+    required this.nextName,
+    required this.last,
+    required this.onPrevious,
+    required this.onNext,
+  });
 
-  final String nextLabel;
+  /// 지금 보고 있는 사이클 이름.
+  final String label;
+
+  /// 누르면 가는 곳 (툴팁·읽기 프로그램용).
+  final String nextName;
   final bool last;
   final VoidCallback? onPrevious; // 첫 장면이면 없다
   final VoidCallback onNext;
@@ -310,6 +692,9 @@ class _StopButtons extends StatelessWidget {
       foregroundColor: Colors.white,
       side: BorderSide(color: Colors.white.withValues(alpha: 0.28)),
       minimumSize: const Size(0, 52),
+      // PC에서는 기본 밀도가 촘촘해져 버튼이 44로 줄어든다. 옆 사이클 점 알약(52)과 높이를 맞춘다
+      visualDensity: VisualDensity.standard,
+      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
       elevation: 6,
     );
     return Row(
@@ -329,25 +714,28 @@ class _StopButtons extends StatelessWidget {
               child: const Icon(Icons.keyboard_arrow_up_rounded, size: 26, semanticLabel: '이전'),
             ),
           ),
-        FilledButton(
-          onPressed: onNext,
-          style: style.copyWith(
-            shape: const WidgetStatePropertyAll(StadiumBorder()),
-            padding: const WidgetStatePropertyAll(EdgeInsets.fromLTRB(24, 0, 16, 0)),
-          ),
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            spacing: 8,
-            children: [
-              Text(nextLabel),
-              // 화살표가 위아래로 살짝 움직여 누를 곳을 알린다
-              Ambient(
-                period: const Duration(milliseconds: 1800),
-                builder: (_, t, child) =>
-                    Transform.translate(offset: Offset(0, 3 * math.sin(math.pi * 2 * t)), child: child),
-                child: Icon(last ? Icons.vertical_align_top_rounded : Icons.keyboard_arrow_down_rounded, size: 24),
-              ),
-            ],
+        Tooltip(
+          message: nextName,
+          child: FilledButton(
+            onPressed: onNext,
+            style: style.copyWith(
+              shape: const WidgetStatePropertyAll(StadiumBorder()),
+              padding: const WidgetStatePropertyAll(EdgeInsets.fromLTRB(24, 0, 16, 0)),
+            ),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              spacing: 8,
+              children: [
+                Text(label, semanticsLabel: '$label, $nextName'),
+                // 화살표가 위아래로 살짝 움직여 누를 곳을 알린다
+                Ambient(
+                  period: const Duration(milliseconds: 1800),
+                  builder: (_, t, child) =>
+                      Transform.translate(offset: Offset(0, 3 * math.sin(math.pi * 2 * t)), child: child),
+                  child: Icon(last ? Icons.vertical_align_top_rounded : Icons.keyboard_arrow_down_rounded, size: 24),
+                ),
+              ],
+            ),
           ),
         ),
       ],
@@ -693,8 +1081,8 @@ class _HeroState extends State<_Hero> with SingleTickerProviderStateMixin {
           ConstrainedBox(
             constraints: const BoxConstraints(maxWidth: 620),
             child: _sentences([
-              '주차장 CCTV 영상의 개인정보를 가린 뒤 물피도주 후보 구간을 선별합니다.',
-              admin ? '최종 판단은 관리자가 합니다.' : '후보 영상은 관리자와 함께 확인합니다.',
+              '뺑소니 피해자가 CCTV를 직접 볼 수 있게 AI가 비식별화하고 사건 예상 장면까지 선별해주는 서비스',
+              if (!admin) '후보 영상은 관리자와 함께 확인합니다.',
             ], TextStyle(fontSize: 15, height: 1.75, color: picTextColor.withValues(alpha: 0.82))),
           ),
         ),
@@ -720,7 +1108,7 @@ class _HeroState extends State<_Hero> with SingleTickerProviderStateMixin {
             const SizedBox(width: 40),
             Opacity(
               opacity: 1 - exit,
-              child: Transform.translate(offset: Offset(120 * exit, 0), child: const _CandidatePanel()),
+              child: Transform.translate(offset: Offset(120 * exit, 0), child: const _StoryPanel()),
             ),
           ],
         ],
@@ -763,29 +1151,28 @@ class _PinkButton extends StatelessWidget {
   );
 }
 
-/// 오른쪽 유리판: 후보 확인 화면 미리보기. 미끄러져 들어와 머물다 흐려지며 사라지기를 되풀이한다.
-class _CandidatePanel extends StatelessWidget {
-  const _CandidatePanel();
+/// 오른쪽 유리판: 사건이 CCTV에 찍히고 → AI가 얼굴·번호판을 가리고 → 사건 예상 장면을 찾아내는 과정을 한 상자에 잇는다.
+/// 미끄러져 들어와 머물다 흐려지며 사라지기를 되풀이한다.
+class _StoryPanel extends StatelessWidget {
+  const _StoryPanel();
 
-  static const _rows = [
-    (time: '19:12:40', score: 0.42),
-    (time: '19:41:07', score: 0.91),
-    (time: '20:03:15', score: 0.63),
-    (time: '20:27:52', score: 0.88),
-    (time: '20:48:31', score: 0.35),
-  ];
+  static const _steps = ['사건 발생', '비식별화', '장면 찾기'];
+
+  /// 단계가 바뀌는 때 (한 바퀴 0~1 안에서)
+  static const _maskAt = 0.36;
+  static const _findAt = 0.56;
+  static const _foundAt = 0.78;
 
   @override
   Widget build(BuildContext context) => ExcludeSemantics(
     child: Ambient(
-      period: const Duration(seconds: 9),
+      period: const Duration(seconds: 11),
       builder: (context, t, child) {
-        // 0~0.12 들어옴 · ~0.86 머묾 · ~1 흐려지며 사라짐
-        final enter = Curves.easeOutCubic.transform((t / 0.12).clamp(0.0, 1.0));
-        final leave = Curves.easeInCubic.transform(((t - 0.86) / 0.14).clamp(0.0, 1.0));
-        final shown = enter * (1 - leave);
+        // 0~0.08 들어옴 · ~0.9 머묾 · ~1 흐려지며 사라짐
+        final enter = Curves.easeOutCubic.transform((t / 0.08).clamp(0.0, 1.0));
+        final leave = Curves.easeInCubic.transform(((t - 0.9) / 0.1).clamp(0.0, 1.0));
         return Opacity(
-          opacity: shown,
+          opacity: enter * (1 - leave),
           child: Transform.translate(
             offset: Offset(60 * (1 - enter) - 20 * leave, 0),
             child: leave < 0.01
@@ -801,9 +1188,13 @@ class _CandidatePanel extends StatelessWidget {
   );
 
   Widget _panel(double t) {
-    // 머무는 동안 위에서부터 한 줄씩 훑고, 두 번째 줄(점수 0.91)이 [찾음]으로 고정된다
-    final scan = ((t - 0.15) / 0.5).clamp(0.0, 1.0) * _rows.length;
-    final found = t > 0.5;
+    final step = t < _maskAt ? 0 : (t < _findAt ? 1 : 2);
+    final found = t >= _foundAt;
+    final caption = switch (step) {
+      0 => '주차장 CCTV에 사건이 찍힙니다',
+      1 => 'AI가 얼굴과 번호판을 가립니다',
+      _ => '사건 예상 장면을 골라냅니다',
+    };
     // 뒤를 흐리는 BackdropFilter는 스크롤할 때 무거워서 빼고, 조금 더 진한 유리로 대신한다
     return ClipRRect(
       borderRadius: BorderRadius.circular(18),
@@ -817,111 +1208,296 @@ class _CandidatePanel extends StatelessWidget {
             crossAxisAlignment: CrossAxisAlignment.stretch,
             mainAxisSize: MainAxisSize.min,
             children: [
+              // 단계 셋: 지난 단계와 지금 단계가 분홍으로 이어진다
               Row(
+                spacing: 6,
                 children: [
-                  Container(
-                    width: 8,
-                    height: 8,
-                    decoration: const BoxDecoration(shape: BoxShape.circle, color: picAccentLightColor),
-                  ),
-                  const SizedBox(width: 8),
-                  const Text('후보 확인', style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600)),
-                  const Spacer(),
-                  const Text('CH01.mp4', style: TextStyle(fontSize: 12, color: picSubColor)),
+                  for (final (i, name) in _steps.indexed)
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        spacing: 8,
+                        children: [
+                          AnimatedContainer(
+                            duration: const Duration(milliseconds: 300),
+                            height: 3,
+                            decoration: BoxDecoration(
+                              borderRadius: BorderRadius.circular(2),
+                              color: i <= step ? picAccentLightColor : picLineColor,
+                            ),
+                          ),
+                          Text(
+                            '${(i + 1).toString().padLeft(2, '0')}  $name',
+                            style: TextStyle(
+                              fontSize: 12,
+                              fontWeight: i == step ? FontWeight.w700 : FontWeight.w500,
+                              color: i == step ? picTextColor : picSubColor,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
                 ],
               ),
+              const SizedBox(height: 16),
+              ClipRRect(
+                borderRadius: BorderRadius.circular(12),
+                child: SizedBox(height: 250, child: CustomPaint(painter: _StoryPainter(t))),
+              ),
               const SizedBox(height: 14),
-              const Divider(height: 1, color: picLineColor),
-              const SizedBox(height: 10),
-              for (final (i, r) in _rows.indexed)
-                _row(index: i, time: r.time, score: r.score, lit: (scan - i).clamp(0.0, 1.0), found: found && i == 1),
+              SizedBox(
+                height: 28,
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: AnimatedSwitcher(
+                        duration: const Duration(milliseconds: 300),
+                        child: Text(
+                          caption,
+                          key: ValueKey(caption),
+                          style: const TextStyle(fontSize: 13, color: picSubColor),
+                        ),
+                      ),
+                    ),
+                    AnimatedOpacity(
+                      duration: const Duration(milliseconds: 300),
+                      opacity: found ? 1 : 0,
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                        decoration: BoxDecoration(
+                          color: picAccentColor,
+                          borderRadius: BorderRadius.circular(pillRadius),
+                        ),
+                        child: const Text(
+                          '찾음 · 19:41:07',
+                          style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: Colors.white),
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
             ],
           ),
         ),
       ),
     );
   }
+}
 
-  Widget _row({
-    required int index,
-    required String time,
-    required double score,
-    required double lit,
-    required bool found,
-  }) {
-    final accent = found ? picAccentLightColor : picTextColor.withValues(alpha: 0.35 + 0.4 * lit);
-    return AnimatedContainer(
-      duration: const Duration(milliseconds: 300),
-      margin: const EdgeInsets.symmetric(vertical: 4),
-      padding: const EdgeInsets.all(10),
-      decoration: BoxDecoration(
-        borderRadius: BorderRadius.circular(12),
-        color: found ? picAccentColor.withValues(alpha: 0.16) : Colors.white.withValues(alpha: 0.03 + 0.03 * lit),
-        border: Border.all(color: found ? picAccentLightColor.withValues(alpha: 0.7) : Colors.transparent),
-      ),
-      child: Row(
-        children: [
-          Container(
-            width: 64,
-            height: 40,
-            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
-            decoration: BoxDecoration(
-              borderRadius: BorderRadius.circular(8),
-              gradient: const LinearGradient(colors: [Color(0xFF2A2430), Color(0xFF1A171D)]),
-            ),
-            child: CustomPaint(painter: BracketPainter(accent)),
-          ),
-          const SizedBox(width: 12),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              spacing: 6,
-              children: [
-                Text(
-                  '후보 ${(index + 1).toString().padLeft(2, '0')}  ·  $time',
-                  style: TextStyle(
-                    fontSize: 12,
-                    fontWeight: FontWeight.w600,
-                    color: picTextColor.withValues(alpha: 0.6 + 0.4 * lit),
-                  ),
-                ),
-                ClipRRect(
-                  borderRadius: BorderRadius.circular(2),
-                  child: SizedBox(
-                    height: 3,
-                    child: Stack(
-                      children: [
-                        const Positioned.fill(child: ColoredBox(color: picLineColor)),
-                        FractionallySizedBox(
-                          widthFactor: score * lit,
-                          child: ColoredBox(color: found ? picAccentLightColor : picSubColor),
-                        ),
-                      ],
-                    ),
-                  ),
-                ),
-              ],
-            ),
-          ),
-          const SizedBox(width: 12),
-          if (found)
-            Container(
-              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-              decoration: BoxDecoration(color: picAccentColor, borderRadius: BorderRadius.circular(pillRadius)),
-              child: const Text(
-                '찾음',
-                style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: Colors.white),
-              ),
-            )
-          else
-            Text(
-              (score * lit).toStringAsFixed(2),
-              style: TextStyle(fontSize: 12, color: picTextColor.withValues(alpha: 0.4 + 0.4 * lit)),
-            ),
-        ],
-      ),
+/// [_StoryPanel]의 그림. 위는 위에서 내려다본 주차장 CCTV 화면, 아래는 후보 점수 막대.
+/// 사건 발생: 지나가던 차가 가운데 내 차 모서리를 스치고 빠져나간다(부딪힌 곳에 분홍 고리).
+/// 비식별화: 훑는 선이 위에서 아래로 지나가며 번호판과 사람 머리를 모자이크로 가린다.
+/// 장면 찾기: 점수 막대가 왼쪽부터 차례로 올라오고, 가장 높은 막대(사건 시각)가 분홍으로 고정되며 화면에 괄호 표시가 붙는다.
+class _StoryPainter extends CustomPainter {
+  const _StoryPainter(this.t, {this.replay = false});
+
+  final double t;
+
+  /// 이미 비식별화된 사건 장면 다시 보기: 위쪽 CCTV 화면만 그리고(점수 막대 없이) 처음부터 모자이크가 덮여 있으며,
+  /// 부딪힌 뒤 괄호 표시가 붙는다. 경찰 제출 자료의 시각 상자 안에서 되풀이한다.
+  final bool replay;
+
+  static const _scores = [
+    0.18, 0.22, 0.15, 0.30, 0.26, 0.20, 0.35, 0.28, 0.24, 0.40, 0.33, 0.27, //
+    0.45, 0.38, 0.52, 0.61, 0.95, 0.58, 0.41, 0.30, 0.36, 0.25, 0.21, 0.29, 0.19, 0.23,
+  ];
+  static const _peak = 16;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final w = size.width;
+    const videoH = 190.0;
+    final video = Rect.fromLTWH(0, 0, w, videoH);
+    canvas.drawRect(
+      video,
+      Paint()
+        ..shader = const LinearGradient(
+          begin: Alignment.topCenter,
+          end: Alignment.bottomCenter,
+          colors: [Color(0xFF231F2B), Color(0xFF15131A)],
+        ).createShader(video),
     );
+
+    // 주차 칸 5개 (위쪽 줄), 칸 앞은 통로
+    final slotW = w / 5;
+    const slotTop = 18.0;
+    const slotBottom = 108.0;
+    final line = Paint()
+      ..color = Colors.white.withValues(alpha: 0.22)
+      ..strokeWidth = 1.5;
+    for (var i = 0; i <= 5; i++) {
+      canvas.drawLine(Offset(i * slotW, slotTop), Offset(i * slotW, slotBottom), line);
+    }
+    canvas.drawLine(Offset(0, slotTop), Offset(w, slotTop), line);
+
+    // 위에서 본 차: 몸통 · 앞유리 · 번호판(아래쪽)
+    final plates = <Rect>[];
+    void car(Rect body, Color color, {bool vertical = true, double angle = 0}) {
+      canvas.save();
+      canvas.translate(body.center.dx, body.center.dy);
+      canvas.rotate(angle);
+      final r = Rect.fromCenter(center: Offset.zero, width: body.width, height: body.height);
+      canvas.drawRRect(RRect.fromRectAndRadius(r, const Radius.circular(9)), Paint()..color = color);
+      final glass = vertical
+          ? Rect.fromLTWH(r.left + 5, r.bottom - r.height * 0.38, r.width - 10, r.height * 0.16)
+          : Rect.fromLTWH(r.left + r.width * 0.2, r.top + 5, r.width * 0.16, r.height - 10);
+      canvas.drawRRect(
+        RRect.fromRectAndRadius(glass, const Radius.circular(3)),
+        Paint()..color = Colors.black.withValues(alpha: 0.35),
+      );
+      canvas.restore();
+      if (vertical) plates.add(Rect.fromCenter(center: Offset(body.center.dx, body.bottom - 5), width: 20, height: 7));
+    }
+
+    Rect parked(int i) => Rect.fromCenter(center: Offset((i + 0.5) * slotW, 66), width: slotW * 0.56, height: 74);
+    for (final i in [0, 1, 3, 4]) {
+      car(parked(i), const Color(0xFF4A4556));
+    }
+    final mine = parked(2);
+    car(mine, const Color(0xFF8C7BA3));
+
+    // 사건 발생: 오른쪽에서 통로로 들어온 차가 내 차 앞 오른쪽 모서리를 스치고 왼쪽으로 빠져나간다
+    final hit = Offset(mine.right - 2, mine.bottom - 4);
+    const hitAt = 0.22;
+    final drive = ((t - 0.08) / 0.26).clamp(0.0, 1.0);
+    if (drive > 0 && drive < 1) {
+      final x = w + 60 - drive * (w + 140);
+      // 내 차 앞을 지날 때 살짝 위로 붙는다
+      final bump = math.exp(-math.pow((x - hit.dx - 34) / 40, 2));
+      final y = 146 - 22 * bump;
+      car(
+        Rect.fromCenter(center: Offset(x, y), width: 72, height: 34),
+        const Color(0xFFD9D2E4),
+        vertical: false,
+        angle: -0.18 * bump,
+      );
+      plates.add(Rect.fromCenter(center: Offset(x + 33, y), width: 6, height: 14));
+    }
+    if (t > hitAt) {
+      // 부딪힌 곳: 분홍 고리가 퍼지고 점이 남는다
+      final ring = ((t - hitAt) / 0.12).clamp(0.0, 1.0);
+      canvas.drawCircle(
+        hit,
+        6 + 18 * ring,
+        Paint()
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = 2
+          ..color = picAccentLightColor.withValues(alpha: 1 - ring),
+      );
+      canvas.drawCircle(hit, 4, Paint()..color = picAccentLightColor);
+    }
+
+    // 통로를 걸어가는 사람 (머리가 가릴 대상)
+    final walk = (t * 1.1).clamp(0.0, 1.0);
+    final person = Offset(30 + walk * (w * 0.45), 172);
+    canvas.drawOval(Rect.fromCenter(center: person, width: 18, height: 12), Paint()..color = const Color(0xFF6E6680));
+    final head = person.translate(0, -2);
+    canvas.drawCircle(head, 6, Paint()..color = const Color(0xFFE8C9B5));
+
+    // 비식별화: 훑는 선 위쪽의 번호판·머리를 모자이크로 가린다
+    final scan = replay ? 1.0 : ((t - _StoryPanel._maskAt) / 0.14).clamp(0.0, 1.0);
+    final scanY = scan * videoH;
+    void mosaic(Rect r) {
+      if (r.center.dy > scanY) return;
+      const cell = 4.0;
+      var k = 0;
+      for (var y = r.top; y < r.bottom; y += cell) {
+        for (var x = r.left; x < r.right; x += cell) {
+          final shade = [0xFF8A8494, 0xFF6F6979, 0xFF9C96A6, 0xFF5E5868][k++ % 4];
+          canvas.drawRect(
+            Rect.fromLTWH(x, y, math.min(cell, r.right - x), math.min(cell, r.bottom - y)),
+            Paint()..color = Color(shade),
+          );
+        }
+      }
+    }
+
+    for (final r in plates) {
+      mosaic(r);
+    }
+    mosaic(Rect.fromCenter(center: head, width: 14, height: 14));
+    if (scan > 0 && scan < 1) {
+      canvas.drawRect(
+        Rect.fromLTWH(0, scanY - 14, w, 14),
+        Paint()
+          ..shader = LinearGradient(
+            begin: Alignment.topCenter,
+            end: Alignment.bottomCenter,
+            colors: [picAccentLightColor.withValues(alpha: 0), picAccentLightColor.withValues(alpha: 0.35)],
+          ).createShader(Rect.fromLTWH(0, scanY - 14, w, 14)),
+      );
+      canvas.drawLine(
+        Offset(0, scanY),
+        Offset(w, scanY),
+        Paint()
+          ..color = picAccentLightColor
+          ..strokeWidth = 1.5,
+      );
+    }
+
+    // 장면 찾기: 찾은 곳에 괄호 표시
+    final markAt = replay ? hitAt + 0.04 : _StoryPanel._foundAt;
+    if (t >= markAt) {
+      final a = ((t - markAt) / 0.05).clamp(0.0, 1.0);
+      canvas
+        ..save()
+        ..translate(hit.dx - 34, hit.dy - 30);
+      BracketPainter(picAccentLightColor.withValues(alpha: a)).paint(canvas, const Size(68, 52));
+      canvas.restore();
+    }
+
+    // 왼쪽 위 녹화 표시와 시각
+    canvas.drawCircle(const Offset(14, 10), 3.5, Paint()..color = const Color(0xFFFF5A5A));
+    final clock = 7 + (t * 10).floor();
+    TextPainter(
+        text: TextSpan(
+          text: 'CH01  19:41:${clock.toString().padLeft(2, '0')}',
+          style: const TextStyle(fontSize: 9, color: picSubColor, letterSpacing: 0.4),
+        ),
+        textDirection: TextDirection.ltr,
+      )
+      ..layout()
+      ..paint(canvas, const Offset(22, 4));
+
+    if (replay) return;
+
+    // 아래: 후보 점수 막대. 장면 찾기 때 왼쪽부터 올라온다
+    const barTop = videoH + 14;
+    final barH = size.height - barTop;
+    final grow = ((t - _StoryPanel._findAt) / (_StoryPanel._foundAt - _StoryPanel._findAt)).clamp(0.0, 1.0);
+    final n = _scores.length;
+    final gap = 3.0;
+    final bw = (w - gap * (n - 1)) / n;
+    for (var i = 0; i < n; i++) {
+      final lit = (grow * n - i).clamp(0.0, 1.0);
+      final x = i * (bw + gap);
+      canvas.drawRRect(
+        RRect.fromRectAndRadius(Rect.fromLTWH(x, barTop, bw, barH), const Radius.circular(2)),
+        Paint()..color = Colors.white.withValues(alpha: 0.04),
+      );
+      if (lit <= 0) continue;
+      final hgt = barH * _scores[i] * Curves.easeOutCubic.transform(lit);
+      final peak = i == _peak && t >= _StoryPanel._foundAt;
+      canvas.drawRRect(
+        RRect.fromRectAndRadius(Rect.fromLTWH(x, barTop + barH - hgt, bw, hgt), const Radius.circular(2)),
+        Paint()..color = peak ? picAccentLightColor : picSubColor.withValues(alpha: 0.55),
+      );
+    }
+    if (grow > 0 && grow < 1) {
+      final x = grow * w;
+      canvas.drawLine(
+        Offset(x, barTop - 4),
+        Offset(x, size.height),
+        Paint()
+          ..color = picTextColor.withValues(alpha: 0.7)
+          ..strokeWidth = 1.2,
+      );
+    }
   }
+
+  @override
+  bool shouldRepaint(_StoryPainter old) => old.t != t || old.replay != replay;
 }
 
 // ───────────────────────── 1. 밝은 장면: 주차장 ─────────────────────────
@@ -1035,14 +1611,15 @@ class _InputsScene extends StatelessWidget {
         double slice(int i) => ((at - parkEnd - _eventStarts[i]) / _eventLengths[i]).clamp(0.0, 1.0);
 
         // 1) 첫 화면이 걷히고 사진이 흐려진다
-        final exit = ramp(0.02, 0.14, p);
-        final blur = ramp(0.08, 0.22, p);
+        // 버튼으로 넘길 때 첫 부분이 느리게 출발하므로 이 구간은 짧게 잡는다
+        final exit = ramp(0.01, 0.07, p);
+        final blur = ramp(0.03, 0.11, p);
         // 바탕과 주차장이 떠오르고, 차가 뒤쪽에서 달려와 가운데 칸에 주차한다
-        final bgIn = ramp(0.16, 0.30, p);
-        final lot = ramp(0.20, 0.32, p);
-        final arrive = ((p - 0.24) / 0.21).clamp(0.0, 1.0);
+        final bgIn = ramp(0.07, 0.16, p);
+        final lot = ramp(0.10, 0.19, p);
+        final arrive = ((p - 0.17) / 0.28).clamp(0.0, 1.0);
         final fade = 1 - ramp(0, 0.3, ex); // 3) 사건 표시와 제목이 걷힌다
-        final titleIn = ramp(0.26, 0.36, p) * fade;
+        final titleIn = ramp(0.14, 0.22, p) * fade;
         final dark = ramp(0.55, 0.95, ex);
 
         // 주차장이 가운데를 꽉 채운다 (칸 5개가 창 폭의 86%, 뒤쪽 끝은 제목 바로 아래).
@@ -1122,6 +1699,8 @@ class _InputsScene extends StatelessWidget {
 
         // 사건 4 낯선 물체 접근: 축구공이 앞쪽(화면 아래)에서 굴러와 내 차 앞 범퍼에 부딪혀 조금 튕겨 나온다
         final s4 = slice(3);
+        // 마지막 사건(낯선 물체 접근)의 꼬리표가 붙은 뒤 한계점이 뜨고, 사이클이 끝나면 다른 표시와 함께 걷힌다
+        final limitIn = ramp(0.7, 0.95, s4) * fade;
         final ballR = imgH * 0.09;
         final ballHit = Offset(cx - myHalf * 0.25, feetY - ballR);
         final ballStart = Offset(cx - slotW * 0.9, h + imgH * 0.4);
@@ -1339,7 +1918,7 @@ class _InputsScene extends StatelessWidget {
                 child: Opacity(
                   opacity: titleIn,
                   child: Transform.translate(
-                    offset: Offset(0, 30 * (1 - ramp(0.26, 0.36, p))),
+                    offset: Offset(0, 30 * (1 - ramp(0.14, 0.22, p))),
                     child: Column(
                       children: [
                         const _Kicker('주차장', light: true),
@@ -1359,6 +1938,52 @@ class _InputsScene extends StatelessWidget {
                   ),
                 ),
               ),
+              // 사건 넷이 끝나면 한계점을 아래 가운데(앞쪽 꼬리표 둘 사이)에 띄운다
+              if (limitIn > 0)
+                Positioned(
+                  left: 16,
+                  right: 16,
+                  bottom: _StopButtons.space + 8,
+                  child: Opacity(
+                    opacity: limitIn,
+                    child: Transform.translate(
+                      offset: Offset(0, 16 * (1 - limitIn)),
+                      child: Center(
+                        child: Container(
+                          constraints: const BoxConstraints(maxWidth: 560),
+                          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+                          decoration: BoxDecoration(
+                            color: Colors.white.withValues(alpha: 0.88),
+                            borderRadius: BorderRadius.circular(14),
+                            border: Border.all(color: lightHairColor),
+                          ),
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            spacing: 10,
+                            children: [
+                              const Icon(Icons.info_outline_rounded, size: 18, color: venomAccentColor),
+                              Flexible(
+                                child: Text.rich(
+                                  const TextSpan(
+                                    children: [
+                                      TextSpan(
+                                        text: '한계점  ',
+                                        style: TextStyle(fontWeight: FontWeight.w700, color: venomAccentColor),
+                                      ),
+                                      TextSpan(text: '원거리에서 작은 물체를 던지는 경우는 미탐지될 수 있습니다.'),
+                                    ],
+                                  ),
+                                  style: const TextStyle(fontSize: 14, height: 1.5, color: venomInkSubColor),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
               // 시점이 옮겨 가며 어두운 화면으로 넘어간다. 내 차는 이 위에 남는다
               // (사건 표시·꼬리표는 그 전에 걷히므로 이 아래에 있어도 된다)
               if (dark > 0)
@@ -1677,9 +2302,37 @@ const List<_CalloutData> _stillMarks = [
 ];
 
 class _StillScene extends StatelessWidget {
-  const _StillScene({required this.admin});
+  const _StillScene({required this.admin, required this.fold});
 
   final bool admin;
+
+  /// 다음 사이클로 넘어가며 CCTV 상자가 폴더로 접히는 정도. 0보다 크면 상자는 위에 겹친 폴더 그림이 대신 그린다.
+  final ValueListenable<double> fold;
+
+  /// CCTV 장면 상자 자리 (장면이 붙어 있을 때의 창 기준).
+  static Rect frameRect(BuildContext context, Size view) {
+    final w = view.width;
+    final h = view.height;
+    final narrow = w < 900;
+    final roomy = w >= 1250;
+    final room = _frameRoom(context, view);
+    // 상자 크기는 넘겨받은 차 크기에 맞춘다: 차가 줄지 않고 그대로 상자 속 자리에 들어가게.
+    // 차 자리(myCar)는 상자 폭의 53%, 옆모습 차는 그 자리 폭의 97%를 채운다 (_stillCar)
+    final hand = _InputsScene.handOffCar(context, view);
+    final carFrame = hand.width * 0.95 / 0.97 / StillFramePainter.myCar.width;
+    final fw = math.min(carFrame, room.fw);
+    final cx = narrow ? w / 2 : (roomy ? w - 368 - fw / 2 : w * 0.70);
+    // 상자 높이는 차가 위아래로 움직이지 않게 맞춘다: 상자 속 차 자리가 넘겨받은 차 높이에 오도록.
+    // 상자가 상단 바나 아래 버튼에 걸리면 그만큼만 옮긴다
+    final fh = fw * 0.62;
+    final carH = fw * StillFramePainter.myCar.width * 0.97 / 0.95 / TurntableCar.aspect;
+    final carMid = StillFramePainter.myCar.top + StillFramePainter.myCar.height / 2;
+    final double top = (hand.center.dy - carH * 0.055 - fh * carMid).clamp(
+      topBarHeight(context) + 8,
+      math.max(topBarHeight(context) + 8, h - _StopButtons.space - fh),
+    );
+    return Rect.fromLTWH(cx - fw / 2, top, fw, fh);
+  }
 
   static const length = 3.0; // 창 높이의 몇 배 동안 붙어 있는지
 
@@ -1702,25 +2355,8 @@ class _StillScene extends StatelessWidget {
       final roomy = w >= 1250;
       final room = _frameRoom(context, view);
 
-      // 상자 크기는 넘겨받은 차 크기에 맞춘다: 차가 줄지 않고 그대로 상자 속 자리에 들어가게.
-      // 차 자리(myCar)는 상자 폭의 53%, 옆모습 차는 그 자리 폭의 97%를 채운다 (_stillCar)
       final hand = _InputsScene.handOffCar(context, view);
-      final carFrame = hand.width * 0.95 / 0.97 / StillFramePainter.myCar.width;
-      // 상자 높이는 차가 위아래로 움직이지 않게 맞춘다: 상자 속 차 자리가 넘겨받은 차 높이에 오도록.
-      // 상자가 상단 바나 아래 버튼에 걸리면 그만큼만 옮긴다
-      Rect place(double cx, double fw) {
-        final fh = fw * 0.62;
-        final carH = fw * StillFramePainter.myCar.width * 0.97 / 0.95 / TurntableCar.aspect;
-        final carMid = StillFramePainter.myCar.top + StillFramePainter.myCar.height / 2;
-        final double top = (hand.center.dy - carH * 0.055 - fh * carMid).clamp(
-          topBarHeight(context) + 8,
-          math.max(topBarHeight(context) + 8, h - _StopButtons.space - fh),
-        );
-        return Rect.fromLTWH(cx - fw / 2, top, fw, fh);
-      }
-
-      final fw = math.min(carFrame, room.fw);
-      final frame = place(narrow ? w / 2 : (roomy ? w - 368 - fw / 2 : w * 0.70), fw);
+      final frame = frameRect(context, view);
       // 넓은 창은 제목을 상자와 세로 가운데에 맞춘다 (제목·설명 덩어리 높이 약 280).
       // 덜 넓은 창은 왼쪽 꼬리표를 제목 아래에 쌓아야 하므로 제목을 위쪽에 둔다
       final titleTop = narrow
@@ -1733,121 +2369,134 @@ class _StillScene extends StatelessWidget {
       Offset inFrame(Offset f) => Offset(frame.left + frame.width * f.dx, frame.top + frame.height * f.dy);
       final t = StillFramePainter.targets;
 
-      return Stack(
-        children: [
-          const Positioned.fill(child: ColoredBox(color: venomNightColor)),
-          // 제목
-          Positioned(
-            left: narrow ? 16 : 56,
-            width: narrow ? w - 32 : w * 0.42,
-            top: titleTop,
-            child: Opacity(
-              opacity: titleIn * (1 - titleOut),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  const _Kicker('비식별화된 CCTV 첫 장면'),
-                  const SizedBox(height: 16),
-                  Text.rich(
-                    TextSpan(
-                      children: [
-                        const TextSpan(text: '피해 차량을\n'),
+      return ValueListenableBuilder<double>(
+        valueListenable: fold,
+        builder: (context, f, _) {
+          // 접히기 시작하면 상자는 폴더 그림이 넘겨받고, 차·제목·꼬리표는 걷힌다
+          final folded = f > 0;
+          final away = 1 - ramp(0, 0.2, f);
+          return Stack(
+            children: [
+              const Positioned.fill(child: ColoredBox(color: venomNightColor)),
+              // 제목
+              Positioned(
+                left: narrow ? 16 : 56,
+                width: narrow ? w - 32 : w * 0.42,
+                top: titleTop,
+                child: Opacity(
+                  opacity: titleIn * (1 - titleOut) * away,
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      const _Kicker('비식별화된 CCTV 첫 장면'),
+                      const SizedBox(height: 16),
+                      Text.rich(
                         TextSpan(
-                          text: '직접 표시',
-                          style: TextStyle(
-                            foreground: Paint()
-                              ..shader = const LinearGradient(colors: [venomAccentLightColor, venomAccentPinkColor])
-                                  .createShader(const Rect.fromLTWH(0, 0, 300, 60)),
-                          ),
+                          children: [
+                            const TextSpan(text: '피해 차량을\n'),
+                            TextSpan(
+                              text: '직접 표시',
+                              style: TextStyle(
+                                foreground: Paint()
+                                  ..shader = const LinearGradient(colors: [venomAccentLightColor, venomAccentPinkColor])
+                                      .createShader(const Rect.fromLTWH(0, 0, 300, 60)),
+                              ),
+                            ),
+                          ],
                         ),
-                      ],
-                    ),
-                    style: TextStyle(
-                      fontSize: narrow ? 40 : 72,
-                      fontWeight: FontWeight.w600,
-                      height: 1.15,
-                      letterSpacing: -1.5,
-                    ),
-                  ),
-                  const SizedBox(height: 18),
-                  _sentences(const [
-                    '피해자가 차량에 직접 값을 입력합니다.',
-                    '그 표시를 기준으로 분석하여 찾습니다.',
-                  ], const TextStyle(fontSize: 15, height: 1.7, color: venomNightSubColor)),
-                ],
-              ),
-            ),
-          ),
-          // 장면
-          Positioned.fromRect(
-            rect: frame,
-            child: Opacity(
-              opacity: enter,
-              child: Transform.scale(
-                scale: 0.9 + 0.1 * enter,
-                child: DecoratedBox(
-                  // 장면 뒤 보라 빛
-                  decoration: BoxDecoration(
-                    borderRadius: BorderRadius.circular(20),
-                    boxShadow: [
-                      BoxShadow(color: venomAccentLightColor.withValues(alpha: 0.30), blurRadius: 60, spreadRadius: 4),
+                        style: TextStyle(
+                          fontSize: narrow ? 40 : 72,
+                          fontWeight: FontWeight.w600,
+                          height: 1.15,
+                          letterSpacing: -1.5,
+                        ),
+                      ),
+                      const SizedBox(height: 18),
+                      _sentences(const [
+                        '피해자가 차량에 직접 값을 입력합니다.',
+                        '그 표시를 기준으로 분석하여 찾습니다.',
+                      ], const TextStyle(fontSize: 15, height: 1.7, color: venomNightSubColor)),
                     ],
                   ),
-                  child: RepaintBoundary(
-                    child: ExcludeSemantics(
-                      child: Ambient(
-                        period: const Duration(seconds: 6),
-                        builder: (_, at, _) => CustomPaint(
-                          painter: StillFramePainter(marks: marks, glow: enter, t: at),
+                ),
+              ),
+              // 장면
+              Positioned.fromRect(
+                rect: frame,
+                child: Opacity(
+                  opacity: folded ? 0 : enter,
+                  child: Transform.scale(
+                    scale: 0.9 + 0.1 * enter,
+                    child: DecoratedBox(
+                      // 장면 뒤 보라 빛
+                      decoration: BoxDecoration(
+                        borderRadius: BorderRadius.circular(20),
+                        boxShadow: [
+                          BoxShadow(
+                            color: venomAccentLightColor.withValues(alpha: 0.30),
+                            blurRadius: 60,
+                            spreadRadius: 4,
+                          ),
+                        ],
+                      ),
+                      child: RepaintBoundary(
+                        child: ExcludeSemantics(
+                          child: Ambient(
+                            period: const Duration(seconds: 6),
+                            builder: (_, at, _) => CustomPaint(
+                              painter: StillFramePainter(marks: marks, glow: enter, t: at),
+                            ),
+                          ),
                         ),
                       ),
                     ),
                   ),
                 ),
               ),
-            ),
-          ),
-          // 3D 차: 앞 장면에서 넘겨받은 자리에서 장면 속 내 차 자리로 옮겨 간다
-          _stillCar(frame, move, hand),
-          // 표시는 3D 차 위에 겹친다
-          Positioned.fromRect(
-            rect: frame,
-            child: IgnorePointer(
-              child: ExcludeSemantics(
-                // 파손 상황은 CCTV 쪽 ↔ 건너편을 2.5초마다 번갈아 고르며 그 면을 칠한다
-                child: Ambient(
-                  period: const Duration(seconds: 5),
-                  builder: (_, at, _) => CustomPaint(
-                    painter: StillFramePainter(
-                      marks: marks,
-                      glow: enter,
-                      t: 0,
-                      marksOnly: true,
-                      side: ramp(0.40, 0.50, at) - ramp(0.90, 1.0, at),
+              // 3D 차: 앞 장면에서 넘겨받은 자리에서 장면 속 내 차 자리로 옮겨 간다
+              _stillCar(frame, move, hand, opacity: away),
+              // 표시는 3D 차 위에 겹친다
+              if (!folded)
+                Positioned.fromRect(
+                  rect: frame,
+                  child: IgnorePointer(
+                    child: ExcludeSemantics(
+                      // 파손 상황은 CCTV 쪽 ↔ 건너편을 2.5초마다 번갈아 고르며 그 면을 칠한다
+                      child: Ambient(
+                        period: const Duration(seconds: 5),
+                        builder: (_, at, _) => CustomPaint(
+                          painter: StillFramePainter(
+                            marks: marks,
+                            glow: enter,
+                            t: 0,
+                            marksOnly: true,
+                            side: ramp(0.40, 0.50, at) - ramp(0.90, 1.0, at),
+                          ),
+                        ),
+                      ),
                     ),
                   ),
                 ),
+              _callouts(
+                view: view,
+                light: false,
+                items: _stillMarks,
+                progress: [for (final m in marks) m * away], // 접힐 때 꼬리표가 거꾸로 걷힌다
+                // 내 차량 왼쪽 → 파손 부위 오른쪽 → 차량 네모칸 왼쪽 → 파손 상황 오른쪽 (켜지는 차례대로 좌우 번갈아).
+                // 왼쪽 꼬리표는 제목·설명 아래에 둔다
+                anchors: roomy
+                    ? [
+                        Offset(frame.left - 70, room.beside ? frame.top + frame.height * 0.3 : belowTitle),
+                        Offset(frame.right + 70, frame.top + frame.height * 0.78),
+                        Offset(frame.left - 70, room.beside ? frame.top + frame.height * 0.72 : belowTitle + 100),
+                        Offset(frame.right + 70, frame.top + frame.height * 0.18),
+                      ]
+                    : [for (var i = 0; i < 4; i++) Offset(56 + 282, belowTitle - 20 + 72.0 * i)],
+                targets: [inFrame(t[0]), inFrame(t[1]), inFrame(t[2]), inFrame(t[3])],
               ),
-            ),
-          ),
-          _callouts(
-            view: view,
-            light: false,
-            items: _stillMarks,
-            progress: marks,
-            // 내 차량 왼쪽 → 파손 부위 오른쪽 → 차량 네모칸 왼쪽 → 파손 상황 오른쪽 (켜지는 차례대로 좌우 번갈아).
-            // 왼쪽 꼬리표는 제목·설명 아래에 둔다
-            anchors: roomy
-                ? [
-                    Offset(frame.left - 70, room.beside ? frame.top + frame.height * 0.3 : belowTitle),
-                    Offset(frame.right + 70, frame.top + frame.height * 0.78),
-                    Offset(frame.left - 70, room.beside ? frame.top + frame.height * 0.72 : belowTitle + 100),
-                    Offset(frame.right + 70, frame.top + frame.height * 0.18),
-                  ]
-                : [for (var i = 0; i < 4; i++) Offset(56 + 282, belowTitle - 20 + 72.0 * i)],
-            targets: [inFrame(t[0]), inFrame(t[1]), inFrame(t[2]), inFrame(t[3])],
-          ),
-        ],
+            ],
+          );
+        },
       );
     },
   );
@@ -1870,7 +2519,7 @@ class _StillScene extends StatelessWidget {
   static double carWidthFor(BuildContext context, Size view) =>
       _frameRoom(context, view).fw * StillFramePainter.myCar.width * 0.97 / 0.95;
 
-  Widget _stillCar(Rect frame, double move, ({Offset center, double width}) from) {
+  Widget _stillCar(Rect frame, double move, ({Offset center, double width}) from, {double opacity = 1}) {
     final spot = Rect.fromLTWH(
       frame.left + frame.width * StillFramePainter.myCar.left,
       frame.top + frame.height * StillFramePainter.myCar.top,
@@ -1889,7 +2538,9 @@ class _StillScene extends StatelessWidget {
       top: center.dy - height / 2,
       width: width,
       height: height,
-      child: const IgnorePointer(child: TurntableCar(angle: -90)),
+      child: IgnorePointer(
+        child: Opacity(opacity: opacity, child: const TurntableCar(angle: -90)),
+      ),
     );
   }
 }
@@ -1929,9 +2580,19 @@ Widget _cycleTitle(BuildContext context, {required String kicker, required Strin
 
 /// 경찰에 낼 자료: 왼쪽 설명 셋, 오른쪽 결과 화면의 장면 카드 미리보기.
 class _Evidence extends StatelessWidget {
-  const _Evidence({required this.admin});
+  const _Evidence({required this.admin, required this.folderSlotKey, required this.cardKey, required this.files});
 
   final bool admin;
+
+  /// 앞 장면의 CCTV 상자가 접혀 내려앉아 폴더 10개로 늘어나는 오른쪽 칸 (폴더 그림은 위에 겹쳐 그린다).
+  final GlobalKey folderSlotKey;
+
+  /// 피해자 고정 시각 카드. 폴더가 펼쳐질 때 뜬다.
+  final GlobalKey cardKey;
+
+  /// 카드 오른편 폴더 줄 폭.
+  static const folderLane = 104.0;
+  final Animation<double> files;
 
   @override
   Widget build(BuildContext context) {
@@ -1939,7 +2600,7 @@ class _Evidence extends StatelessWidget {
     final text = Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        _cycleTitle(context, kicker: '경찰에 낼 자료', first: '확인이 끝나면\n', accent: '시간이 남습니다'),
+        _cycleTitle(context, kicker: '경찰에 낼 자료', first: '사건 시각을\n', accent: '경찰에 전달합니다'),
         const SizedBox(height: 36),
         for (final (i, t) in items.indexed)
           Reveal(
@@ -1962,7 +2623,24 @@ class _Evidence extends StatelessWidget {
           ),
       ],
     );
-    const card = Reveal(delay: Duration(milliseconds: 360), dy: 60, child: _ResultPreview());
+    // 폴더 10개가 쌓일 높이만큼 칸을 잡는다. 폴더 줄은 오른편, 카드는 그 왼쪽 가운데에 둔다. 카드는 폴더가 펼쳐질 때 뜬다
+    final card = SizedBox(
+      key: folderSlotKey,
+      height: 330,
+      child: Padding(
+        padding: const EdgeInsets.only(right: folderLane),
+        child: Center(
+          child: AnimatedBuilder(
+            animation: files,
+            builder: (context, child) {
+              // 크기를 바꾸지 않는다: 펼쳐지는 폴더가 카드 자리를 재서 그 크기로 커지기 때문
+              return Opacity(opacity: ramp(0.76, 0.9, files.value), child: child);
+            },
+            child: KeyedSubtree(key: cardKey, child: const _ResultPreview()),
+          ),
+        ),
+      ),
+    );
     if (MediaQuery.sizeOf(context).width < 1000) {
       return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [text, const SizedBox(height: 24), card]);
     }
@@ -1971,53 +2649,45 @@ class _Evidence extends StatelessWidget {
       children: [
         Expanded(child: text),
         const SizedBox(width: 64),
-        const SizedBox(width: 440, child: card),
+        SizedBox(width: 440 + folderLane, child: card),
       ],
     );
   }
 }
 
-/// 결과 화면(07장 2.9)의 장면 카드 모양: 장면 번호 · 고정됨 · "영상 시작부터" 큰 시간 · 추정 실제 시각. 보기용 예시 값이다.
+/// 펼쳐진 폴더: 결과 화면(07장 2.9)의 "영상 시작부터" 시간 상자 안에, 위로 비식별화된 사건 장면이 움직인다. 보기용 예시 값이다.
 class _ResultPreview extends StatelessWidget {
   const _ResultPreview();
 
   @override
   Widget build(BuildContext context) => ExcludeSemantics(
     child: Container(
-      padding: const EdgeInsets.all(20),
-      decoration: darkGlass(radius: 22),
+      padding: const EdgeInsets.fromLTRB(12, 12, 16, 14),
+      decoration: BoxDecoration(
+        color: Colors.black.withValues(alpha: 0.25),
+        borderRadius: BorderRadius.circular(14),
+        border: const Border(left: BorderSide(color: picAccentLightColor, width: 3)),
+      ),
       child: Column(
+        mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.stretch,
+        spacing: 12,
         children: [
-          Row(
-            children: [
-              Container(
-                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 5),
-                decoration: BoxDecoration(
-                  color: picAccentColor.withValues(alpha: 0.18),
-                  borderRadius: BorderRadius.circular(pillRadius),
-                  border: Border.all(color: picAccentLightColor.withValues(alpha: 0.5)),
-                ),
-                child: const Text(
-                  '장면 01',
-                  style: TextStyle(fontSize: 12, fontWeight: FontWeight.w800, color: picAccentLightColor),
-                ),
+          // 첫 화면 상자의 CCTV 장면을 비식별화된 채로 되풀이한다: 차가 지나가며 내 차를 스치고, 부딪힌 곳에 괄호가 붙는다
+          ClipRRect(
+            borderRadius: BorderRadius.circular(10),
+            child: SizedBox(
+              height: 180,
+              child: Ambient(
+                period: const Duration(milliseconds: 4500),
+                builder: (_, a, _) => CustomPaint(painter: _StoryPainter(0.04 + 0.38 * a, replay: true)),
               ),
-              const Spacer(),
-              const Icon(Icons.push_pin_rounded, size: 16, color: venomNightSubColor),
-              const SizedBox(width: 4),
-              const Text('고정됨', style: TextStyle(fontSize: 12, color: venomNightSubColor)),
-            ],
-          ),
-          const SizedBox(height: 16),
-          Container(
-            padding: const EdgeInsets.fromLTRB(16, 12, 16, 14),
-            decoration: BoxDecoration(
-              color: Colors.black.withValues(alpha: 0.25),
-              borderRadius: BorderRadius.circular(14),
-              border: const Border(left: BorderSide(color: picAccentLightColor, width: 3)),
             ),
+          ),
+          Padding(
+            padding: const EdgeInsets.only(left: 4),
             child: const Column(
+              mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.start,
               spacing: 4,
               children: [
@@ -2038,23 +2708,6 @@ class _ResultPreview extends StatelessWidget {
                 ),
               ],
             ),
-          ),
-          const SizedBox(height: 12),
-          const Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            spacing: 6,
-            children: [
-              Padding(
-                padding: EdgeInsets.only(top: 2),
-                child: Icon(Icons.schedule_rounded, size: 15, color: venomNightSubColor),
-              ),
-              Expanded(
-                child: Text(
-                  '2026-10-17 19:41:07 ~ 19:41:32 (관리자 입력 기준 추정)',
-                  style: TextStyle(fontSize: 13, height: 1.5, color: venomNightSubColor),
-                ),
-              ),
-            ],
           ),
         ],
       ),

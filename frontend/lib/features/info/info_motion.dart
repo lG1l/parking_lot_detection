@@ -884,3 +884,94 @@ class ParkingLotPainter extends CustomPainter {
   @override
   bool shouldRepaint(ParkingLotPainter old) => old.center != center || old.slotWidth != slotWidth || old.slots != slots;
 }
+
+/// CCTV 상자가 접혀 된 폴더. [k] 0이면 둥근 네모 상자, 1이면 탭이 달린 보라·분홍 폴더(앞 덮개와 영상 표시)다.
+class FolderPainter extends CustomPainter {
+  const FolderPainter(this.k);
+
+  final double k;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final w = size.width;
+    final h = size.height;
+    final radius = 20 + (10 - 20) * k;
+    final tabH = h * 0.16 * k;
+    final tabW = w * 0.42;
+    final body = Rect.fromLTWH(0, tabH, w, h - tabH);
+
+    // 뒤판 + 탭
+    final back = Path()
+      ..addRRect(RRect.fromRectAndRadius(body, Radius.circular(radius)))
+      ..addRRect(
+        RRect.fromRectAndCorners(
+          Rect.fromLTWH(0, 0, tabW, tabH + radius),
+          topLeft: Radius.circular(radius * 0.8),
+          topRight: Radius.circular(radius * 0.8),
+        ),
+      );
+    final dark = [const Color(0xFF2A2640), const Color(0xFF1E1B2E)];
+    const backColors = [Color(0xFF9B6FC0), Color(0xFF8A4F86)];
+    final full = Offset.zero & size;
+    canvas.drawShadow(back, venomAccentLightColor.withValues(alpha: 0.5 * k), 12, false);
+    canvas.drawPath(
+      back,
+      Paint()
+        ..shader = LinearGradient(
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+          colors: [Color.lerp(dark[0], backColors[0], k)!, Color.lerp(dark[1], backColors[1], k)!],
+        ).createShader(full),
+    );
+
+    // 뒤판 위로 살짝 보이는 종이 (영상 자료)
+    if (k > 0.3) {
+      final a = ((k - 0.3) / 0.7).clamp(0.0, 1.0);
+      canvas.drawRRect(
+        RRect.fromRectAndRadius(
+          Rect.fromLTWH(w * 0.12, tabH + h * 0.06 - h * 0.05 * a, w * 0.76, h * 0.5),
+          Radius.circular(radius * 0.5),
+        ),
+        Paint()..color = Colors.white.withValues(alpha: 0.9 * a),
+      );
+    }
+
+    // 앞 덮개: 폴더가 될수록 아래에서 올라와 몸통 아래쪽을 덮는다
+    final flapTop = tabH + (h - tabH) * (1 - 0.72 * k);
+    final flap = RRect.fromRectAndRadius(Rect.fromLTWH(0, flapTop, w, h - flapTop), Radius.circular(radius));
+    canvas.drawRRect(
+      flap,
+      Paint()
+        ..shader = LinearGradient(
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+          colors: [Color.lerp(dark[0], venomAccentLightColor, k)!, Color.lerp(dark[1], venomAccentPinkColor, k)!],
+        ).createShader(full),
+    );
+    canvas.drawRRect(
+      flap,
+      Paint()
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 1
+        ..color = Colors.white.withValues(alpha: 0.25 * k),
+    );
+
+    // 덮개 위 영상 표시 (재생 삼각형)
+    if (k > 0.6) {
+      final a = ((k - 0.6) / 0.4).clamp(0.0, 1.0);
+      final c = Offset(w / 2, flapTop + (h - flapTop) / 2);
+      final s = math.min(w, h - flapTop) * 0.16;
+      canvas.drawPath(
+        Path()
+          ..moveTo(c.dx - s * 0.7, c.dy - s)
+          ..lineTo(c.dx + s, c.dy)
+          ..lineTo(c.dx - s * 0.7, c.dy + s)
+          ..close(),
+        Paint()..color = Colors.white.withValues(alpha: 0.95 * a),
+      );
+    }
+  }
+
+  @override
+  bool shouldRepaint(FolderPainter old) => old.k != k;
+}
