@@ -40,13 +40,14 @@ from pipeline.still import mask_review_boxes
 from pipeline.timing import record
 from pipeline.vlm.call import KEY_ENV
 from pipeline.vlm.score import MAX_CONCURRENT_CALLS
-from pipeline.worker import db, folder_queue, idle, s3_store, sqs_queue, stage2
+from pipeline.worker import db, folder_queue, idle, memory, s3_store, sqs_queue, stage2
 from pipeline.worker.paths import (
     aws_timing_dir,
     job_dir,
     masked_path,
     masked_review_still_key,
     masked_still_key,
+    masked_video_dir,
     queue_dir,
     raw_video_path,
     storage_root,
@@ -438,6 +439,25 @@ def fail_if_over_limit(engine: Engine, job_id: int, kind: str, receive_count: in
     return True
 
 
+# 처리가 끝나면 그 작업이 디스크에 둔 파일을 지우는 메시지 종류 (D-472)
+CLEAN_KINDS = ("stage2", "next_batch")
+
+
+def clean_job_files(engine: Engine, storage: Path, job_id: int) -> None:
+    """그 작업의 원본·작업 폴더·가린 파일을 디스크에서 지운다 (D-472).
+
+    모두 버킷에 있어, 다음 묶음이나 이어서 하기는 필요한 것을 다시 받는다 (라-8·라-13).
+    GPU가 늘 켜져 있으면 디스크가 비워지지 않아 파일이 끝없이 쌓인다.
+    """
+    job = db.read_job(engine, job_id)
+    if job is None:
+        return
+    raw_video_path(storage, job.s3_key).unlink(missing_ok=True)
+    shutil.rmtree(job_dir(storage, job_id), ignore_errors=True)
+    shutil.rmtree(masked_video_dir(storage, job.video_id), ignore_errors=True)
+    print(f"job {job_id}: 작업 파일을 지웠다", flush=True)
+
+
 def handle_aws_message(
     engine: Engine,
     storage: Path,
@@ -454,7 +474,7 @@ def handle_aws_message(
     if fail_if_over_limit(engine, job_id, kind, receive_count):
         return True
     try:
-        return handle_message(engine, storage, job_id, kind, weights_path, model_dir, mode, models)
+        done = handle_message(engine, storage, job_id, kind, weights_path, model_dir, mode, models)
     except (*WORKER_ERRORS, stage2.StoppedError) as e:
         # stage2.py는 멈춘 곳을 붙여 감싼 오류를 올린다. 종류는 원인으로 가른다
         cause = e.cause if isinstance(e, stage2.StoppedError) else e
@@ -467,6 +487,9 @@ def handle_aws_message(
             return False
         fail_job(engine, job_id, kind, failure_kind, f"{kind}: {e}")
         return True
+    if done and kind in CLEAN_KINDS:
+        clean_job_files(engine, storage, job_id)
+    return done
 
 
 def poll_aws_once(
@@ -597,8 +620,11 @@ def run_aws(weights_path: str, model_dir: str) -> int:
     print(f"자동 꺼짐: {f'{idle_minutes}분' if idle_minutes else '끔'}", flush=True)
     timing = read_timing(aws_timing_dir())
 
+    restart = False
+
     def poll() -> bool:
-        return poll_aws_once(
+        nonlocal restart
+        handled = poll_aws_once(
             engine,
             storage,
             sqs_client,
@@ -609,6 +635,10 @@ def run_aws(weights_path: str, model_dir: str) -> int:
             models=models,
             timing=timing,
         )
+        if handled:
+            # 작업마다 쌓인 메모리가 기준을 넘으면 고리를 끝내 서비스가 워커를 다시 켜게 한다 (D-472)
+            restart = memory.should_restart()
+        return handled
 
     # time.monotonic은 뒤로 가지 않는 시계다 (서버 시각이 맞춰져도 대기 시간이 틀어지지 않는다)
     idle_since = time.monotonic()
@@ -628,6 +658,9 @@ def run_aws(weights_path: str, model_dir: str) -> int:
             if stop:
                 # 0으로 끝나야 서비스가 워커를 다시 켜지 않는다 (마-4)
                 return 0
+            if restart:
+                print("메모리 사용량이 기준을 넘어 워커를 다시 시작한다", flush=True)
+                return memory.RESTART_EXIT_CODE
     except KeyboardInterrupt:
         return 0
     finally:

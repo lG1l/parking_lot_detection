@@ -20,7 +20,7 @@ from pipeline.timing import record
 from pipeline.vlm.call import KEY_ENV
 from pipeline.vlm.frames import load_clips
 from pipeline.vlm.score import read_answers
-from pipeline.worker import folder_queue, idle, main, paths, s3_store, sqs_queue, stage2
+from pipeline.worker import folder_queue, idle, main, memory, paths, s3_store, sqs_queue, stage2
 
 # 가짜 SQS·S3를 만들 리전. moto 안에서만 쓰므로 실제 AWS로 나가지 않는다
 REGION = "ap-northeast-2"
@@ -993,6 +993,7 @@ def _poll_aws(client, queue_url, tmp_path, mode, timing=None):
 def test_poll_aws_once_deletes_only_when_handled(tmp_path, monkeypatch, handled, left):
     client, queue_url = _sqs_queue_with('{"job_id": 42, "kind": "stage2"}')
     monkeypatch.setattr(main, "handle_message", lambda *args: handled)
+    monkeypatch.setattr(main, "clean_job_files", lambda *args: None)
 
     assert _poll_aws(client, queue_url, tmp_path, s3_store.Mode(resume=True)) is True
 
@@ -1223,3 +1224,86 @@ def test_poll_waits_for_backend_commit(tmp_path, monkeypatch):
     (queue / "1-42-still_mask.json").write_text('{"job_id": 42, "kind": "still_mask"}')
     assert main.poll_once(None, tmp_path, "w", "m") is True
     assert calls == [("sleep", 1), ("handle",)]
+
+
+# ---- 작업 파일 지우기와 메모리 기준 재시작 (D-472) ----
+def _job_files(storage: Path, job_id: int, video_id: int) -> list[Path]:
+    """그 작업이 디스크에 두는 파일 3종(원본, 작업 폴더의 파일, 가린 파일)을 만들어 준다."""
+    files = [
+        main.raw_video_path(storage, f"videos/{video_id}/original.mp4"),
+        main.job_dir(storage, job_id) / "candidates" / "candidates.jsonl",
+        main.masked_path(storage, main.masked_still_key(video_id)),
+    ]
+    for file in files:
+        file.parent.mkdir(parents=True)
+        file.write_bytes(b"x")
+    return files
+
+
+def test_clean_job_files_removes_only_that_job(tmp_path, monkeypatch):
+    mine = _job_files(tmp_path, 42, 7)
+    others = _job_files(tmp_path, 43, 8)
+    monkeypatch.setattr(
+        main.db, "read_job", lambda engine, job_id: SimpleNamespace(video_id=7, s3_key=RAW_KEY)
+    )
+
+    main.clean_job_files(None, tmp_path, 42)
+
+    assert not any(file.exists() for file in mine)
+    assert not main.job_dir(tmp_path, 42).exists()
+    assert all(file.exists() for file in others)
+    # 이미 비어 있어도 오류 없이 지나간다
+    main.clean_job_files(None, tmp_path, 42)
+
+
+@pytest.mark.parametrize(
+    ("kind", "result", "cleaned"),
+    [
+        ("stage2", True, True),
+        ("next_batch", True, True),
+        ("stage2", False, False),  # 남긴 메시지는 다시 전달된다. 이어서 할 때 파일을 쓴다
+        ("stage2", ClipError("멈춤"), False),  # failed로 바뀐 작업의 파일은 남긴다
+        ("stage1", True, False),  # 곧바로 2단계가 같은 원본을 쓴다
+        ("still_mask", True, False),
+    ],
+)
+def test_handle_aws_message_cleans_after_stage2_and_next_batch(
+    tmp_path, monkeypatch, kind, result, cleaned
+):
+    calls = []
+
+    def fake_handle(*args):
+        if isinstance(result, Exception):
+            raise result
+        return result
+
+    monkeypatch.setattr(main, "handle_message", fake_handle)
+    monkeypatch.setattr(main, "fail_job", lambda *args: None)
+    monkeypatch.setattr(
+        main, "clean_job_files", lambda engine, storage, job_id: calls.append(job_id)
+    )
+
+    main.handle_aws_message(None, tmp_path, 42, kind, 1, "w.pt", "models", None)
+
+    assert calls == ([42] if cleaned else [])
+
+
+def test_memory_parse_total_kb():
+    assert memory.parse_total_kb("MemTotal:       16000000 kB\nMemFree: 1 kB\n") == 16000000
+    assert memory.parse_total_kb("MemFree: 1 kB\n") is None
+
+
+def test_memory_over_limit():
+    total_kb = 16_000_000
+    assert memory.over_limit(int(total_kb * memory.RESTART_RATIO) + 1, total_kb) is True
+    assert memory.over_limit(int(total_kb * memory.RESTART_RATIO), total_kb) is False
+
+
+def test_memory_should_restart_by_usage(monkeypatch):
+    # /proc가 없어 값을 못 읽으면(Mac) 다시 시작하지 않는다
+    monkeypatch.setattr(memory, "read_usage", lambda: None)
+    assert memory.should_restart() is False
+    monkeypatch.setattr(memory, "read_usage", lambda: (9_000_000, 16_000_000))
+    assert memory.should_restart() is True
+    monkeypatch.setattr(memory, "read_usage", lambda: (3_000_000, 16_000_000))
+    assert memory.should_restart() is False

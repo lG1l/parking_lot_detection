@@ -41,6 +41,11 @@ def masked_path(storage: Path, key: str) -> Path:
     return storage / "masked" / key
 
 
+def masked_video_dir(storage: Path, video_id: int) -> Path:
+    """그 영상의 마스킹본(정지 장면·클립)이 모인 폴더. 키가 모두 videos/{video_id}/로 시작한다."""
+    return storage / "masked" / "videos" / str(video_id)
+
+
 def job_dir(storage: Path, job_id: int) -> Path:
     """작업 폴더. 가리기 전 화면(0_check.jpg)이 있어 masked/ 밖에 둔다 (나-9)."""
     return storage / "scratch" / "pipeline" / "worker" / "jobs" / str(job_id)
