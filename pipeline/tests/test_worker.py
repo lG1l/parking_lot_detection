@@ -12,6 +12,7 @@ import numpy as np
 import openai
 import pytest
 from moto import mock_aws
+from sqlalchemy.exc import SQLAlchemyError
 
 from pipeline import still
 from pipeline.deidentify.clips import ClipError
@@ -1307,3 +1308,15 @@ def test_memory_should_restart_by_usage(monkeypatch):
     assert memory.should_restart() is True
     monkeypatch.setattr(memory, "read_usage", lambda: (3_000_000, 16_000_000))
     assert memory.should_restart() is False
+
+
+@pytest.mark.parametrize("error", [PermissionError("권한 없음"), SQLAlchemyError("DB 끊김")])
+def test_handle_aws_message_survives_clean_error(tmp_path, monkeypatch, error):
+    # 지우다 오류가 나도 워커가 죽지 않고 메시지를 지우게 True를 준다
+    def fail_clean(*args):
+        raise error
+
+    monkeypatch.setattr(main, "handle_message", lambda *args: True)
+    monkeypatch.setattr(main, "clean_job_files", fail_clean)
+
+    assert main.handle_aws_message(None, tmp_path, 42, "stage2", 1, "w.pt", "models", None) is True

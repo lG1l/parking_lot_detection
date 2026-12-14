@@ -30,6 +30,7 @@ import boto3
 import cv2
 import openai
 from sqlalchemy import Engine
+from sqlalchemy.exc import SQLAlchemyError
 
 from pipeline.candidates.s1_base.chunks import CHUNK_SEC, DECODER_COUNT
 from pipeline.candidates.s3_tracks.channel_a import YOLO_BATCH_MAX
@@ -488,7 +489,11 @@ def handle_aws_message(
         fail_job(engine, job_id, kind, failure_kind, f"{kind}: {e}")
         return True
     if done and kind in CLEAN_KINDS:
-        clean_job_files(engine, storage, job_id)
+        try:
+            clean_job_files(engine, storage, job_id)
+        except (OSError, SQLAlchemyError) as e:
+            # 처리는 이미 끝났다. 여기서 죽으면 메시지가 남아 끝난 일을 다시 받는다. 못 지운 파일은 남길 뿐이다
+            print(f"job {job_id}: 작업 파일을 지우지 못했다: {e}", flush=True)
     return done
 
 
