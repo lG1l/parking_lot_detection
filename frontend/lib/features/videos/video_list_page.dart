@@ -65,11 +65,14 @@ List<ListRow> searchRows(List<ListRow> rows, String query) {
   ];
 }
 
-/// 줄 순서. 업로드 날짜 최신순 하나로 고정하고, 표 머리로 정렬하지 않는다 (D-241).
-/// 같으면 받은 순서를 지킨다. Dart의 List.sort는 안정 정렬이 아니라서 원래 위치를 함께 비교한다.
+/// 줄 순서. 보이는 사건 이름 오름차순(대소문자 무시) 하나로 고정하고, 표 머리로 정렬하지 않는다 (D-469).
+/// 이름이 같으면 업로드 날짜 최신순, 그것도 같으면 받은 순서를 지킨다.
+/// Dart의 List.sort는 안정 정렬이 아니라서 원래 위치를 함께 비교한다.
 List<ListRow> orderRows(List<ListRow> rows) {
   final indexed = rows.indexed.toList()
     ..sort((a, b) {
+      final n = a.$2.name.toLowerCase().compareTo(b.$2.name.toLowerCase());
+      if (n != 0) return n;
       final c = (b.$2.uploadedAt ?? '').compareTo(a.$2.uploadedAt ?? '');
       return c != 0 ? c : a.$1.compareTo(b.$1);
     });
