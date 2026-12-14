@@ -34,7 +34,7 @@ class NotificationsPage extends ConsumerStatefulWidget {
 /// 한 상대 계정과 묶인 사건들. 22번 `peer_user_id`로 묶고, 29번 대화 상대([peer])도 같은 번호로 짝짓는다 (C-19 ⑧).
 /// 사건을 모두 숨긴 상대는 [cases]가 비고 [peer]만 있다. 수락한 사건이 없어 29번에 없는 상대는 [peer]가 null이다 (D-303).
 class _Person {
-  _Person(this.id, this.name, this.cases, this.peer);
+  _Person(this.id, this.name, this.cases, this.peer, this.noticeTimes);
 
   /// 상대 계정 번호. 이름이 같은 두 계정을 구분한다.
   final int id;
@@ -44,10 +44,13 @@ class _Person {
   final List<VideoCase> cases;
   final ChatPeer? peer;
 
-  /// 목록에 보일 가장 최근 시각. 가장 최근 사건의 연결 시각과 마지막 메시지 시각 중 늦은 쪽이다 (C-19 ⑦).
-  /// 새 메시지가 오면 시각이 바뀌고 줄이 위로 올라온다.
+  /// 모든 사건의 알림 카드 시각(연결 요청·수락·영상 상태, [noticeAt]).
+  final List<String> noticeTimes;
+
+  /// 목록에 보일 가장 최근 시각. 가장 최근 알림 카드 시각과 마지막 메시지 시각 중 늦은 쪽이다 (C-19 ⑦, D-468).
+  /// 새 메시지나 영상 상태 알림이 오면 시각이 바뀌고 줄이 위로 올라온다.
   String? get latestAt {
-    final times = [if (cases.isNotEmpty) cases.last.createdAt, ?peer?.lastMessage?.createdAt];
+    final times = [...noticeTimes, ?peer?.lastMessage?.createdAt];
     if (times.isEmpty) return null;
     return times.reduce((a, b) => DateTime.parse(a).isAfter(DateTime.parse(b)) ? a : b);
   }
@@ -313,6 +316,7 @@ class _NotificationsPageState extends ConsumerState<NotificationsPage> {
           names[e.key]!,
           e.value..sort((a, b) => a.createdAt.compareTo(b.createdAt)),
           peerOf(e.key, _peers),
+          [for (final c in e.value) for (final m in _messagesOf(c)) noticeAt(m, c)],
         ),
     ];
     return people..sort((a, b) {
