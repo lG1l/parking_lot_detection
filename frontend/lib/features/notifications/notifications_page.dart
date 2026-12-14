@@ -291,12 +291,8 @@ class _NotificationsPageState extends ConsumerState<NotificationsPage> {
 
   String _nameOf(VideoCase c) => _admin ? c.victimName : c.adminName ?? '관리자';
 
-  /// 피해자는 수락할 초대가, 관리자는 할 일이 있는 사건인지.
-  bool _needsAction(VideoCase c) =>
-      _admin ? adminTodoCount(_videos.where((v) => v.caseId == c.id).toList()) > 0 : c.pending;
-
   /// 상대 계정 번호(22·29번 `peer_user_id`)별로 묶는다. 이름이 같아도 번호가 다르면 다른 줄이다 (C-19 ⑧).
-  /// 할 일이 있는 사람이 먼저이고, 그다음 최근 시각 순이다.
+  /// 할 일과 상관없이 최근 시각 순이다 (D-467).
   /// 29번에만 있는 상대(사건을 모두 숨긴 경우)도 한 줄로 붙인다 (D-303).
   List<_Person> _grouped() {
     final byId = <int, List<VideoCase>>{};
@@ -319,9 +315,7 @@ class _NotificationsPageState extends ConsumerState<NotificationsPage> {
           peerOf(e.key, _peers),
         ),
     ];
-    bool first(_Person p) => p.cases.any(_needsAction);
     return people..sort((a, b) {
-      if (first(a) != first(b)) return first(a) ? -1 : 1;
       final at = a.latestAt, bt = b.latestAt;
       if (at == null || bt == null) return at == null ? (bt == null ? 0 : 1) : -1;
       return DateTime.parse(bt).compareTo(DateTime.parse(at));
