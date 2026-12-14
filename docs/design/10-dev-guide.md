@@ -34,7 +34,7 @@
 | 열람 presigned URL | `backend/app/storage.py` `make_view_url` | 마스킹본 버킷 GET URL로 클립·사진이 실제로 재생·표시되는가. 유효 시간이 15분과 남은 열람기한 중 짧은 쪽인가 (D-41, D-92). 만료 뒤 403인가 | 백엔드 + 프론트 |
 | 사진 업로드 presigned URL | `backend/app/storage.py` `make_photo_upload_url` | 서명에 `ContentLength`가 들어가, 알려준 `size_bytes`와 크기가 다른 파일을 S3가 거절하는가. 같은 키로 다시 올리면 덮어쓰는가 (05장 18번, D-83) | 백엔드 + 프론트 |
 | 버킷 CORS | Terraform | 브라우저가 S3로 직접 PUT할 때 `PUT` 메서드와 `If-None-Match` 헤더가 허용되는가 (D-158 "대신 잃는 것") | 백엔드 |
-| SQS 보내기 | `backend/app/jobs.py` `send_job` | 백엔드 EC2 역할에 `sqs:SendMessage`가 있는가. `SQS_QUEUE_URL` 값이 맞는가. 보내기에 실패하면 D-46대로 롤백되고 500이 나는가 | 백엔드 |
+| SQS 보내기 | `backend/app/jobs.py` `send_job` | 백엔드 EC2 역할에 `sqs:SendMessage`가 있는가. `SQS_QUEUE_URL` 값이 맞는가. 보내기에 실패하면 500이 나고 작업이 남는가 (D-471) | 백엔드 |
 | SQS 재전달 | 06장, 04장 4.4, `backend/app/periodic.py` `requeue_stalled` | 워커가 죽으면 가시성 제한 시간 뒤 메시지가 다시 전달되는가. 10분 넘게 `queued`·`batch_running`·입력을 마친 `stage1_done`에 멈춘 작업을 백엔드가 다시 보내는가 (D-56, D-153). 가짜 워커로 대신 검증하지 않는다 | 백엔드 + 팀장 |
 | GPU 켜기 | `backend/app/jobs.py` `start_gpu` | 역할에 `ec2:StartInstances`가 있는가. 실패해도 API가 204를 주므로(D-42) 응답이 아니라 로그(`gpu start failed: <예외 타입>`)로 확인한다. 예외 타입만 남기므로 원인을 가리기 어려우면 로그 내용을 늘릴지 판단한다 | 백엔드 |
 | GPU 켜기 점검 | `backend/app/periodic.py` `GpuCheck` | 역할에 `ec2:DescribeInstances`가 있는가. 기다리는 작업이 있고 GPU가 `stopped`일 때만 `StartInstances`를 부르는가. 실패 로그는 `GPU start failed: <에러 코드>`이고, 같은 코드가 이어지면 한 번만 남는가. 다시 성공하면 `GPU start succeeded after N failures`가 남는가 (D-42) | 백엔드 |
