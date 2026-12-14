@@ -26,6 +26,12 @@ from pipeline.worker import folder_queue, idle, main, paths, s3_store, sqs_queue
 REGION = "ap-northeast-2"
 
 
+@pytest.fixture(autouse=True)
+def _no_commit_wait(monkeypatch):
+    """받은 뒤 쉬는 시간을 없앤다. 테스트에는 기다릴 backend가 없다."""
+    monkeypatch.setattr(main, "COMMIT_WAIT_SECONDS", 0)
+
+
 @pytest.mark.parametrize(
     ("content", "expected"),
     [
@@ -1202,3 +1208,18 @@ def test_install_sudoers_matches_shutdown_command():
         if "NOPASSWD: " in line
     ]
     assert allowed == [" ".join(idle.SHUTDOWN_COMMAND)]
+
+
+def test_poll_waits_for_backend_commit(tmp_path, monkeypatch):
+    # 받은 메시지는 쉰 뒤에 처리한다. 메시지가 없으면 쉬지 않는다
+    calls = []
+    monkeypatch.setattr(main, "COMMIT_WAIT_SECONDS", 1)
+    monkeypatch.setattr(main.time, "sleep", lambda seconds: calls.append(("sleep", seconds)))
+    monkeypatch.setattr(main, "handle_message", lambda *a, **k: calls.append(("handle",)) or True)
+    assert main.poll_once(None, tmp_path, "w", "m") is False
+    assert calls == []
+    queue = paths.queue_dir(tmp_path)
+    queue.mkdir(parents=True)
+    (queue / "1-42-still_mask.json").write_text('{"job_id": 42, "kind": "still_mask"}')
+    assert main.poll_once(None, tmp_path, "w", "m") is True
+    assert calls == [("sleep", 1), ("handle",)]

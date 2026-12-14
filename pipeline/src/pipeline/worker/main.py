@@ -57,6 +57,10 @@ from pipeline.worker.s3_store import LOCAL_MODE, S3_ERRORS, Mode, RawObjectMissi
 # 큐에 메시지가 없을 때 다시 보기까지 쉬는 시간 (초). 가짜 워커와 같다
 POLL_SECONDS = 1
 
+# 메시지를 받은 뒤 처리하기 전에 쉬는 시간 (초). backend는 상태를 바꾸는 트랜잭션 안에서 메시지를 먼저 보낸다.
+# 기다리던 워커가 바로 받으면 바뀌기 전 상태를 보고 메시지를 지워, 재전송(10분)까지 작업이 멈춘다
+COMMIT_WAIT_SECONDS = 1
+
 # 정지 장면 작업이 작업 폴더의 1_still/ 아래에 쓰는 파일 이름 (still.py)
 DETECTIONS_NAME = "detections.json"
 MASKED_STILL_NAME = "0.jpg"
@@ -384,6 +388,7 @@ def poll_once(
     if taken is None:
         return False
     taken_path, job_id, kind = taken
+    time.sleep(COMMIT_WAIT_SECONDS)
 
     def handle() -> bool:
         return handle_message(engine, storage, job_id, kind, weights_path, model_dir, models=models)
@@ -484,6 +489,7 @@ def poll_aws_once(
     if received is None:
         return False
     receipt_handle, job_id, kind, receive_count, sent_sec = received
+    time.sleep(COMMIT_WAIT_SECONDS)
 
     def handle() -> bool:
         return handle_aws_message(
