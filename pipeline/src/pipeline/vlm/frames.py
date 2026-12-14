@@ -25,8 +25,8 @@ from pipeline.candidates.s1_base.roi import RoiError, build_roi
 from pipeline.candidates.s1_base.video import iter_analysis_frames, iter_analysis_times
 from pipeline.vlm.frame_sheet import make_sheet
 
-# 프레임 밀도 (06장 6.6의 밀도 표, D-373). 바꾸면 request.py 지시문의 [프레임을 뽑은 방법]도 맞춘다
-DENSE_HALF_SEC = 1.0  # 유력 시점 앞뒤로 촘촘히 뽑는 길이 (초)
+# 프레임 밀도 (06장 6.6의 밀도 표, D-373, D-470). 바꾸면 request.py 지시문의 [프레임을 뽑은 방법]도 맞춘다
+DENSE_HALF_SEC = 2.0  # 유력 시점 앞뒤로 촘촘히 뽑는 길이 (초)
 DENSE_STEP = 3  # 유력 시점 앞뒤: 분석 프레임 3장마다 1장 (1초에 3장쯤)
 RANGE_STEP_SEC = 1.0  # 그 밖의 후보 구간: 1초에 1장
 GENERAL_STEP = 20  # 일반 구간: 분석 프레임 20장마다 1장 (2초에 1장)
