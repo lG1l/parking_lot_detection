@@ -456,6 +456,22 @@ def test_review_boxes_saved_and_queued(admin, case):
     ]
 
 
+def test_review_sends_after_commit(case, monkeypatch):
+    """D-471: 넣을 때 이미 커밋돼 있다. 넣기에 실패해도 상태는 남고 500이다."""
+    vid, job, still = under_review(case)
+    seen = []
+
+    def boom(job_id, kind):
+        seen.append((job_status(job_id), kind))  # 다른 연결에서 읽는다
+        raise RuntimeError("queue down")
+
+    monkeypatch.setattr("app.jobs.send_job", boom)
+    client = sign_in(make_client(raise_server_exceptions=False), "admin1")
+    assert review(client, vid, still, [[1, 1, 2, 2]]).status_code == 500
+    assert seen == [("still_masking", "still_mask")]
+    assert job_status(job) == "still_masking"
+
+
 def test_review_twice_is_409(admin, case):
     vid, job, still = under_review(case)
     assert review(admin, vid, still, [[1, 1, 2, 2]]).status_code == 200

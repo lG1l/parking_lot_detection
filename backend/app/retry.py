@@ -63,6 +63,7 @@ def retry(video_id: int, user: Annotated[dict, Depends(current_user)]):
             ),
             {"s": next_status, "j": job.id, "max": MAX_USER_RETRIES},
         )
-        jobs.send_job(job.id, message)  # 실패하면 예외로 롤백한다 (500)
+    # 커밋한 뒤에 넣는다. 넣기에 실패하면 500이고, 멈춘 작업 재전송이 다시 넣는다 (D-471)
+    jobs.send_job(job.id, message)
     jobs.start_gpu()
     return {"status": next_status, "retry_left": MAX_USER_RETRIES - row.user_retry_count - 1}

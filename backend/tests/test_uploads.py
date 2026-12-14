@@ -169,10 +169,14 @@ def test_concurrent_complete_makes_one_job(admin, case_id):
     assert count("SELECT count(*) FROM analysis_jobs") == 1
 
 
-def test_complete_rolls_back_if_queue_fails(admin, case_id, monkeypatch):
+def test_complete_sends_after_commit(admin, case_id, monkeypatch):
+    """D-471: 넣을 때 이미 커밋돼 있다. 넣기에 실패해도 작업은 queued로 남고 500이다."""
     from app import jobs
 
-    def boom(*_):
+    seen = []
+
+    def boom(job_id, kind):
+        seen.append((count("SELECT count(*) FROM analysis_jobs WHERE status = 'queued'"), kind))
         raise RuntimeError("queue down")
 
     video_id = new_video(admin, case_id)
@@ -181,10 +185,12 @@ def test_complete_rolls_back_if_queue_fails(admin, case_id, monkeypatch):
     c.post("/api/auth/login", json={"login_id": "admin1", "password": "demo-password"})
     r = c.post(f"/api/videos/{video_id}/upload/complete")
     assert r.status_code == 500 and r.json()["error"]["code"] == "INTERNAL_ERROR"
-    assert count("SELECT count(*) FROM analysis_jobs") == 0
-    assert count("SELECT count(*) FROM videos WHERE upload_completed_at IS NOT NULL") == 0
+    assert seen == [(1, "stage1")]
+    assert count("SELECT count(*) FROM videos WHERE upload_completed_at IS NOT NULL") == 1
     monkeypatch.undo()
+    # 다시 알려도 이미 처리한 완료 알림이다. 남은 작업은 멈춘 작업 재전송이 넣는다
     assert admin.post(f"/api/videos/{video_id}/upload/complete").status_code == 204
+    assert count("SELECT count(*) FROM analysis_jobs") == 1
 
 
 def test_other_admins_video_is_404(admin, case_id):

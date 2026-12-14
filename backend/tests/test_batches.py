@@ -263,17 +263,20 @@ def test_next_validation_and_state_errors(client, me):
     assert nxt(client, raw_gone).json()["error"]["code"] == "RAW_EXPIRED"
 
 
-def test_queue_failure_rolls_back_next(me, monkeypatch):
+def test_next_sends_after_commit(me, monkeypatch):
+    """D-471: 넣을 때 이미 커밋돼 있다. 넣기에 실패해도 다음 묶음으로 넘어간 채 500이다."""
     vid, _ = make_ready(me, "many")
     client = sign_in(make_client(raise_server_exceptions=False), "admin1")
+    seen = []
 
-    def boom(*_):
+    def boom(job_id, kind):
+        seen.append((sql("SELECT current_batch_no FROM analysis_jobs").scalar_one(), kind))
         raise RuntimeError("queue down")
 
     monkeypatch.setattr("app.jobs.send_job", boom)
     assert nxt(client, vid).status_code == 500
-    assert sql("SELECT current_batch_no FROM analysis_jobs").scalar_one() == 1
-    assert sql("SELECT count(*) FROM candidates WHERE verdict = 'not_found'").scalar_one() == 0
+    assert seen == [(2, "next_batch")]
+    assert sql("SELECT count(*) FROM candidates WHERE verdict = 'not_found'").scalar_one() > 0
 
 
 def test_concurrent_next_yields_one_success(me):

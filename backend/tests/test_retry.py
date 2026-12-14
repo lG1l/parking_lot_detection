@@ -130,17 +130,21 @@ def test_retry_rejects_file_problem_and_expired_raw(client, me):
     assert queue_files() == []
 
 
-def test_queue_failure_rolls_back_retry(me, monkeypatch):
+def test_retry_sends_after_commit(me, monkeypatch):
+    """D-471: 넣을 때 이미 커밋돼 있다. 넣기에 실패해도 재시도는 접수된 채 500이다."""
     vid, job = add_video(me, "a.mp4", "failed", failure_kind="vlm_outage")
     fail(job)
     client = sign_in(make_client(raise_server_exceptions=False), "admin1")
+    seen = []
 
-    def boom(*_):
+    def boom(job_id, kind):
+        seen.append((job_state()[:2], kind))
         raise RuntimeError("queue down")
 
     monkeypatch.setattr("app.jobs.send_job", boom)
     assert retry(client, vid).status_code == 500
-    assert job_state() == ("failed", 0, "vlm_outage", "x")
+    assert seen == [(("queued", 1), "stage1")]
+    assert job_state() == ("queued", 1, None, None)
 
 
 def test_concurrent_retry_with_one_left_accepts_one(me):

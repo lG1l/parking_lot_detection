@@ -209,20 +209,23 @@ def test_login_required(client):
     assert client.post("/api/videos/1/input/photo", json={}).status_code == 401
 
 
-def test_queue_failure_rolls_back_input(me, ready, monkeypatch):
+def test_input_sends_after_commit(me, ready, monkeypatch):
+    """D-471: 넣을 때 이미 커밋돼 있다. 넣기에 실패해도 입력은 남고 500이다."""
     vid, job, body = ready
     client = login_again(make_client(raise_server_exceptions=False))
+    seen = []
 
-    def boom(*_):
+    def boom(job_id, kind):
+        seen.append((sql("SELECT count(*) FROM damage_inputs").scalar_one(), kind))
         raise RuntimeError("queue down")
 
     monkeypatch.setattr("app.jobs.send_job", boom)
     r = client.put(f"/api/videos/{vid}/input", json=body)
     assert r.status_code == 500
-    assert sql("SELECT count(*) FROM damage_inputs").scalar_one() == 0
+    assert seen == [(1, "stage2")]
     assert (
         sql("SELECT input_completed_at FROM analysis_jobs WHERE id = :j", j=job).scalar_one()
-        is None
+        is not None
     )
 
 

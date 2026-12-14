@@ -234,8 +234,10 @@ def next_batch(video_id: int, body: NextBody, user: Annotated[dict, Depends(curr
             )
         if unnumbered or new_status == "batch_running":
             send = True
-            jobs.send_job(job.id, "next_batch")  # 실패하면 예외로 롤백한다 (500)
     if send:
+        # 커밋한 뒤에 넣는다. 넣기에 실패하면 500이다. batch_running은 멈춘 작업 재전송이,
+        # ready로 남은 미리 만들기는 다음 묶음 요청이 다시 넣는다 (D-471)
+        jobs.send_job(job.id, "next_batch")
         jobs.start_gpu()
     with get_engine().connect() as conn:
         fresh = _job(conn, video_id)

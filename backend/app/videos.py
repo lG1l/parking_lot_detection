@@ -299,8 +299,10 @@ def review_still(
                 text("UPDATE still_frames SET review_boxes = CAST(:b AS jsonb) WHERE id = :s"),
                 {"b": json.dumps([list(b) for b in body.boxes]), "s": body.still_frame_id},
             )
-            jobs.send_job(row.job_id, "still_mask")  # 실패하면 예외로 롤백한다 (500)
     if body.boxes:
+        # 커밋한 뒤에 넣는다. 워커가 커밋 전 상태를 읽고 메시지를 버리지 않게 한다.
+        # 넣기에 실패하면 500이고, 멈춘 작업 재전송이 다시 넣는다 (D-471)
+        jobs.send_job(row.job_id, "still_mask")
         jobs.start_gpu()
     access_log.write_access_log(
         access_log.REVIEW_STILL, request, user_id=user["id"], video_id=video_id

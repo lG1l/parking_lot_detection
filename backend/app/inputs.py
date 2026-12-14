@@ -197,7 +197,8 @@ def save_input(video_id: int, body: InputBody, user: Annotated[dict, Depends(cur
             ),
             {"j": row.job_id},
         )
-        # 넣기에 실패하면 예외로 롤백한다. 입력은 저장되지 않는다 (05장 11번)
-        jobs.send_job(row.job_id, "stage2")
+    # 커밋한 뒤에 넣는다. 넣기에 실패하면 500이고 입력은 저장된 채로 남는다.
+    # 멈춘 작업 재전송이 다시 넣는다 (D-471)
+    jobs.send_job(row.job_id, "stage2")
     jobs.start_gpu()
     return {"status": "stage1_done", "input_done": True}

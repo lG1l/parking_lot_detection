@@ -131,8 +131,8 @@ def complete_upload(video_id: int, user: Annotated[dict, Depends(current_admin)]
             text("INSERT INTO analysis_jobs (video_id, status) VALUES (:v, 'queued') RETURNING id"),
             {"v": video_id},
         ).scalar_one()
-        # 05장 5.4의 7번: 넣기에 실패하면 롤백한다 (D-46, D-56)
-        jobs.send_job(job_id, "stage1")
+    # 커밋한 뒤에 넣는다. 넣기에 실패하면 500이고, 멈춘 작업 재전송이 다시 넣는다 (D-471)
+    jobs.send_job(job_id, "stage1")
     jobs.start_gpu()
     return Response(status_code=204)
 
