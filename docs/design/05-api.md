@@ -607,7 +607,7 @@ PUT upload_url (파일 본문) ────────────────�
 | 422 | `UNSUPPORTED_FILE_TYPE` | `filename`의 확장자가 `.mp4` `.avi` `.mkv` `.mov`가 아님. 확장자가 없는 경우도 포함 (D-43) |
 | 422 | `FILE_TOO_LARGE` | `size_bytes`가 5GB(01장 1.6)보다 큼 (D-22) |
 | 422 | `VALIDATION_FAILED` | `filename`이 비었거나 `size_bytes`가 0 이하. `recording_started_at`이 시간대 없는 문자열이거나 지금보다 뒤 |
-| 422 | `AGREEMENT_REQUIRED` | `agreement`가 없거나, 체크가 하나라도 `true`가 아니거나, `version`이 지금 계약 문구 버전과 다름. 기준 버전은 [위탁계약 문구 2부](../위탁계약_문구.md)에 적힌 값이다 (D-147) |
+| 422 | `AGREEMENT_REQUIRED` | `agreement`가 없거나, 체크가 하나라도 `true`가 아니거나, `version`이 지금 계약 문구 버전과 다름. 기준 버전은 백엔드 `AGREEMENT_VERSION`(`backend/app/uploads.py`)이다 (D-147) |
 
 - 확장자와 크기는 프론트가 먼저 막는다(07장). 여기서 다시 막는 것은 프론트를 거치지 않은 요청 때문이다.
 - 크기는 브라우저가 알려준 값이다. 실제로 더 큰 파일을 보내도 S3가 단일 PUT 5GB 한도에서 거절한다.
