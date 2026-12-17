@@ -12,7 +12,7 @@ import numpy as np
 from pipeline.candidates.s3_tracks.blob_tracks import VEHICLE_CLASSES
 from pipeline.candidates.s3_tracks.channel_a import TrackBox
 
-# 01장 1.6 "주차 자리 시작값". 팀장이 정한 값이라 임의로 바꾸지 않는다
+# 01장 1.6 "주차 자리 시작값". 정한 값이라 임의로 바꾸지 않는다
 # 차 트랙이 처음 나타난 때부터 이 시간 동안 사각형이 그대로면 주차된 차로 본다
 PARKED_WATCH_SEC = 3.0
 # "그대로"의 기준. 그 시간 동안 모든 사각형이 첫 사각형과 IoU가 이 값 이상이어야 한다

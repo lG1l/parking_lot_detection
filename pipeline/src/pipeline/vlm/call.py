@@ -5,7 +5,7 @@
 
 한 번만 보낸다. 재시도·재호출은 7-다 몫이다 (D-343 나-9). 파일은 만들지 않는다.
 보내는 프레임은 비식별화하지 않은 원본 크롭이다 (불변 조건 3). 학교 대체 LLM API의 한도를 다 써
-처음부터 팀장의 OpenAI API로 보낸다.
+처음부터 OpenAI API로 보낸다.
 """
 
 import json
@@ -22,7 +22,7 @@ from pipeline.candidates.s1_base.roi import RoiError, build_roi
 from pipeline.vlm.frames import CandidateFrames, iter_candidate_frames, load_clips
 from pipeline.vlm.request import MODEL, SCORE_MAX, SCORE_MIN, build_request
 
-# 키를 읽는 환경변수 이름. 값은 팀장이 pipeline/.env에 직접 넣는다 (D-277)
+# 키를 읽는 환경변수 이름. 값은 pipeline/.env에 직접 넣는다 (D-277)
 KEY_ENV = "OPENAI_API_KEY"
 
 # VLM 호출 타임아웃 (01장 1.6, D-454). 초. 넘으면 끊고 타임아웃 오류로 올린다
